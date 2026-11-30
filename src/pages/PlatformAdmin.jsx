@@ -1,0 +1,394 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  BarChart3, Building2, Check, CreditCard, ExternalLink, KeyRound, LayoutDashboard,
+  LogOut, Plus, Store, X,
+} from 'lucide-react'
+import ReportsPanel from '../components/ReportsPanel'
+import StoreQrCard from '../components/StoreQrCard'
+
+const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
+const displayDate = (date) => date ? new Date(date).toLocaleString('en-BD', { dateStyle: 'medium' }) : '—'
+
+export default function PlatformAdmin({ request, user, onLogout }) {
+  const [section, setSection] = useState('overview')
+  const [overview, setOverview] = useState(null)
+  const [restaurants, setRestaurants] = useState([])
+  const [plans, setPlans] = useState([])
+  const [report, setReport] = useState(null)
+  const [reportLoading, setReportLoading] = useState(false)
+  const [selectedOrders, setSelectedOrders] = useState(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const loadData = useCallback(async () => {
+    try {
+      const [overviewResult, restaurantResult, planResult] = await Promise.all([
+        request('/api/admin/overview'),
+        request('/api/admin/restaurants'),
+        request('/api/admin/plans'),
+      ])
+      setError('')
+      setOverview(overviewResult.overview)
+      setRestaurants(restaurantResult.restaurants)
+      setPlans(planResult.plans)
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }, [request])
+
+  const loadReport = useCallback(async ({ startDate, endDate, page = 1 } = {}) => {
+    setReportLoading(true)
+    try {
+      const params = new URLSearchParams({ page: String(page) })
+      if (startDate) params.set('startDate', startDate)
+      if (endDate) params.set('endDate', endDate)
+      const result = await request(`/api/admin/reports?${params}`)
+      setReport(result)
+      setError('')
+    } catch (requestError) {
+      setError(requestError.message)
+      setNotice('')
+    } finally {
+      setReportLoading(false)
+    }
+  }, [request])
+
+  useEffect(() => {
+    let active = true
+    Promise.resolve().then(() => { if (active) return loadData() })
+    return () => { active = false }
+  }, [loadData])
+
+  useEffect(() => {
+    let active = true
+    if (section === 'reports') Promise.resolve().then(() => { if (active) return loadReport() })
+    return () => { active = false }
+  }, [section, loadReport])
+
+  useEffect(() => {
+    if (!['overview', 'restaurants'].includes(section)) return undefined
+    let active = true
+    const refreshTraffic = async () => {
+      try {
+        const result = await request('/api/admin/traffic')
+        if (!active) return
+        setOverview((current) => current ? { ...current, ...result.traffic } : current)
+        const storesById = new Map(result.traffic.stores.map((store) => [store.id, store]))
+        setRestaurants((current) => current.map((restaurant) => {
+          const traffic = storesById.get(restaurant.id)
+          return traffic ? {
+            ...restaurant,
+            views_today: traffic.viewsToday,
+            live_visitors: traffic.liveVisitors,
+            daily_view_limit: traffic.dailyViewLimit,
+            view_limit_reached: Number(traffic.limitReached),
+          } : restaurant
+        }))
+      } catch (requestError) {
+        if (active) setError(requestError.message)
+      }
+    }
+    refreshTraffic()
+    const timer = window.setInterval(refreshTraffic, 20000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [request, section])
+
+  const createPlan = async (event) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    setBusy(true)
+    setError('')
+    try {
+      const formData = new FormData(form)
+      await request('/api/admin/plans', {
+        method: 'POST',
+        body: {
+          name: formData.get('name'),
+          description: formData.get('description'),
+          monthlyPrice: Number(formData.get('monthlyPrice')),
+          maxProducts: Number(formData.get('maxProducts')),
+          dailyViewLimit: Number(formData.get('dailyViewLimit')),
+        },
+      })
+      form.reset()
+      setNotice('Monthly plan created.')
+      await loadData()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const updatePlan = async (plan, updates) => {
+    try {
+      await request(`/api/admin/plans/${plan.id}`, {
+        method: 'PATCH',
+        body: {
+          name: updates.name ?? plan.name,
+          description: updates.description ?? plan.description,
+          monthlyPrice: updates.monthlyPrice ?? plan.monthly_price,
+          maxProducts: updates.maxProducts ?? plan.max_products,
+          dailyViewLimit: updates.dailyViewLimit ?? plan.daily_view_limit,
+          isActive: updates.isActive ?? Boolean(plan.is_active),
+        },
+      })
+      setNotice('Plan updated.')
+      await loadData()
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  const reviewSubscription = async (restaurant, action, form) => {
+    const formData = new FormData(form)
+    setBusy(true)
+    setError('')
+    try {
+      await request(`/api/admin/restaurants/${restaurant.id}/subscription`, {
+        method: 'PATCH',
+        body: {
+          action,
+          planId: formData.get('planId') || restaurant.plan_id,
+          months: Number(formData.get('months') || 1),
+          note: formData.get('note') || '',
+        },
+      })
+      setNotice(`${restaurant.name}: subscription ${action} successful.`)
+      await loadData()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openOrders = async (restaurant) => {
+    try {
+      const result = await request(`/api/admin/restaurants/${restaurant.id}/orders`)
+      setSelectedOrders({ restaurant, orders: result.orders })
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  const changePassword = async (event) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const formData = new FormData(form)
+    const currentPassword = formData.get('currentPassword')
+    const newPassword = formData.get('newPassword')
+    if (newPassword !== formData.get('confirmPassword')) {
+      setError('The new passwords do not match.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await request('/api/admin/account/password', {
+        method: 'PATCH',
+        body: { currentPassword, newPassword },
+      })
+      form.reset()
+      setNotice('Password changed. Other platform-admin sessions have been signed out.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!overview) {
+    return <main className="loading-view">{error || 'Loading platform administration…'}{error && <button className="secondary-button" onClick={loadData}>Try again</button>}</main>
+  }
+
+  return (
+    <div className="workspace">
+      <aside className="workspace-sidebar admin-sidebar">
+        <div className="workspace-brand"><span className="admin-brand-mark"><Building2 size={20} /></span><span><strong>Foodwell</strong><small>PLATFORM ADMIN</small></span></div>
+        <div className="workspace-restaurant"><span className="workspace-logo-fallback"><Building2 size={20} /></span><span><strong>All restaurants</strong><small>Platform overview</small></span></div>
+        <nav className="workspace-nav" aria-label="Platform administration">
+          <button className={section === 'overview' ? 'selected' : ''} aria-label="Overview" title="Overview" onClick={() => setSection('overview')}><LayoutDashboard size={18} /><span>Overview</span></button>
+          <button className={section === 'restaurants' ? 'selected' : ''} aria-label="Restaurants" title="Restaurants" onClick={() => setSection('restaurants')}><Store size={18} /><span>Restaurants</span>{overview.pendingSubscriptions > 0 && <b className="nav-count">{overview.pendingSubscriptions}</b>}</button>
+          <button className={section === 'reports' ? 'selected' : ''} aria-label="Reports" title="Reports" onClick={() => { setSection('reports'); setError(''); setNotice('') }}><BarChart3 size={18} /><span>Reports</span></button>
+          <button className={section === 'plans' ? 'selected' : ''} aria-label="Subscription plans" title="Subscription plans" onClick={() => setSection('plans')}><CreditCard size={18} /><span>Subscription plans</span></button>
+          <button className={section === 'security' ? 'selected' : ''} aria-label="Security" title="Security" onClick={() => setSection('security')}><KeyRound size={18} /><span>Security</span></button>
+        </nav>
+        <button className="workspace-logout" aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={17} /> Sign out <small>{user.name}</small></button>
+      </aside>
+
+      <main className="workspace-main">
+        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : loadData}>Refresh data</button></header>
+        {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
+        {section === 'overview' && <AdminOverview overview={overview} restaurants={restaurants} setSection={setSection} />}
+        {section === 'restaurants' && <RestaurantManagement restaurants={restaurants} plans={plans} review={reviewSubscription} openOrders={openOrders} busy={busy} />}
+        {section === 'reports' && (report
+          ? <ReportsPanel
+            report={report}
+            loading={reportLoading}
+            platform
+            onFilter={(startDate, endDate) => loadReport({ startDate, endDate, page: 1 })}
+            onPage={(page) => loadReport({ ...report.range, page })}
+          />
+          : <section className="owner-page"><div className="empty-state">Full platform reports are loading…{error && <button className="secondary-button" onClick={() => loadReport()}>Try again</button>}</div></section>)}
+        {section === 'plans' && <PlanManagement plans={plans} onCreate={createPlan} onUpdate={updatePlan} busy={busy} />}
+        {section === 'security' && <AdminSecurity onSubmit={changePassword} busy={busy} />}
+      </main>
+
+      {selectedOrders && <RestaurantOrdersModal record={selectedOrders} onClose={() => setSelectedOrders(null)} />}
+    </div>
+  )
+}
+
+function AdminSecurity({ onSubmit, busy }) {
+  return (
+    <section className="owner-page">
+      <div className="section-heading"><div><h2>Change administrator password</h2><p>Use your current password to set a new password. It must be at least 16 characters.</p></div></div>
+      <form className="admin-security-form" onSubmit={onSubmit}>
+        <label>Current password<input name="currentPassword" type="password" autoComplete="current-password" required maxLength="128" /></label>
+        <label>New password<input name="newPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="128" /></label>
+        <label>Confirm new password<input name="confirmPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="128" /></label>
+        <button className="primary-button" disabled={busy}>Change password</button>
+      </form>
+    </section>
+  )
+}
+
+function AdminOverview({ overview, restaurants, setSection }) {
+  return (
+    <section className="owner-page">
+      <div className="stats-grid">
+        <AdminStat label="Restaurants" value={overview.restaurants} note="Registered business accounts" />
+        <AdminStat label="Active stores" value={overview.activeRestaurants} note="Current paid subscription" />
+        <AdminStat label="Pending approvals" value={overview.pendingSubscriptions} note="Manual subscription review" />
+        <AdminStat label="Recorded revenue" value={money(overview.revenue)} note={`${overview.orders} recorded orders across stores`} />
+      </div>
+      <div className="traffic-grid">
+        <AdminStat label="Store views today" value={overview.viewsToday || 0} note="Across all stores · Bangladesh time" />
+        <AdminStat label="Live visitors" value={overview.liveVisitors || 0} note="Active in the last minute" />
+        <AdminStat label="Stores at view limit" value={overview.storesAtLimit || 0} note="Blocked for new visits until tomorrow" />
+      </div>
+      <div className="section-heading"><div><h2>Latest restaurant accounts</h2><p>Review the newest store applications and subscription requests.</p></div><button className="secondary-button" onClick={() => setSection('restaurants')}>Manage all</button></div>
+      <RestaurantTable restaurants={restaurants.slice(0, 6)} plans={[]} review={() => {}} openOrders={() => setSection('restaurants')} compact />
+    </section>
+  )
+}
+
+function RestaurantManagement({ restaurants, plans, review, openOrders, busy }) {
+  return (
+    <section className="owner-page">
+      <div className="section-heading"><div><h2>{restaurants.length} registered restaurant{restaurants.length === 1 ? '' : 's'}</h2><p>Business contact information, storefront status, subscriptions, sales and order history.</p></div></div>
+      <RestaurantTable restaurants={restaurants} plans={plans} review={review} openOrders={openOrders} busy={busy} />
+      {!restaurants.length && <div className="empty-state">No restaurant accounts have signed up yet.</div>}
+    </section>
+  )
+}
+
+function RestaurantTable({ restaurants, plans, review, openOrders, busy, compact = false }) {
+  if (!restaurants.length) return <div className="empty-state">No restaurants to show.</div>
+  return (
+    <div className="admin-restaurant-list">
+      {restaurants.map((restaurant) => (
+        <article className="admin-restaurant-card" key={restaurant.id}>
+          <div className="admin-restaurant-heading">
+            <div className="admin-restaurant-title"><span className="admin-restaurant-logo">{restaurant.logo_path ? <img src={restaurant.logo_path} alt="" /> : <Store size={17} />}</span><div><h3>{restaurant.name}</h3><span>{restaurant.owner_name} · <a href={`mailto:${restaurant.owner_email}`}>{restaurant.owner_email}</a></span></div></div>
+            <span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span>
+          </div>
+          <div className="admin-restaurant-details">
+            <span><b>Store</b><a href={`/store/${restaurant.slug}`} target="_blank" rel="noreferrer">/store/{restaurant.slug} <ExternalLink size={12} /></a></span>
+            <span><b>Contact phone</b>{restaurant.phone || '—'}</span>
+            <span><b>Restaurant address</b>{restaurant.address || '—'}</span>
+            <span><b>Store description</b>{restaurant.description || 'No description'}</span>
+            <span><b>Plan</b>{restaurant.plan_name ? `${restaurant.plan_name} · ${money(restaurant.monthly_price)}/mo` : 'No plan assigned'}</span>
+            <span><b>Expires</b>{displayDate(restaurant.subscription_expires_at)}</span>
+            <span><b>Orders / sales</b>{restaurant.order_count} orders · {money(restaurant.revenue)}</span>
+            <span><b>Traffic today</b>{restaurant.views_today || 0} views · {restaurant.live_visitors || 0} live</span>
+            <span><b>Plan quotas</b>{restaurant.max_products ? `${restaurant.menu_count}/${restaurant.max_products} products` : `${restaurant.menu_count} products · Unlimited`} · {restaurant.daily_view_limit ? `${restaurant.daily_view_limit.toLocaleString('en-BD')} daily views` : 'Unlimited views'}{restaurant.view_limit_reached ? ' · View cap reached' : ''}</span>
+            <span><b>Fulfillment</b>{restaurant.fulfillment_mode === 'pickup_only' ? 'Pickup only' : 'Pickup and delivery'}</span>
+            <span><b>Customer prepayment</b>{restaurant.prepayment_required ? 'Required before online order' : 'Not required'}</span>
+            <span><b>Tax rate / account</b>{restaurant.tax_rate}% · {restaurant.is_active ? 'Enabled' : 'Disabled'}</span>
+            <span><b>Account created</b>{displayDate(restaurant.created_at)}</span>
+            {!compact && <span><b>Subscription note</b>{restaurant.subscription_note || 'No payment note provided'}</span>}
+          </div>
+          {!compact && <div className="admin-store-tools"><StoreQrCard restaurant={restaurant} /></div>}
+          <div className="admin-restaurant-actions">
+            <button className="secondary-button small-button" onClick={() => openOrders(restaurant)}>{compact ? 'Manage account' : 'View orders'}</button>
+            {!compact && <form id={`review-${restaurant.id}`} className="review-controls">
+              <select name="planId" defaultValue={restaurant.plan_id || ''} aria-label={`Plan for ${restaurant.name}`}>
+                <option value="">Select plan</option>
+                {plans.filter((plan) => plan.is_active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {money(plan.monthly_price)}/mo</option>)}
+              </select>
+              <select name="months" defaultValue="1" aria-label={`Subscription months for ${restaurant.name}`}><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select>
+              <input name="note" maxLength="300" placeholder="Admin note / payment reference" aria-label={`Admin note for ${restaurant.name}`} />
+              {restaurant.subscription_status === 'suspended' && <button type="button" className="secondary-button small-button" disabled={busy} onClick={(event) => review(restaurant, 'restore', event.currentTarget.form)}>Restore store</button>}
+              <button type="button" className="primary-button small-button" disabled={busy || !plans.some((plan) => plan.is_active)} onClick={(event) => review(restaurant, 'approve', event.currentTarget.form)}>Approve / extend</button>
+                <button type="button" className="secondary-button small-button" disabled={busy} onClick={(event) => review(restaurant, 'suspend', event.currentTarget.form)}>Suspend</button>
+                {restaurant.subscription_status === 'pending' && <button type="button" className="text-danger" disabled={busy} onClick={(event) => review(restaurant, 'reject', event.currentTarget.form)}>Reject</button>}
+            </form>}
+          </div>
+        </article>
+      ))}
+    </div>
+  )
+}
+
+function PlanManagement({ plans, onCreate, onUpdate, busy }) {
+  return (
+    <section className="owner-page">
+      <div className="section-heading"><div><h2>Monthly plans</h2><p>Set BDT pricing and the plan-controlled product and daily store-view quotas. A quota of 0 means unlimited.</p></div></div>
+      <form className="plan-create-form" onSubmit={onCreate}>
+        <label>Plan name<input name="name" required maxLength="60" placeholder="Starter" /></label>
+        <label>Monthly price (৳)<input name="monthlyPrice" type="number" min="0" max="10000000" step="1" required placeholder="e.g. 1500" /></label>
+        <label>Maximum menu products<input name="maxProducts" type="number" min="0" max="10000000" step="1" defaultValue="0" required /><small>0 = unlimited</small></label>
+        <label>Daily store views<input name="dailyViewLimit" type="number" min="0" max="10000000" step="1" defaultValue="0" required /><small>0 = unlimited</small></label>
+        <label>Features / description<input name="description" maxLength="250" placeholder="Menu, POS, online store…" /></label>
+        <button className="primary-button" disabled={busy}><Plus size={16} /> Create plan</button>
+      </form>
+      <div className="plan-admin-list">
+        {plans.map((plan) => <PlanEditor key={plan.id} plan={plan} onUpdate={onUpdate} busy={busy} />)}
+        {!plans.length && <div className="empty-state">Create a monthly plan. Restaurant owners can request activation after plans are published.</div>}
+      </div>
+    </section>
+  )
+}
+
+function PlanEditor({ plan, onUpdate, busy }) {
+  const [name, setName] = useState(plan.name)
+  const [description, setDescription] = useState(plan.description)
+  const [price, setPrice] = useState(String(plan.monthly_price))
+  const [maxProducts, setMaxProducts] = useState(String(plan.max_products || 0))
+  const [dailyViewLimit, setDailyViewLimit] = useState(String(plan.daily_view_limit || 0))
+  const [active, setActive] = useState(Boolean(plan.is_active))
+  return (
+    <form className="plan-editor" onSubmit={(event) => { event.preventDefault(); onUpdate(plan, { name, description, monthlyPrice: Number(price), maxProducts: Number(maxProducts), dailyViewLimit: Number(dailyViewLimit), isActive: active }) }}>
+      <label>Plan name<input value={name} onChange={(event) => setName(event.target.value)} maxLength="60" required /></label>
+      <label>Monthly price<input type="number" min="0" max="10000000" step="1" value={price} onChange={(event) => setPrice(event.target.value)} required /></label>
+      <label>Max products<input type="number" min="0" max="10000000" step="1" value={maxProducts} onChange={(event) => setMaxProducts(event.target.value)} required /></label>
+      <label>Daily views<input type="number" min="0" max="10000000" step="1" value={dailyViewLimit} onChange={(event) => setDailyViewLimit(event.target.value)} required /></label>
+      <label>Description<input value={description} onChange={(event) => setDescription(event.target.value)} maxLength="250" /></label>
+      <label className="checkbox-label"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Published</label>
+      <button className="secondary-button" disabled={busy}><Check size={15} /> Save plan</button>
+    </form>
+  )
+}
+
+function RestaurantOrdersModal({ record, onClose }) {
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      <section className="edit-modal admin-orders-modal" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="section-heading"><div><span className="eyebrow">PLATFORM ADMIN</span><h2>{record.restaurant.name} orders</h2></div><button className="icon-button" onClick={onClose} aria-label="Close orders"><X size={18} /></button></div>
+        {record.orders.length ? record.orders.map((order) => <article className="admin-order-line" key={order.id}><div><strong>Serial #{order.daily_serial ?? order.order_number} · Order #{order.order_number} · {money(order.total)}</strong><span>{order.customer_name || 'Customer'} · {order.customer_phone || '—'} · {displayDate(order.created_at)}</span></div><span>{order.status} · {order.payment_status} · {order.payment_method || 'No payment method'}</span><small>{order.items.map((item) => `${item.item_name} × ${item.quantity}`).join(', ')}</small>{order.requires_prepayment ? <small>Transaction reference: {order.payment_reference || '—'}{order.payment_proof_path && <> · <a href={`/api/admin/restaurants/${record.restaurant.id}/orders/${order.id}/payment-proof`} target="_blank" rel="noreferrer">View payment proof</a></>}</small> : null}</article>) : <div className="empty-state">No orders for this restaurant.</div>}
+      </section>
+    </div>
+  )
+}
+
+function AdminStat({ label, value, note }) {
+  return <article className="stat-card"><span>{label}</span><strong>{value}</strong><small>{note}</small></article>
+}
+

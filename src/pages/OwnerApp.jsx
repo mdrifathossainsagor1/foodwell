@@ -1,0 +1,507 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  ArrowUpRight, BarChart3, Check, ClipboardList, CreditCard, ExternalLink, LayoutDashboard,
+  LogOut, Minus, Plus, Search, ShoppingBag, Store, Users,
+  Trash2, UtensilsCrossed, X,
+} from 'lucide-react'
+import ReportsPanel from '../components/ReportsPanel'
+import StoreQrCard from '../components/StoreQrCard'
+
+const ownerSections = [
+  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'pos', label: 'POS', icon: ShoppingBag },
+  { id: 'orders', label: 'Orders', icon: ClipboardList },
+  { id: 'customers', label: 'Customers', icon: Users },
+  { id: 'reports', label: 'Reports', icon: BarChart3 },
+  { id: 'menu', label: 'Menu', icon: UtensilsCrossed },
+  { id: 'store', label: 'My store', icon: Store },
+  { id: 'subscription', label: 'Subscription', icon: CreditCard },
+]
+const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
+const displayDate = (date) => date ? new Date(date).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+const statusLabels = {
+  pending: 'New request', confirmed: 'Confirmed', preparing: 'Preparing',
+  ready: 'Ready for pickup', completed: 'Completed', cancelled: 'Cancelled',
+}
+
+export default function OwnerApp({ request, user, onLogout }) {
+  const [section, setSection] = useState('dashboard')
+  const [overview, setOverview] = useState(null)
+  const [menu, setMenu] = useState([])
+  const [orders, setOrders] = useState([])
+  const [customers, setCustomers] = useState([])
+  const [plans, setPlans] = useState([])
+  const [report, setReport] = useState(null)
+  const [reportLoading, setReportLoading] = useState(false)
+  const [cart, setCart] = useState([])
+  const [query, setQuery] = useState('')
+  const [menuDraft, setMenuDraft] = useState(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [posReceipt, setPosReceipt] = useState(null)
+
+  const loadData = useCallback(async () => {
+    try {
+      const [nextOverview, nextMenu, nextOrders, nextPlans, nextCustomers] = await Promise.all([
+        request('/api/owner/overview'),
+        request('/api/owner/menu'),
+        request('/api/owner/orders'),
+        request('/api/owner/plans'),
+        request('/api/owner/customers'),
+      ])
+      setError('')
+      setOverview(nextOverview)
+      setMenu(nextMenu.menu)
+      setOrders(nextOrders.orders)
+      setPlans(nextPlans.plans)
+      setCustomers(nextCustomers.customers)
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }, [request])
+
+  const loadReport = useCallback(async ({ startDate, endDate, page = 1 } = {}) => {
+    setReportLoading(true)
+    try {
+      const params = new URLSearchParams({ page: String(page) })
+      if (startDate) params.set('startDate', startDate)
+      if (endDate) params.set('endDate', endDate)
+      const result = await request(`/api/owner/reports?${params}`)
+      setReport(result)
+      setError('')
+    } catch (requestError) {
+      setError(requestError.message)
+      setNotice('')
+    } finally {
+      setReportLoading(false)
+    }
+  }, [request])
+
+  useEffect(() => {
+    let active = true
+    Promise.resolve().then(() => { if (active) return loadData() })
+    return () => { active = false }
+  }, [loadData])
+
+  useEffect(() => {
+    let active = true
+    if (section === 'reports') Promise.resolve().then(() => { if (active) return loadReport() })
+    return () => { active = false }
+  }, [section, loadReport])
+
+  useEffect(() => {
+    if (section !== 'dashboard') return undefined
+    let active = true
+    const refreshAnalytics = async () => {
+      try {
+        const result = await request('/api/owner/analytics')
+        if (active) setOverview((current) => current ? { ...current, analytics: result.analytics } : current)
+      } catch (requestError) {
+        if (active) setError(requestError.message)
+      }
+    }
+    refreshAnalytics()
+    const timer = window.setInterval(refreshAnalytics, 20000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [request, section])
+
+  const restaurant = overview?.restaurant
+  const activeMenu = menu.filter((item) => item.is_available)
+  const filteredMenu = useMemo(() => activeMenu.filter((item) =>
+    `${item.name} ${item.category}`.toLowerCase().includes(query.toLowerCase()),
+  ), [activeMenu, query])
+  const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0)
+  const cartTax = Math.round(cartTotal * (Number(restaurant?.tax_rate) || 0) / 100)
+  const canTakeOrders = restaurant?.is_active && restaurant?.subscription_status === 'active'
+
+  const reportError = (requestError) => {
+    setError(requestError.message)
+    setNotice('')
+  }
+
+  const addToCart = (item) => setCart((current) => {
+    const existing = current.find((entry) => entry.id === item.id)
+    return existing
+      ? current.map((entry) => entry.id === item.id ? { ...entry, quantity: entry.quantity + 1 } : entry)
+      : [...current, { ...item, quantity: 1 }]
+  })
+
+  const changeCartQty = (id, difference) => setCart((current) => current
+    .map((item) => item.id === id ? { ...item, quantity: item.quantity + difference } : item)
+    .filter((item) => item.quantity > 0))
+
+  const submitPosOrder = async (event) => {
+    event.preventDefault()
+    if (!cart.length) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await request('/api/owner/orders', {
+        method: 'POST',
+        body: {
+          customerName: 'Walk-in customer',
+          fulfillmentType: 'dine_in',
+          paymentMethod: 'Cash',
+          items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
+        },
+      })
+      setPosReceipt(result.order)
+      setNotice(`POS order serial #${result.order.daily_serial} recorded.`)
+      setCart([])
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitMenu = async (event) => {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    setBusy(true)
+    setError('')
+    try {
+      const path = menuDraft.id ? `/api/owner/menu/${menuDraft.id}` : '/api/owner/menu'
+      await request(path, { method: menuDraft.id ? 'PATCH' : 'POST', body: formData })
+      setMenuDraft(null)
+      setNotice(menuDraft.id ? 'Menu item updated.' : 'Menu item added.')
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const deleteMenuItem = async (item) => {
+    if (!window.confirm(`Permanently remove ${item.name} from this restaurant menu?`)) return
+    try {
+      await request(`/api/owner/menu/${item.id}`, { method: 'DELETE' })
+      setNotice('Menu item removed.')
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    }
+  }
+
+  const updateAvailability = async (item) => {
+    const formData = new FormData()
+    formData.set('name', item.name)
+    formData.set('category', item.category)
+    formData.set('description', item.description || '')
+    formData.set('price', item.price)
+    formData.set('isAvailable', item.is_available ? 'false' : 'true')
+    try {
+      await request(`/api/owner/menu/${item.id}`, { method: 'PATCH', body: formData })
+      setNotice(item.is_available ? 'Item hidden from the public menu.' : 'Item is available in the public menu.')
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    }
+  }
+
+  const saveStore = async (event) => {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    setBusy(true)
+    setError('')
+    try {
+      const result = await request('/api/owner/restaurant', { method: 'PATCH', body: formData })
+      setOverview((current) => current ? { ...current, restaurant: result.restaurant, publicStorePath: `/store/${result.restaurant.slug}` } : current)
+      setNotice('Restaurant details saved.')
+    } catch (requestError) {
+      reportError(requestError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const requestSubscription = async (event) => {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    setBusy(true)
+    setError('')
+    try {
+      await request('/api/owner/subscription/request', {
+        method: 'POST',
+        body: { planId: formData.get('planId'), note: formData.get('note') },
+      })
+      setNotice('Subscription request sent. The platform admin will review it.')
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const changeOrder = async (order, updates) => {
+    try {
+      await request(`/api/owner/orders/${order.id}`, {
+        method: 'PATCH',
+        body: { status: order.status, paymentStatus: order.payment_status, paymentMethod: order.payment_method, ...updates },
+      })
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    }
+  }
+
+  const blockCustomer = async (customer, reason) => {
+    setBusy(true)
+    setError('')
+    try {
+      await request(`/api/owner/customers/${customer.id}/block`, { method: 'POST', body: { reason } })
+      setNotice(`${customer.full_name} is blocked from placing online orders.`)
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const unblockCustomer = async (customer) => {
+    setBusy(true)
+    setError('')
+    try {
+      await request(`/api/owner/customers/${customer.id}/block`, { method: 'DELETE' })
+      setNotice(`${customer.full_name} can place online orders again.`)
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!overview) {
+    return <main className="loading-view">{error || 'Loading restaurant workspace…'}{error && <button className="secondary-button" onClick={loadData}>Try again</button>}</main>
+  }
+
+  return (
+    <div className="workspace">
+      <aside className="workspace-sidebar">
+        <div className="workspace-brand"><span className="brand-mark"><UtensilsCrossed size={20} /></span><span><strong>Foodwell</strong><small>RESTAURANT ADMIN</small></span></div>
+        <div className="workspace-restaurant"><RestaurantLogo path={restaurant.logo_path} /><span><strong>{restaurant.name}</strong><small>/{restaurant.slug}</small></span></div>
+        <nav className="workspace-nav" aria-label="Restaurant admin">
+          {ownerSections.map(({ id, label, icon: Icon }) => <button key={id} className={section === id ? 'selected' : ''} aria-label={label} title={label} onClick={() => { setSection(id); setError(''); setNotice('') }}><Icon size={18} /><span>{label}</span></button>)}
+        </nav>
+        <button className="workspace-logout" aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={17} /> Sign out <small>{user.name}</small></button>
+      </aside>
+
+      <main className="workspace-main">
+        <header className="workspace-header">
+          <div><span className="eyebrow">{restaurant.name}</span><h1>{ownerSections.find((item) => item.id === section)?.label}</h1></div>
+          <div className="header-tools">
+            <span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span>
+            <a className="secondary-button" href={`${window.location.origin}${overview.publicStorePath}`} target="_blank" rel="noreferrer">View public store <ExternalLink size={15} /></a>
+          </div>
+        </header>
+        {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
+
+        {section === 'dashboard' && <OwnerDashboard overview={overview} orders={orders} setSection={setSection} />}
+        {section === 'pos' && (
+          <section className="owner-page pos-page">
+            {posReceipt && <div className="pos-serial-highlight"><div><small>TODAY'S ORDER SERIAL</small><strong>#{posReceipt.daily_serial}</strong><span>Order recorded · {money(posReceipt.total)}</span></div><button className="secondary-button small-button" onClick={() => setPosReceipt(null)}>Dismiss</button></div>}
+            {!canTakeOrders && <div className="notice-banner warning">POS is locked until the platform administrator activates your monthly subscription. You can still build your menu and store profile.</div>}
+            <div className="pos-menu-area">
+              <div className="page-toolbar"><label className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your menu" /></label><span>{filteredMenu.length} items</span></div>
+              <div className="owner-menu-grid">{filteredMenu.map((item) => <button key={item.id} className="owner-product" disabled={!canTakeOrders} onClick={() => addToCart(item)}><ImageThumb path={item.image_path} /><span><small>{item.category}</small><strong>{item.name}</strong><b>{money(item.price)}</b></span><i><Plus size={16} /></i></button>)}</div>
+            </div>
+            <form className="pos-cart" onSubmit={submitPosOrder}>
+              <div className="section-title"><div><span className="eyebrow">COUNTER SALE</span><h2>New order</h2></div><button type="button" className="text-button" disabled={!cart.length} onClick={() => setCart([])}>Clear</button></div>
+              <div className="pos-cart-items">{cart.map((item) => <div className="pos-cart-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeCartQty(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeCartQty(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>)}
+                {!cart.length && <div className="empty-cart">Add a menu item to begin this order.</div>}
+              </div>
+              <div className="pos-total"><span>Subtotal</span><b>{money(cartTotal)}</b><span>Tax ({restaurant.tax_rate}%)</span><b>{money(cartTax)}</b><strong>Total</strong><strong>{money(cartTotal + cartTax)}</strong></div>
+              <button className="primary-button full-button" disabled={!canTakeOrders || !cart.length || busy}><Check size={17} /> {busy ? 'Recording…' : 'Record cash sale'}</button>
+              <small className="subtle-copy">Use this only after you have collected cash at the counter.</small>
+            </form>
+          </section>
+        )}
+        {section === 'orders' && <OwnerOrders orders={orders} onChange={changeOrder} />}
+        {section === 'customers' && <CustomerManagement customers={customers} onBlock={blockCustomer} onUnblock={unblockCustomer} busy={busy} />}
+        {section === 'reports' && (report
+          ? <ReportsPanel
+            report={report}
+            loading={reportLoading}
+            onFilter={(startDate, endDate) => loadReport({ startDate, endDate, page: 1 })}
+            onPage={(page) => loadReport({ ...report.range, page })}
+          />
+          : <section className="owner-page"><div className="empty-state">Full restaurant reports are loading…{error && <button className="secondary-button" onClick={() => loadReport()}>Try again</button>}</div></section>)}
+        {section === 'menu' && (
+          <section className="owner-page">
+            <div className="section-heading"><div><h2>Menu items</h2><p>{menu.length} of {restaurant.plan_max_products ? restaurant.plan_max_products : 'unlimited'} products · Daily view cap: {restaurant.plan_daily_view_limit ? restaurant.plan_daily_view_limit.toLocaleString('en-BD') : 'unlimited'}. Photos are uploaded from your device.</p></div><button className="primary-button" disabled={Boolean(restaurant.plan_max_products && menu.length >= restaurant.plan_max_products)} onClick={() => setMenuDraft({ name: '', category: '', price: '', description: '' })}><Plus size={16} /> Add menu item</button></div>
+            <div className="owner-menu-list">{menu.map((item) => <article className="owner-menu-row" key={item.id}><ImageThumb path={item.image_path} /><span className="menu-row-info"><strong>{item.name}</strong><small>{item.category} · {money(item.price)} · {item.is_available ? 'Available' : 'Hidden'}</small></span><button className="secondary-button small-button" onClick={() => setMenuDraft(item)}>Edit</button><button className="secondary-button small-button" onClick={() => updateAvailability(item)}>{item.is_available ? 'Hide' : 'Show'}</button><button className="icon-danger" aria-label={`Delete ${item.name}`} onClick={() => deleteMenuItem(item)}><Trash2 size={16} /></button></article>)}
+              {!menu.length && <div className="empty-state">No menu items yet. Add your first product and upload its photo.</div>}
+            </div>
+          </section>
+        )}
+        {section === 'store' && <StoreSettings restaurant={restaurant} onSubmit={saveStore} busy={busy} />}
+        {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} onSubmit={requestSubscription} busy={busy} />}
+      </main>
+
+      {menuDraft && <MenuEditor item={menuDraft} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} />}
+    </div>
+  )
+}
+
+function OwnerDashboard({ overview, orders, setSection }) {
+  const { restaurant, summary } = overview
+  const sales = orders.filter((order) => order.payment_status === 'paid' && order.status !== 'cancelled')
+    .reduce((sum, order) => sum + order.total, 0)
+  return (
+    <section className="owner-page">
+      {restaurant.subscription_status !== 'active' && <div className="notice-banner warning">Your store is not public yet. Choose a monthly plan and request admin approval to start accepting customer orders.<button className="text-button" onClick={() => setSection('subscription')}>View plans <ArrowUpRight size={14} /></button></div>}
+      <div className="stats-grid">
+        <Stat label="Recorded sales" value={money(sales)} note="Paid orders, excluding cancellations" />
+        <Stat label="All orders" value={summary.order_count} note={`${summary.pending_orders} awaiting a response`} />
+        <Stat label="Menu products" value={overview.menuCount} note="Across all menu categories" />
+        <Stat label="Subscription" value={restaurant.subscription_status} note={restaurant.subscription_expires_at ? `Until ${displayDate(restaurant.subscription_expires_at)}` : 'Awaiting platform admin approval'} />
+      </div>
+      <div className="traffic-grid">
+        <TrafficStat label="Store views today" value={overview.analytics?.viewsToday || 0} note="Resets at midnight Bangladesh time" />
+        <TrafficStat label="Live visitors" value={overview.analytics?.liveVisitors || 0} note="Visitors active in the last minute" />
+        <TrafficStat label="Daily view limit" value={overview.analytics?.dailyViewLimit ? overview.analytics.dailyViewLimit.toLocaleString('en-BD') : 'Unlimited'} note={overview.analytics?.limitReached ? 'Store is currently blocked for new visits' : 'Set by the platform administrator'} limited={overview.analytics?.limitReached} />
+      </div>
+      <div className="section-heading"><div><h2>Latest orders</h2><p>Customer requests and counter sales</p></div><button className="secondary-button" onClick={() => setSection('orders')}>Manage orders</button></div>
+      <OwnerOrders orders={orders.slice(0, 5)} compact />
+    </section>
+  )
+}
+
+function OwnerOrders({ orders, onChange, compact = false }) {
+  if (!orders.length) return <div className="empty-state"><ClipboardList size={28} /><strong>No orders yet</strong><span>Customer orders from your public store appear here.</span></div>
+  return (
+    <div className="owner-order-list">
+      {orders.map((order) => (
+        <article className="owner-order-card" key={order.id}>
+          <div className="owner-order-head"><div><strong>Order serial #{order.daily_serial ?? order.order_number}</strong><span className={`status-chip ${order.status}`}>{statusLabels[order.status] || order.status}</span></div><b>{money(order.total)}</b></div>
+          <div className="owner-order-meta"><span>{order.customer_name || 'Customer'} · {order.customer_phone || 'No phone'}</span><span>{displayDate(order.created_at)}</span></div>
+          <div className="owner-order-items">{order.items.map((item) => `${item.item_name} × ${item.quantity}`).join(' · ')}</div>
+          {order.requires_prepayment ? <div className="order-payment-proof"><strong>Payment proof submitted</strong><span>Transaction reference: {order.payment_reference || 'Not provided'}</span>{order.payment_proof_path && <a href={`/api/owner/orders/${order.id}/payment-proof`} target="_blank" rel="noreferrer">View uploaded proof <ExternalLink size={12} /></a>}<small>Confirm the transfer before marking this order as paid or moving it to preparation.</small></div> : null}
+          {!compact && <div className="owner-order-controls">
+            <label>Status<select value={order.status} onChange={(event) => onChange(order, { status: event.target.value })}>{Object.entries(statusLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+            <label>Payment<select value={order.payment_status} onChange={(event) => onChange(order, { paymentStatus: event.target.value, paymentMethod: event.target.value === 'paid' ? (order.payment_method || 'Cash') : order.payment_method })}><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="refunded">Refunded</option></select></label>
+            {order.payment_method && <span className="order-payment-method">{order.payment_method}</span>}
+          </div>}
+        </article>
+      ))}
+    </div>
+  )
+}
+
+function CustomerManagement({ customers, onBlock, onUnblock, busy }) {
+  if (!customers.length) return <section className="owner-page"><div className="section-heading"><div><h2>Customers</h2><p>Customer accounts are created when customers order or register on your public store.</p></div></div><div className="empty-state">No customers yet.</div></section>
+  return (
+    <section className="owner-page">
+      <div className="section-heading"><div><h2>Store customers</h2><p>Review each customer’s past orders and control who may place new online orders.</p></div><span className="customer-count">{customers.length} customers</span></div>
+      <div className="customer-list">{customers.map((customer) => <CustomerRow key={customer.id} customer={customer} onBlock={onBlock} onUnblock={onUnblock} busy={busy} />)}</div>
+    </section>
+  )
+}
+
+function CustomerRow({ customer, onBlock, onUnblock, busy }) {
+  const [reason, setReason] = useState('')
+  return (
+    <article className="customer-card">
+      <div className="customer-card-heading"><div><strong>{customer.full_name}</strong><span>{customer.phone}</span></div><span className={`customer-block-chip${customer.blocked_reason ? ' blocked' : ''}`}>{customer.blocked_reason ? 'Blocked' : 'Active'}</span></div>
+      <div className="customer-card-stats"><span>{customer.order_count} orders</span><span>Last order: {displayDate(customer.latest_order_at)}</span><span>Account created: {displayDate(customer.created_at)}</span></div>
+      {customer.blocked_reason ? <div className="customer-block-reason"><strong>Block reason</strong><p>{customer.blocked_reason}</p><button className="secondary-button small-button" disabled={busy} onClick={() => onUnblock(customer)}>Unblock customer</button></div> : <form className="customer-block-form" onSubmit={(event) => { event.preventDefault(); onBlock(customer, reason) }}><label>Reason for blocking<input value={reason} onChange={(event) => setReason(event.target.value)} maxLength="300" required placeholder="Explain why this customer cannot place online orders" /></label><button className="secondary-button small-button" disabled={busy || !reason.trim()}>Block online orders</button></form>}
+    </article>
+  )
+}
+
+function StoreSettings({ restaurant, onSubmit, busy }) {
+  const [preview, setPreview] = useState(restaurant.logo_path ? `${window.location.origin}${restaurant.logo_path}` : '')
+  const [paymentPreview, setPaymentPreview] = useState(restaurant.payment_qr_path ? `${window.location.origin}${restaurant.payment_qr_path}` : '')
+  const [error, setError] = useState('')
+  const submit = async (event) => {
+    setError('')
+    try { await onSubmit(event) } catch (submitError) { setError(submitError.message) }
+  }
+  return (
+    <section className="owner-page">
+      <div className="section-heading"><div><h2>Public store details</h2><p>Customers see these details on your online restaurant store.</p></div></div>
+      <form className="settings-form" onSubmit={submit}>
+        <div className="settings-fields">
+          <label>Restaurant name<input name="name" required maxLength="100" defaultValue={restaurant.name} /></label>
+          <label>Store URL slug<input name="slug" required maxLength="50" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" defaultValue={restaurant.slug} /><small>Public link: /store/{restaurant.slug}</small></label>
+          <label>Contact phone<input name="phone" maxLength="40" defaultValue={restaurant.phone} /></label>
+          <label>Address<input name="address" maxLength="500" defaultValue={restaurant.address} /></label>
+          <label>Order fulfillment<select name="fulfillmentMode" defaultValue={restaurant.fulfillment_mode}><option value="pickup_delivery">Pickup and delivery</option><option value="pickup_only">Pickup only</option></select><small>Customers can choose only the services you offer.</small></label>
+          <label className="full-span">Store description<textarea name="description" rows="3" maxLength="700" defaultValue={restaurant.description} /></label>
+        </div>
+        <label className="upload-field">Restaurant logo<input name="logo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPreview(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : '')} /><small>JPEG, PNG or WebP; maximum 5 MB.</small>{preview && <img className="logo-preview" src={preview} alt="Restaurant logo preview" />}</label>
+        <div className="store-prepayment-settings">
+          <label className="checkbox-label"><input type="checkbox" name="prepaymentRequired" value="true" defaultChecked={Boolean(restaurant.prepayment_required)} /> Require customers to pay before placing online orders</label>
+          <label>Payment instructions<textarea name="paymentInstructions" rows="3" maxLength="500" defaultValue={restaurant.payment_instructions || ''} placeholder="Share your bank/mobile wallet name, account number and transfer instructions." /><small>Required when prepayment is enabled.</small></label>
+          <label className="upload-field">Payment QR code<input name="paymentQr" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPaymentPreview(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : '')} /><small>Customers can scan this to pay. JPEG, PNG or WebP; maximum 5 MB.</small>{paymentPreview && <img className="payment-qr-preview" src={paymentPreview} alt="Payment QR preview" />}</label>
+        </div>
+        <p className="subtle-copy">The public store is visible only after a platform admin activates your subscription.</p>
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <button className="primary-button" disabled={busy}><Check size={16} /> Save store details</button>
+      </form>
+      <div className="store-qr-section"><div className="section-heading"><div><h2>Branded store QR card</h2><p>Download and display this code so customers can open your store directly.</p></div></div><StoreQrCard restaurant={restaurant} /></div>
+    </section>
+  )
+}
+
+function SubscriptionPage({ restaurant, plans, onSubmit, busy }) {
+  const currentPlan = plans.find((plan) => plan.id === restaurant.plan_id)
+  const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.daily_view_limit ? `${plan.daily_view_limit.toLocaleString('en-BD')} daily views` : 'Unlimited views'}`
+  return (
+    <section className="owner-page">
+      <div className="section-heading"><div><h2>Monthly subscription</h2><p>Choose a plan. The platform administrator reviews requests and confirms payments manually.</p></div></div>
+      <div className="subscription-summary"><span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span><strong>{currentPlan ? `${currentPlan.name} · ${money(currentPlan.monthly_price)}/month` : 'No plan assigned'}</strong><span>{currentPlan ? quotaDescription(currentPlan) : 'Plan quotas are set by the platform administrator.'}</span><span>{restaurant.subscription_expires_at ? `Expires ${displayDate(restaurant.subscription_expires_at)}` : 'No active subscription period'}</span></div>
+      {plans.length ? (
+        <form className="plan-request-form" onSubmit={onSubmit}>
+          <label>Available plan<select name="planId" required defaultValue={currentPlan?.id || ''}><option value="" disabled>Select a plan</option>{plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} — {money(plan.monthly_price)} / month · {quotaDescription(plan)}{plan.description ? ` · ${plan.description}` : ''}</option>)}</select></label>
+          <label>Payment reference / note (optional)<input name="note" maxLength="300" placeholder="How or when you paid the platform admin" /></label>
+          <button className="primary-button" disabled={busy || restaurant.subscription_status === 'active'}><CreditCard size={16} /> {busy ? 'Sending…' : 'Request activation / renewal'}</button>
+        </form>
+      ) : <div className="empty-state">The platform administrator has not published a subscription plan yet.</div>}
+      <div className="info-card"><strong>Manual subscription approval</strong><p>This app does not collect subscription money automatically. Contact the platform administrator and provide your payment reference. The admin will activate your plan and expiry date after confirming payment.</p></div>
+    </section>
+  )
+}
+
+function MenuEditor({ item, onSubmit, onClose, busy }) {
+  const [preview, setPreview] = useState(item.image_path ? `${window.location.origin}${item.image_path}` : '')
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      <form className="edit-modal" onSubmit={onSubmit} onMouseDown={(event) => event.stopPropagation()}>
+        <div className="section-heading"><div><span className="eyebrow">RESTAURANT MENU</span><h2>{item.id ? 'Edit menu item' : 'Add menu item'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
+        <label>Item name<input name="name" required maxLength="100" defaultValue={item.name} /></label>
+        <label>Category<input name="category" required maxLength="50" defaultValue={item.category} placeholder="Burger, Drinks…" /></label>
+        <label>Description<input name="description" maxLength="300" defaultValue={item.description} /></label>
+        <label>Price (৳)<input name="price" type="number" min="1" max="10000000" step="1" required defaultValue={item.price} /></label>
+        <label className="upload-field">Product photo<input name="image" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPreview(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : preview)} /><small>Choose a file from your device. JPEG, PNG or WebP, max 5 MB. No image URL.</small>{preview && <img className="product-preview" src={preview} alt="Selected product preview" />}</label>
+        {item.id &&         <label className="checkbox-label"><input type="hidden" name="isAvailable" value={item.is_available ? 'true' : 'false'} /><input type="checkbox" checked={Boolean(item.is_available)} onChange={(event) => { event.currentTarget.form.elements.namedItem('isAvailable').value = String(event.currentTarget.checked) }} /> Available in public store</label>}
+        <div className="modal-buttons"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={busy}><Check size={16} /> Save item</button></div>
+      </form>
+    </div>
+  )
+}
+
+function RestaurantLogo({ path }) {
+  return <span className="workspace-logo-wrap"><Store size={20} />{path && <img className="workspace-logo" src={path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
+}
+
+function ImageThumb({ path }) {
+  return <span className="menu-thumb menu-thumb-empty"><UtensilsCrossed size={18} />{path && <img src={path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
+}
+
+function Stat({ label, value, note }) {
+  return <article className="stat-card"><span>{label}</span><strong>{value}</strong><small>{note}</small></article>
+}
+
+function TrafficStat({ label, value, note, limited = false }) {
+  return <article className={`traffic-stat${limited ? ' limit-reached' : ''}`}><span>{label}</span><strong>{value}</strong><small>{note}</small></article>
+}

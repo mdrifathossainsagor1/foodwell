@@ -1,0 +1,290 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { Minus, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
+
+const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
+const visitorIds = new Map()
+const orderStatuses = {
+  pending: 'Awaiting restaurant confirmation',
+  confirmed: 'Confirmed',
+  preparing: 'Being prepared',
+  ready: 'Ready for pickup',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+}
+
+export default function Storefront({ request }) {
+  const { slug } = useParams()
+  const [loadResult, setLoadResult] = useState({ slug: '', record: null, error: '' })
+  const [cart, setCart] = useState([])
+  const [category, setCategory] = useState('All')
+  const [search, setSearch] = useState('')
+  const [orderError, setOrderError] = useState('')
+  const [success, setSuccess] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [fulfillmentChoice, setFulfillmentChoice] = useState('delivery')
+  const [customer, setCustomer] = useState(null)
+  const [customerOrders, setCustomerOrders] = useState([])
+  const [accountMode, setAccountMode] = useState('login')
+  const [accountError, setAccountError] = useState('')
+  const [accountBusy, setAccountBusy] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    request(`/api/store/${encodeURIComponent(slug)}`)
+      .then((result) => { if (active) setLoadResult({ slug, record: result, error: '' }) })
+      .catch((requestError) => { if (active) setLoadResult({ slug, record: null, error: requestError.message }) })
+    return () => { active = false }
+  }, [request, slug])
+
+  const record = loadResult.slug === slug ? loadResult.record : null
+  const storeError = loadResult.slug === slug ? loadResult.error : ''
+  useEffect(() => {
+    if (!record) return undefined
+    let active = true
+    const loadCustomer = async () => {
+      try {
+        const result = await request(`/api/store/${encodeURIComponent(slug)}/customer/me`)
+        if (!active) return
+        setCustomer(result.customer)
+        if (result.customer) {
+          const history = await request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
+          if (active) setCustomerOrders(history.orders)
+        } else {
+          setCustomerOrders([])
+        }
+      } catch (error) {
+        if (active) setAccountError(error.message)
+      }
+    }
+    loadCustomer()
+    return () => { active = false }
+  }, [record, request, slug])
+  useEffect(() => {
+    if (!record) return undefined
+    let active = true
+    const visitorId = getVisitorId(slug)
+    const heartbeat = () => request(`/api/store/${encodeURIComponent(slug)}/presence`, {
+      method: 'POST',
+      body: { visitorId },
+    }).catch((error) => {
+      if (active) console.error('Unable to update live store presence:', error)
+    })
+    heartbeat()
+    const timer = window.setInterval(heartbeat, 20000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [record, request, slug])
+
+  const unavailableMessage = storeError === 'This restaurant store is not available.'
+    ? 'This store address may be incorrect, or the restaurant subscription has not been approved yet.'
+    : storeError.includes('daily page-view limit')
+      ? 'This store has reached its daily page-view limit. Please try again tomorrow at midnight Bangladesh time.'
+    : storeError
+  const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0)
+  const taxRate = Number(record?.restaurant.tax_rate) || 0
+  const tax = Math.round(subtotal * taxRate / 100)
+  const categories = useMemo(() => ['All', ...new Set((record?.menu || []).map((item) => item.category))], [record?.menu])
+  const visibleMenu = (record?.menu || []).filter((item) =>
+    (category === 'All' || category === item.category)
+    && `${item.name} ${item.category} ${item.description}`.toLowerCase().includes(search.toLowerCase()),
+  )
+
+  const addItem = (item) => setCart((current) => {
+    const existing = current.find((entry) => entry.id === item.id)
+    return existing
+      ? current.map((entry) => entry.id === item.id ? { ...entry, quantity: entry.quantity + 1 } : entry)
+      : [...current, { ...item, quantity: 1 }]
+  })
+
+  const changeQuantity = (id, difference) => setCart((current) => current
+    .map((item) => item.id === id ? { ...item, quantity: item.quantity + difference } : item)
+    .filter((item) => item.quantity > 0))
+
+  const submitOrder = async (event) => {
+    event.preventDefault()
+    if (!cart.length) return
+    const form = event.currentTarget
+    setBusy(true)
+    setOrderError('')
+    const formData = new FormData(form)
+    try {
+      const requestBody = {
+        customerName: formData.get('customerName'),
+        customerPhone: formData.get('customerPhone'),
+        customerPin: formData.get('customerPin'),
+        fulfillmentType: formData.get('fulfillmentType'),
+        deliveryAddress: formData.get('deliveryAddress'),
+        notes: formData.get('notes'),
+        paymentReference: formData.get('paymentReference'),
+        items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
+      }
+      let body = requestBody
+      if (restaurant.prepayment_required) {
+        formData.set('items', JSON.stringify(requestBody.items))
+        Object.entries(requestBody).forEach(([key, value]) => {
+          if (key !== 'items' && value !== null && value !== '') formData.set(key, String(value))
+        })
+        body = formData
+      }
+      const result = await request(`/api/store/${encodeURIComponent(slug)}/orders`, { method: 'POST', body })
+      setSuccess(result.order)
+      setCustomer(result.customer)
+      setCart([])
+      form.reset()
+      setFulfillmentChoice(restaurant.fulfillment_mode === 'pickup_only' ? 'pickup' : 'delivery')
+      request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
+        .then((history) => setCustomerOrders(history.orders))
+        .catch((historyError) => setAccountError(historyError.message))
+    } catch (requestError) {
+      setOrderError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const submitCustomerAccount = async (event) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const formData = new FormData(form)
+    setAccountBusy(true)
+    setAccountError('')
+    try {
+      const action = accountMode === 'register' ? 'register' : 'login'
+      const result = await request(`/api/store/${encodeURIComponent(slug)}/customer/${action}`, {
+        method: 'POST',
+        body: {
+          name: formData.get('accountName'),
+          phone: formData.get('accountPhone'),
+          pin: formData.get('accountPin'),
+        },
+      })
+      setCustomer(result.customer)
+      const history = await request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
+      setCustomerOrders(history.orders)
+      form.reset()
+    } catch (error) {
+      setAccountError(error.message)
+    } finally {
+      setAccountBusy(false)
+    }
+  }
+
+  const signOutCustomer = async () => {
+    setAccountBusy(true)
+    setAccountError('')
+    try {
+      await request(`/api/store/${encodeURIComponent(slug)}/customer/logout`, { method: 'POST', body: {} })
+      setCustomer(null)
+      setCustomerOrders([])
+    } catch (error) {
+      setAccountError(error.message)
+    } finally {
+      setAccountBusy(false)
+    }
+  }
+
+  if (!record && !storeError) return <main className="store-loading">Loading restaurant store…</main>
+  if (storeError && !record) return <main className="store-unavailable"><UtensilsCrossed size={34} /><h1>Store unavailable</h1><p>{unavailableMessage}</p><a href="/">Restaurant platform</a></main>
+
+  const { restaurant } = record
+  const fulfillment = restaurant.fulfillment_mode === 'pickup_only' ? 'pickup' : fulfillmentChoice
+  return (
+    <main className="public-store">
+      <header className="store-header">
+        <div className="store-brand">
+          <span className="store-logo-wrap"><UtensilsCrossed size={22} />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
+          <div><h1>{restaurant.name}</h1><small>{restaurant.address || 'Restaurant · Online ordering'}</small></div>
+        </div>
+        {restaurant.phone && <a className="store-phone" href={`tel:${restaurant.phone}`}>Call {restaurant.phone}</a>}
+      </header>
+      {restaurant.description && <section className="store-intro"><p>{restaurant.description}</p></section>}
+
+      <section className="public-store-layout">
+        <div className="store-menu">
+          <div className="store-menu-heading"><div><span className="eyebrow">ORDER ONLINE</span><h2>Our menu</h2></div><label className="search-field"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search dishes" /></label></div>
+          <div className="store-categories">{categories.map((item) => <button key={item} className={category === item ? 'selected' : ''} onClick={() => setCategory(item)}>{item}</button>)}</div>
+          {visibleMenu.length ? <div className="public-menu-grid">{visibleMenu.map((item) => <article className="public-product" key={item.id}>
+            <PublicImage path={item.image_path} />
+            <div className="public-product-details"><small>{item.category}</small><h3>{item.name}</h3>{item.description && <p>{item.description}</p>}<div><strong>{money(item.price)}</strong><button onClick={() => addItem(item)} aria-label={`Add ${item.name}`}><Plus size={17} /> Add</button></div></div>
+          </article>)}</div> : <div className="empty-state">No matching menu items.</div>}
+        </div>
+
+        <aside className="store-checkout">
+          <CustomerAccount
+            customer={customer}
+            orders={customerOrders}
+            mode={accountMode}
+            setMode={setAccountMode}
+            error={accountError}
+            busy={accountBusy}
+            onSubmit={submitCustomerAccount}
+            onSignOut={signOutCustomer}
+          />
+          {success ? (
+            <div className="order-success"><span><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p><small className="serial-label">TODAY'S ORDER SERIAL</small><strong className="order-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentInstructions && <div className="payment-instructions"><strong>Payment sent for confirmation</strong><p>{success.paymentInstructions}</p>{success.paymentQrPath && <img src={success.paymentQrPath} alt={`${restaurant.name} payment QR code`} />}</div>}<button className="primary-button full-button" onClick={() => setSuccess(null)}>Place another order</button></div>
+          ) : (
+            <form onSubmit={submitOrder}>
+              <div className="store-checkout-heading"><span className="eyebrow">YOUR ORDER</span><h2>Checkout</h2></div>
+              <div className="store-cart-items">
+                {cart.length ? cart.map((item) => <div className="store-cart-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeQuantity(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeQuantity(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>) : <div className="store-cart-empty"><ShoppingBag size={24} /><span>Your cart is empty</span></div>}
+              </div>
+              <div className="store-cart-total"><span>Subtotal</span><b>{money(subtotal)}</b><span>Tax ({taxRate}%)</span><b>{money(tax)}</b><strong>Total</strong><strong>{money(subtotal + tax)}</strong></div>
+              <div className="store-customer-fields">
+                {customer ? <><input type="hidden" name="customerName" value={customer.name} /><input type="hidden" name="customerPhone" value={customer.phone} /><div className="signed-in-order">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div></> : <><label>Your name<input name="customerName" autoComplete="name" required maxLength="100" /></label><label>Phone number<input name="customerPhone" type="tel" autoComplete="tel" required maxLength="40" /></label><label>Customer PIN<input name="customerPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete="new-password" required /><small>Set a private 6–12 digit PIN for secure order history access.</small></label></>}
+                <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => setFulfillmentChoice(event.target.value)}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}<option value="pickup">Pickup</option></select></label>
+                {fulfillment === 'delivery' && <label>Delivery address<input name="deliveryAddress" required maxLength="500" autoComplete="street-address" /></label>}
+                <label>Order note (optional)<textarea name="notes" rows="2" maxLength="500" /></label>
+                {restaurant.prepayment_required && <><div className="store-payment-instructions"><strong>Payment required before ordering</strong><p>{restaurant.payment_instructions}</p>{restaurant.payment_qr_path && <img src={restaurant.payment_qr_path} alt={`${restaurant.name} payment QR code`} />}</div><label>Transaction reference<input name="paymentReference" required maxLength="100" placeholder="Enter your transfer transaction ID" /></label><label>Upload payment proof<input name="paymentProof" type="file" accept="image/jpeg,image/png,image/webp" required /><small>JPEG, PNG or WebP image, maximum 5 MB.</small></label></>}
+              </div>
+              {orderError && <div className="form-error" role="alert">{orderError}</div>}
+              <div className="request-payment-note">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
+              <button className="primary-button full-button" disabled={!cart.length || busy}>{busy ? 'Sending order…' : `Send order request · ${money(subtotal + tax)}`}</button>
+            </form>
+          )}
+        </aside>
+      </section>
+      <footer className="store-footer">{restaurant.name} · Store powered by Foodwell</footer>
+    </main>
+  )
+}
+
+function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmit, onSignOut }) {
+  return (
+    <section className="customer-account-panel">
+      <div className="customer-account-heading"><div><span className="eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <button className="text-button" disabled={busy} onClick={onSignOut}>Sign out</button>}</div>
+      {customer ? orders.length ? <div className="customer-order-history">{orders.map((order) => <article className="customer-order-card" key={order.id}><div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`customer-order-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div><b>{money(order.total)}</b><small>{new Date(order.created_at).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{order.items.map((item) => `${item.name} × ${item.quantity}`).join(' · ')}</small>{!['completed', 'cancelled'].includes(order.status) && <span className="customer-queue-position">{order.active_orders_ahead ? `${order.active_orders_ahead} active orders ahead` : 'You are next in the queue'}</span>}{order.payment_status !== 'paid' && <span className="customer-payment-status">Payment: {order.payment_status}</span>}</article>)}</div> : <p className="customer-history-empty">Your past and current orders will appear here.</p> : <><p className="customer-account-copy">Sign in to find your order status and place future orders faster. New customers can create an account here or securely during checkout.</p><div className="customer-account-tabs"><button type="button" className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="customer-account-form" onSubmit={onSubmit}><label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label><label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /><small>Use the 6–12 digit PIN you set when registering.</small></label><button className="secondary-button full-button" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in and view orders'}</button></form></>}
+      {error && <div className="form-error" role="alert">{error}</div>}
+    </section>
+  )
+}
+
+function getVisitorId(slug) {
+  if (visitorIds.has(slug)) return visitorIds.get(slug)
+  const key = `foodwell-live-visitor:${slug}`
+  let visitorId
+  try {
+    visitorId = window.sessionStorage.getItem(key)
+  } catch (error) {
+    console.warn('Session storage is unavailable for live visitor tracking:', error)
+  }
+  if (!visitorId || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(visitorId)) {
+    visitorId = window.crypto.randomUUID()
+    try {
+      window.sessionStorage.setItem(key, visitorId)
+    } catch (error) {
+      console.warn('Unable to persist the live visitor id for this tab:', error)
+    }
+  }
+  visitorIds.set(slug, visitorId)
+  return visitorId
+}
+
+function PublicImage({ path }) {
+  return <div className={`public-product-image ${path ? '' : 'empty-image'}`}>
+    <UtensilsCrossed className="product-image-fallback" size={25} />
+    {path && <img src={path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}
+  </div>
+}

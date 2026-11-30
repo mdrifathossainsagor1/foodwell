@@ -1,0 +1,133 @@
+import { useCallback, useEffect, useState } from 'react'
+import { BrowserRouter, HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { apiRequest } from './api'
+import InstallAppButton from './components/InstallAppButton'
+import AuthPage from './pages/AuthPage'
+import OwnerApp from './pages/OwnerApp'
+import PlatformAdmin from './pages/PlatformAdmin'
+import Storefront from './pages/Storefront'
+import './App.css'
+
+function App() {
+  const [csrfToken, setCsrfToken] = useState('')
+  const [user, setUser] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [serverError, setServerError] = useState('')
+  const [adminExists, setAdminExists] = useState(null)
+  const request = useCallback((path, options) => apiRequest(path, options, csrfToken), [csrfToken])
+
+  useEffect(() => {
+    let active = true
+    const initialize = async () => {
+      try {
+        const session = await apiRequest('/api/auth/csrf')
+        if (!active) return
+        setCsrfToken(session.csrfToken)
+        const adminStatus = await apiRequest('/api/auth/admin-status')
+        if (!active) return
+        setAdminExists(adminStatus.adminExists)
+        try {
+          const result = await apiRequest('/api/auth/me')
+          if (active) setUser(result.user)
+        } catch (error) {
+          if (!error.message.includes('sign in')) throw error
+        }
+      } catch (error) {
+        if (active) setServerError(error.message)
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    initialize()
+    return () => { active = false }
+  }, [])
+
+  if (loading) return <main className="loading-view">Connecting to restaurant platform…</main>
+  if (serverError) {
+    return <main className="loading-view"><h1>Restaurant platform unavailable</h1><p>{serverError}</p><p>Start the application with <code>npm run dev</code>.</p></main>
+  }
+
+  const logout = async (navigate, destination = '/login') => {
+    try {
+      await request('/api/auth/logout', { method: 'POST' })
+      setUser(null)
+      const session = await apiRequest('/api/auth/csrf')
+      setCsrfToken(session.csrfToken)
+      navigate(destination)
+    } catch (error) {
+      setServerError(error.message)
+    }
+  }
+
+  const hashRoute = window.location.hash.startsWith('#/')
+  if (hashRoute) {
+    return (
+      <>
+        <HashRouter>
+          <Routes>
+            <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} />} />
+            <Route path="/store/:slug" element={<Storefront request={request} />} />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Routes>
+        </HashRouter>
+        <InstallAppButton />
+      </>
+    )
+  }
+
+  return (
+    <BrowserRouter>
+      <>
+        <Routes>
+          <Route path="/store/:slug" element={<Storefront request={request} />} />
+          <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} mode="login" />} />
+          <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} mode="signup" />} />
+          <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
+          <Route path="/" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} mode="login" />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+        <InstallAppButton />
+      </>
+    </BrowserRouter>
+  )
+}
+
+function HomeRedirect({ user }) {
+  if (user.role === 'platform_admin') return <PlatformAdminRedirect />
+  return <Navigate to="/owner" replace />
+}
+
+function PlatformAdminRedirect() {
+  useEffect(() => { window.location.replace('/#/admin') }, [])
+  return <main className="loading-view">Opening platform administration…</main>
+}
+
+function OwnerRoute({ request, user, logout }) {
+  const navigate = useNavigate()
+  return <OwnerApp request={request} user={user} onLogout={() => logout(navigate)} />
+}
+
+function AdminRoute({ request, user, logout }) {
+  const navigate = useNavigate()
+  return <PlatformAdmin request={request} user={user} onLogout={() => logout(navigate, '/admin')} />
+}
+
+function AdminEntry({ user, adminExists, setAdminExists, request, setUser, setCsrfToken, logout }) {
+  const navigate = useNavigate()
+  if (!adminExists) {
+    return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} setAdminExists={setAdminExists} mode="admin-setup" />
+  }
+  if (user?.role === 'platform_admin') return <AdminRoute request={request} user={user} logout={logout} />
+  if (user) {
+    return (
+      <main className="loading-view">
+        <h1>Platform administrator access required</h1>
+        <p>This account does not have platform administrator access.</p>
+        <button className="secondary-button" onClick={() => logout(navigate, '/admin')}>Sign out and use another account</button>
+      </main>
+    )
+  }
+  return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} mode="admin" />
+}
+
+export default App

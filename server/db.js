@@ -1,0 +1,255 @@
+import Database from 'better-sqlite3'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const databasePath = path.resolve(process.env.POS_DB_PATH || 'server/data/restaurant-pos.sqlite')
+fs.mkdirSync(path.dirname(databasePath), { recursive: true })
+
+export const db = new Database(databasePath)
+db.pragma('journal_mode = WAL')
+db.pragma('foreign_keys = ON')
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    full_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'platform_admin')),
+    restaurant_id TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS plans (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    monthly_price INTEGER NOT NULL CHECK (monthly_price >= 0),
+    max_products INTEGER NOT NULL DEFAULT 0 CHECK (max_products >= 0),
+    daily_view_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_view_limit >= 0),
+    currency TEXT NOT NULL DEFAULT 'BDT',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS restaurants (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    phone TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    logo_path TEXT NOT NULL DEFAULT '',
+    fulfillment_mode TEXT NOT NULL DEFAULT 'pickup_delivery'
+      CHECK (fulfillment_mode IN ('pickup_only', 'pickup_delivery')),
+    prepayment_required INTEGER NOT NULL DEFAULT 0,
+    payment_instructions TEXT NOT NULL DEFAULT '',
+    payment_qr_path TEXT NOT NULL DEFAULT '',
+    daily_view_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_view_limit >= 0),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    subscription_status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (subscription_status IN ('pending', 'active', 'expired', 'suspended')),
+    plan_id TEXT,
+    subscription_started_at TEXT,
+    subscription_expires_at TEXT,
+    subscription_requested_at TEXT,
+    subscription_note TEXT NOT NULL DEFAULT '',
+    tax_rate REAL NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (owner_user_id) REFERENCES users(id),
+    FOREIGN KEY (plan_id) REFERENCES plans(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS customers (
+    id TEXT PRIMARY KEY,
+    restaurant_id TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    phone TEXT NOT NULL,
+    pin_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (restaurant_id, phone),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS customer_blocks (
+    restaurant_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (restaurant_id, customer_id),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS menu_items (
+    id TEXT PRIMARY KEY,
+    restaurant_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    price INTEGER NOT NULL CHECK (price > 0),
+    image_path TEXT NOT NULL DEFAULT '',
+    is_available INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY,
+    restaurant_id TEXT NOT NULL,
+    order_number INTEGER NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('store', 'pos')),
+    customer_name TEXT NOT NULL DEFAULT '',
+    customer_phone TEXT NOT NULL DEFAULT '',
+    customer_id TEXT,
+    delivery_address TEXT NOT NULL DEFAULT '',
+    fulfillment_type TEXT NOT NULL CHECK (fulfillment_type IN ('delivery', 'pickup', 'dine_in')),
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled')),
+    payment_status TEXT NOT NULL DEFAULT 'unpaid'
+      CHECK (payment_status IN ('unpaid', 'paid', 'refunded')),
+    payment_method TEXT NOT NULL DEFAULT '',
+    payment_reference TEXT NOT NULL DEFAULT '',
+    payment_proof_path TEXT NOT NULL DEFAULT '',
+    requires_prepayment INTEGER NOT NULL DEFAULT 0,
+    order_day TEXT,
+    daily_serial INTEGER,
+    subtotal INTEGER NOT NULL,
+    tax INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (restaurant_id, order_number),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS order_items (
+    id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    menu_item_id TEXT,
+    item_name TEXT NOT NULL,
+    unit_price INTEGER NOT NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS subscription_events (
+    id TEXT PRIMARY KEY,
+    restaurant_id TEXT NOT NULL,
+    admin_user_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    plan_id TEXT,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE,
+    FOREIGN KEY (admin_user_id) REFERENCES users(id),
+    FOREIGN KEY (plan_id) REFERENCES plans(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS order_daily_sequences (
+    restaurant_id TEXT NOT NULL,
+    order_day TEXT NOT NULL,
+    last_serial INTEGER NOT NULL CHECK (last_serial >= 0),
+    PRIMARY KEY (restaurant_id, order_day),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS store_daily_views (
+    restaurant_id TEXT NOT NULL,
+    view_date TEXT NOT NULL,
+    view_count INTEGER NOT NULL DEFAULT 0 CHECK (view_count >= 0),
+    PRIMARY KEY (restaurant_id, view_date),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS store_live_visitors (
+    restaurant_id TEXT NOT NULL,
+    visitor_id TEXT NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    PRIMARY KEY (restaurant_id, visitor_id),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    sid TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL,
+    data TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_restaurants_owner ON restaurants(owner_user_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_single_platform_admin ON users(role)
+    WHERE role = 'platform_admin';
+  CREATE INDEX IF NOT EXISTS idx_menu_restaurant ON menu_items(restaurant_id, is_available);
+  CREATE INDEX IF NOT EXISTS idx_orders_restaurant ON orders(restaurant_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at);
+  CREATE INDEX IF NOT EXISTS idx_customers_restaurant_phone ON customers(restaurant_id, phone);
+  CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
+  CREATE INDEX IF NOT EXISTS idx_store_live_visitors_seen ON store_live_visitors(last_seen_at);
+`)
+
+function addColumnIfMissing(table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all()
+  if (!columns.some((entry) => entry.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+  }
+}
+
+addColumnIfMissing('restaurants', 'fulfillment_mode', "TEXT NOT NULL DEFAULT 'pickup_delivery'")
+addColumnIfMissing('restaurants', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('restaurants', 'prepayment_required', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('restaurants', 'payment_instructions', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('restaurants', 'payment_qr_path', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('plans', 'max_products', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('plans', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('orders', 'order_day', 'TEXT')
+addColumnIfMissing('orders', 'daily_serial', 'INTEGER')
+addColumnIfMissing('orders', 'customer_id', 'TEXT')
+addColumnIfMissing('orders', 'payment_reference', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('orders', 'payment_proof_path', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('orders', 'requires_prepayment', 'INTEGER NOT NULL DEFAULT 0')
+db.exec('CREATE INDEX IF NOT EXISTS idx_orders_restaurant_customer ON orders(restaurant_id, customer_id, created_at)')
+
+const existingOrders = db.prepare(`
+  SELECT id, restaurant_id, created_at, order_day, daily_serial
+  FROM orders
+  ORDER BY restaurant_id, created_at, order_number
+`).all()
+if (existingOrders.some((order) => !order.order_day || order.daily_serial === null)) {
+  const dayForTimestamp = db.prepare("SELECT date(?, '+6 hours') AS order_day")
+  const updateOrder = db.prepare('UPDATE orders SET order_day = ?, daily_serial = ? WHERE id = ?')
+  const saveSequence = db.prepare(`
+    INSERT INTO order_daily_sequences (restaurant_id, order_day, last_serial)
+    VALUES (?, ?, ?)
+    ON CONFLICT (restaurant_id, order_day)
+    DO UPDATE SET last_serial = MAX(order_daily_sequences.last_serial, excluded.last_serial)
+  `)
+  const initializeOrderSerials = db.transaction(() => {
+    const counters = new Map()
+    for (const order of existingOrders) {
+      const orderDay = order.order_day || dayForTimestamp.get(order.created_at).order_day
+      const key = `${order.restaurant_id}\u0000${orderDay}`
+      const dailySerial = order.daily_serial === null
+        ? (counters.get(key) ?? -1) + 1
+        : order.daily_serial
+      if (!order.order_day || order.daily_serial === null) updateOrder.run(orderDay, dailySerial, order.id)
+      counters.set(key, Math.max(counters.get(key) ?? -1, dailySerial))
+    }
+    for (const [key, lastSerial] of counters) {
+      const separator = key.indexOf('\u0000')
+      saveSequence.run(key.slice(0, separator), key.slice(separator + 1), lastSerial)
+    }
+  })
+  initializeOrderSerials()
+}
+
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_daily_serial
+    ON orders(restaurant_id, order_day, daily_serial)
+    WHERE order_day IS NOT NULL AND daily_serial IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_store_daily_views_date ON store_daily_views(view_date, restaurant_id);
+`)
+
+export function closeDatabase() {
+  db.close()
+}

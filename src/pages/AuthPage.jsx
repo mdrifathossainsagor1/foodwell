@@ -1,0 +1,95 @@
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowRight, UtensilsCrossed } from 'lucide-react'
+
+export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, mode }) {
+  const [signup, setSignup] = useState(mode === 'signup')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const navigate = useNavigate()
+  const isAdminLogin = mode === 'admin'
+  const isAdminSetup = mode === 'admin-setup'
+
+  const submit = async (event) => {
+    event.preventDefault()
+    setError('')
+    const form = new FormData(event.currentTarget)
+    const body = Object.fromEntries(form.entries())
+    if (isAdminSetup && body.password !== body.confirmPassword) {
+      setError('The passwords do not match.')
+      return
+    }
+    delete body.confirmPassword
+    setBusy(true)
+    try {
+      const path = isAdminSetup ? '/api/auth/admin/bootstrap' : `/api/auth/${signup ? 'signup' : 'login'}`
+      const result = await request(path, {
+        method: 'POST',
+        body,
+      })
+      setCsrfToken(result.csrfToken)
+      if (isAdminSetup) setAdminExists(true)
+      setUser(result.user)
+      navigate(isAdminLogin || isAdminSetup ? '/admin' : result.user.role === 'platform_admin' ? '/#/admin' : '/owner')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="auth-page">
+      <section className="auth-hero">
+        <div className="auth-brand"><span><UtensilsCrossed size={22} /></span><strong>Foodwell</strong></div>
+        <div className="auth-hero-copy">
+          <span className="eyebrow">RESTAURANT COMMERCE PLATFORM</span>
+          <h1>Your restaurant.<br />Your own online store.</h1>
+          <p>Manage your menu, take customer orders, and run your restaurant from one simple workspace.</p>
+        </div>
+        <div className="auth-hero-foot">Restaurant operations · Online ordering · Subscription management</div>
+      </section>
+
+      <section className="auth-form-side">
+        <form className="auth-card" onSubmit={submit}>
+          <span className="eyebrow">{isAdminSetup ? 'FIRST-TIME SETUP' : isAdminLogin ? 'PLATFORM ADMINISTRATOR' : signup ? 'GET STARTED' : 'WELCOME BACK'}</span>
+          <h2>{isAdminSetup ? 'Create the platform administrator' : isAdminLogin ? 'Platform administrator sign in' : signup ? 'Create your restaurant account' : 'Sign in to your account'}</h2>
+          <p className="auth-subtitle">{isAdminSetup ? 'This is a one-time setup. Only one platform administrator can be created.' : isAdminLogin ? 'Sign in with the single platform administrator account.' : signup ? 'Your store is created after signup. An admin will review your monthly subscription.' : 'Enter your account details to continue.'}</p>
+
+          {isAdminSetup && (
+            <>
+              <label>Administrator name<input name="fullName" autoComplete="name" required maxLength="100" placeholder="Your name" /></label>
+              <label>Administrator email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="admin@example.com" /></label>
+              <label>Password<input name="password" type="password" autoComplete="new-password" required minLength="16" maxLength="128" placeholder="At least 16 characters" /></label>
+              <label>Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="128" /></label>
+            </>
+          )}
+          {signup && !isAdminSetup && (
+            <>
+              <label>Full name<input name="fullName" autoComplete="name" required maxLength="100" placeholder="Your name" /></label>
+              <label>Restaurant name<input name="restaurantName" required maxLength="100" placeholder="Example: Green Garden Cafe" /></label>
+              <div className="form-columns">
+                <label>Phone<input name="phone" autoComplete="tel" maxLength="40" placeholder="+880..." /></label>
+                <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" /></label>
+              </div>
+              <label>Restaurant address<input name="address" autoComplete="street-address" maxLength="500" placeholder="Area, city" /></label>
+            </>
+          )}
+          {!signup && !isAdminSetup && <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" /></label>}
+          {!isAdminSetup && <label>Password<input name="password" type="password" autoComplete={signup ? 'new-password' : 'current-password'} required minLength={signup ? 12 : 1} maxLength="128" placeholder={signup ? 'At least 12 characters' : 'Your password'} /></label>}
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <button className="primary-button full-button" type="submit" disabled={busy}>
+            {busy ? 'Please wait...' : isAdminSetup ? 'Create first administrator' : signup ? 'Create restaurant account' : 'Sign in'} <ArrowRight size={17} />
+          </button>
+          {!isAdminLogin && !isAdminSetup && <p className="auth-switch">
+            {signup ? 'Already have an account?' : 'New to Foodwell?'}{' '}
+            <button type="button" onClick={() => { setSignup(!signup); setError('') }}>
+              {signup ? 'Sign in' : 'Create an account'}
+            </button>
+          </p>}
+          {isAdminSetup && <p className="admin-setup-note">After this account is created, new administrator registration closes. You can change this password later from the admin Security page.</p>}
+        </form>
+      </section>
+    </main>
+  )
+}
