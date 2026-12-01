@@ -3,107 +3,77 @@ import { Download } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import BrandLogo from './BrandLogo'
 
+const PRINT_PNG_WIDTH = 3000
+const PRINT_PNG_HEIGHT = 4200
+
 export default function StoreQrCard({ restaurant }) {
   const qrRef = useRef(null)
   const [error, setError] = useState('')
+  const [downloadingFormat, setDownloadingFormat] = useState('')
   const storeUrl = `${window.location.origin}/store/${encodeURIComponent(restaurant.slug)}`
 
-  const downloadCard = async () => {
+  const downloadCard = async (format) => {
     setError('')
-    let svgUrl = ''
-    let downloadUrl = ''
+    setDownloadingFormat(format)
+    let renderUrl = ''
     try {
-      const svg = qrRef.current?.querySelector('svg')
-      if (!svg) throw new Error('The store QR code is not ready yet.')
-      const serialized = new XMLSerializer().serializeToString(svg)
-      svgUrl = URL.createObjectURL(new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' }))
-      const qrImage = new Image()
-      qrImage.src = svgUrl
-      await new Promise((resolve, reject) => {
-        qrImage.onload = resolve
-        qrImage.onerror = () => reject(new Error('The QR code image could not be prepared.'))
-      })
-      const brandImage = new Image()
-      await new Promise((resolve) => {
-        brandImage.onload = resolve
-        brandImage.onerror = resolve
-        brandImage.src = new URL('/foodwell-icon.svg?v=2', window.location.origin).href
-      })
-      let logoImage = null
+      const qr = qrRef.current?.querySelector('svg')
+      if (!qr) throw new Error('The store QR code is not ready yet.')
+
+      const brandLogo = await fetchDataUrl('/foodwell-icon.svg?v=2')
+      let storeLogo = brandLogo
       if (restaurant.logo_path) {
-        logoImage = new Image()
-        logoImage.src = new URL(restaurant.logo_path, window.location.origin).href
-        await new Promise((resolve) => {
-          logoImage.onload = resolve
-          logoImage.onerror = () => resolve()
-        })
+        try {
+          storeLogo = await fetchDataUrl(new URL(restaurant.logo_path, window.location.origin).href)
+        } catch {
+          throw new Error('The restaurant logo could not be loaded. Please try again or upload the logo again.')
+        }
       }
 
+      const qrSvg = qr.cloneNode(true)
+      qrSvg.setAttribute('x', '125')
+      qrSvg.setAttribute('y', '278')
+      qrSvg.setAttribute('width', '250')
+      qrSvg.setAttribute('height', '250')
+      const qrMarkup = new XMLSerializer().serializeToString(qrSvg)
+      const cardSvg = createCardSvg({
+        width: PRINT_PNG_WIDTH,
+        height: PRINT_PNG_HEIGHT,
+        restaurantName: restaurant.name,
+        fulfillmentMode: restaurant.fulfillment_mode,
+        storeUrl,
+        brandLogo,
+        storeLogo,
+        qrMarkup,
+      })
+
+      if (format === 'svg') {
+        downloadBlob(new Blob([cardSvg], { type: 'image/svg+xml;charset=utf-8' }), `${restaurant.slug}-qr-card-vector.svg`)
+        return
+      }
+
+      renderUrl = URL.createObjectURL(new Blob([cardSvg], { type: 'image/svg+xml;charset=utf-8' }))
+      const printImage = new Image()
+      await new Promise((resolve, reject) => {
+        printImage.onload = resolve
+        printImage.onerror = () => reject(new Error('The high-resolution card could not be prepared.'))
+        printImage.src = renderUrl
+      })
       const canvas = document.createElement('canvas')
-      canvas.width = 500
-      canvas.height = 700
+      canvas.width = PRINT_PNG_WIDTH
+      canvas.height = PRINT_PNG_HEIGHT
       const context = canvas.getContext('2d')
       if (!context) throw new Error('Image download is not supported in this browser.')
-      context.fillStyle = '#f1f4f1'
-      context.fillRect(0, 0, canvas.width, canvas.height)
-      drawRoundedRect(context, 20, 20, 460, 660, 22, '#ffffff')
-      drawRoundedRect(context, 20, 20, 460, 130, 22, '#155b42')
-      context.fillStyle = '#155b42'
-      context.fillRect(20, 128, 460, 24)
-      if (logoImage?.naturalWidth || brandImage.naturalWidth) {
-        context.save()
-        context.beginPath()
-        context.arc(78, 85, 32, 0, Math.PI * 2)
-        context.clip()
-        context.drawImage(logoImage?.naturalWidth ? logoImage : brandImage, 46, 53, 64, 64)
-        context.restore()
-      } else {
-        drawRoundedRect(context, 46, 53, 64, 64, 16, '#28775a')
-        context.fillStyle = '#ffffff'
-        context.font = '700 19px Arial, sans-serif'
-        context.textAlign = 'center'
-        context.fillText('FW', 78, 91)
-      }
-      context.fillStyle = '#b8d5c3'
-      context.font = '700 10px Arial, sans-serif'
-      context.textAlign = 'left'
-      if (brandImage.naturalWidth) context.drawImage(brandImage, 132, 48, 18, 18)
-      context.fillText('FOODWELL', 155, 62)
-      context.fillStyle = '#ffffff'
-      context.font = '700 25px "Nirmala UI", "Noto Sans Bengali", Arial, sans-serif'
-      context.fillText(restaurant.name.slice(0, 30), 132, 104, 325)
-      context.textAlign = 'center'
-      context.fillStyle = '#155b42'
-      context.font = '700 30px "Nirmala UI", "Noto Sans Bengali", sans-serif'
-      context.fillText('লাইনে না দাঁড়িয়ে', 250, 207)
-      context.fillText('অর্ডার করুন এখানে', 250, 247)
-      context.drawImage(qrImage, 125, 278, 250, 250)
-      context.fillStyle = '#155b42'
-      context.font = '700 14px Arial, sans-serif'
-      context.fillText('SCAN TO OPEN STORE', 250, 558)
-      context.fillStyle = '#65736a'
-      context.font = '12px Arial, sans-serif'
-      context.fillText('Browse the menu · Order in seconds', 250, 580)
-      context.fillStyle = '#155b42'
-      context.font = '700 12px Arial, sans-serif'
-      context.fillText(restaurant.fulfillment_mode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP  ·  DELIVERY', 250, 614)
-      context.fillStyle = '#65736a'
-      context.font = '10px Arial, sans-serif'
-      context.fillText(storeUrl, 250, 638, 420)
-
+      context.drawImage(printImage, 0, 0, PRINT_PNG_WIDTH, PRINT_PNG_HEIGHT)
       const png = await new Promise((resolve, reject) => {
-        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('The QR card could not be downloaded.')), 'image/png')
+        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('The high-resolution card could not be downloaded.')), 'image/png')
       })
-      downloadUrl = URL.createObjectURL(png)
-      const link = document.createElement('a')
-      link.href = downloadUrl
-      link.download = `${restaurant.slug}-qr-card.png`
-      link.click()
+      downloadBlob(png, `${restaurant.slug}-qr-card-3000x4200.png`)
     } catch (downloadError) {
-      setError(downloadError.message)
+      setError(downloadError.message || 'The QR card could not be downloaded.')
     } finally {
-      if (downloadUrl) window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000)
-      if (svgUrl) URL.revokeObjectURL(svgUrl)
+      if (renderUrl) URL.revokeObjectURL(renderUrl)
+      setDownloadingFormat('')
     }
   }
 
@@ -119,20 +89,74 @@ export default function StoreQrCard({ restaurant }) {
         <div className="store-qr-code" ref={qrRef}><QRCodeSVG value={storeUrl} size={160} level="M" includeMargin /></div>
         <div className="store-qr-footer"><strong>{restaurant.fulfillment_mode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP · DELIVERY'}</strong><small>{storeUrl}</small></div>
       </div>
-      <button className="secondary-button" type="button" onClick={downloadCard}><Download size={15} /> Download branded QR card</button>
+      <div className="store-qr-download-actions">
+        <button className="primary-button" type="button" disabled={Boolean(downloadingFormat)} onClick={() => downloadCard('svg')}>
+          <Download size={15} /> {downloadingFormat === 'svg' ? 'Preparing vector card…' : 'Download vector SVG · Best for large prints'}
+        </button>
+        <button className="secondary-button" type="button" disabled={Boolean(downloadingFormat)} onClick={() => downloadCard('png')}>
+          <Download size={15} /> {downloadingFormat === 'png' ? 'Preparing high-resolution PNG…' : `Download high-resolution PNG · ${PRINT_PNG_WIDTH} × ${PRINT_PNG_HEIGHT}`}
+        </button>
+      </div>
+      <small className="store-qr-print-note">The vector SVG stays sharp at any print size. The PNG is 3000 × 4200 pixels; photo logo detail depends on the uploaded image.</small>
       {error && <span className="form-error" role="alert">{error}</span>}
     </article>
   )
 }
 
-function drawRoundedRect(context, x, y, width, height, radius, color) {
-  context.fillStyle = color
-  context.beginPath()
-  context.moveTo(x + radius, y)
-  context.arcTo(x + width, y, x + width, y + height, radius)
-  context.arcTo(x + width, y + height, x, y + height, radius)
-  context.arcTo(x, y + height, x, y, radius)
-  context.arcTo(x, y, x + width, y, radius)
-  context.closePath()
-  context.fill()
+async function fetchDataUrl(url) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('An image required for the card could not be loaded.')
+  const blob = await response.blob()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('An image required for the card could not be embedded.'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+function createCardSvg({ width, height, restaurantName, fulfillmentMode, storeUrl, brandLogo, storeLogo, qrMarkup }) {
+  const name = String(restaurantName).slice(0, 30)
+  const url = escapeXml(storeUrl)
+  const fulfillment = fulfillmentMode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP  ·  DELIVERY'
+  const nameFit = name.length > 23 ? ' textLength="325" lengthAdjust="spacingAndGlyphs"' : ''
+  const urlFit = storeUrl.length > 60 ? ' textLength="420" lengthAdjust="spacingAndGlyphs"' : ''
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 500 700">
+  <defs><clipPath id="store-logo-clip"><circle cx="78" cy="85" r="32"/></clipPath></defs>
+  <rect width="500" height="700" fill="#f1f4f1"/>
+  <rect x="20" y="20" width="460" height="660" rx="22" fill="#fff"/>
+  <rect x="20" y="20" width="460" height="130" rx="22" fill="#155b42"/>
+  <rect x="20" y="128" width="460" height="24" fill="#155b42"/>
+  <image href="${storeLogo}" x="46" y="53" width="64" height="64" preserveAspectRatio="xMidYMid slice" clip-path="url(#store-logo-clip)"/>
+  <image href="${brandLogo}" x="132" y="48" width="18" height="18"/>
+  <text x="155" y="62" fill="#b8d5c3" font-family="Arial,sans-serif" font-size="10" font-weight="700" letter-spacing="1">FOODWELL</text>
+  <text x="132" y="104" fill="#fff" font-family="Nirmala UI,Noto Sans Bengali,Arial,sans-serif" font-size="25" font-weight="700"${nameFit}>${escapeXml(name)}</text>
+  <text x="250" y="207" fill="#155b42" font-family="Nirmala UI,Noto Sans Bengali,sans-serif" font-size="30" font-weight="700" text-anchor="middle">লাইনে না দাঁড়িয়ে</text>
+  <text x="250" y="247" fill="#155b42" font-family="Nirmala UI,Noto Sans Bengali,sans-serif" font-size="30" font-weight="700" text-anchor="middle">অর্ডার করুন এখানে</text>
+  ${qrMarkup}
+  <text x="250" y="558" fill="#155b42" font-family="Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" letter-spacing=".4">SCAN TO OPEN STORE</text>
+  <text x="250" y="580" fill="#65736a" font-family="Arial,sans-serif" font-size="12" text-anchor="middle">Browse the menu · Order in seconds</text>
+  <text x="250" y="614" fill="#155b42" font-family="Arial,sans-serif" font-size="12" font-weight="700" text-anchor="middle" letter-spacing=".6">${fulfillment}</text>
+  <text x="250" y="638" fill="#65736a" font-family="Arial,sans-serif" font-size="10" text-anchor="middle"${urlFit}>${url}</text>
+</svg>`
+}
+
+function escapeXml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&apos;',
+  })[character])
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

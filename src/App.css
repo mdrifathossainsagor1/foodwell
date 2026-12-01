@@ -477,6 +477,9 @@ a { color: inherit; }
 .store-qr-footer { padding: 0 12px 13px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .store-qr-footer strong { color: #155b42; font-size: 9px; letter-spacing: .6px; }
 .store-qr-footer small { max-width: 100%; overflow-wrap: anywhere; color: #849087; text-align: center; font-size: 8px; }
+.store-qr-download-actions { display: flex; flex-direction: column; gap: 7px; }
+.store-qr-download-actions button { min-height: 38px; padding: 8px 10px; line-height: 1.4; white-space: normal; }
+.store-qr-print-note { color: #849087; font-size: 9px; line-height: 1.5; text-align: center; }
 .store-qr-card>.form-error { font-size: 10px; }
 .admin-store-tools { margin-top: 13px; display: grid; grid-template-columns: 1fr; align-items: start; gap: 12px; }
 .view-limit-editor { min-width: 0; padding: 12px; display: grid; grid-template-columns: minmax(0,1fr) 100px auto; align-items: center; gap: 8px; border: 1px solid #dfe9e1; border-radius: 9px; background: #f8fbf8; }
