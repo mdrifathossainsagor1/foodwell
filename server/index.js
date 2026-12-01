@@ -270,6 +270,37 @@ function deleteImage(imagePath, { privateImage = false } = {}) {
   })
 }
 
+const ORDER_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+
+function getOrderRetentionCutoff() {
+  return new Date(Date.now() - ORDER_RETENTION_MS).toISOString()
+}
+
+async function removePaymentProof(imagePath) {
+  if (!imagePath) return
+  try {
+    await fs.promises.unlink(path.join(paymentProofDirectory, path.basename(imagePath)))
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+}
+
+async function purgeExpiredOrders(cutoff = getOrderRetentionCutoff()) {
+  let deleted = 0
+  while (true) {
+    const orders = db.prepare(`SELECT id,payment_proof_path FROM orders
+      WHERE created_at < ? ORDER BY created_at ASC LIMIT 100`).all(cutoff)
+    if (!orders.length) return deleted
+
+    for (const order of orders) await removePaymentProof(order.payment_proof_path)
+    const placeholders = orders.map(() => '?').join(',')
+    const result = db.prepare(`DELETE FROM orders
+      WHERE created_at < ? AND id IN (${placeholders})`).run(cutoff, ...orders.map((order) => order.id))
+    if (!result.changes) continue
+    deleted += result.changes
+  }
+}
+
 function getRestaurant(restaurantId) {
   const restaurant = db.prepare(`
     SELECT r.*, p.name AS plan_name, p.monthly_price, p.currency,
@@ -1463,6 +1494,31 @@ app.patch('/api/admin/account/password', authenticate, requirePlatformAdmin, asy
   res.json({ ok: true })
 })
 
+app.get('/api/admin/old-orders', authenticate, requirePlatformAdmin, (_req, res) => {
+  const cutoff = getOrderRetentionCutoff()
+  const count = db.prepare('SELECT COUNT(*) AS count FROM orders WHERE created_at < ?').get(cutoff).count
+  const orders = db.prepare(`SELECT o.id,o.restaurant_id,o.order_number,o.daily_serial,o.customer_name,o.customer_phone,
+    o.status,o.payment_status,o.total,o.created_at,r.name AS restaurant_name
+    FROM orders o LEFT JOIN restaurants r ON r.id=o.restaurant_id
+    WHERE o.created_at < ? ORDER BY o.created_at ASC LIMIT 100`).all(cutoff)
+  res.json({ cutoff, count, orders, hasMore: count > orders.length })
+})
+
+app.post('/api/admin/old-orders/purge', authenticate, requirePlatformAdmin, async (_req, res) => {
+  res.json({ deleted: await purgeExpiredOrders() })
+})
+
+app.delete('/api/admin/old-orders/:id', authenticate, requirePlatformAdmin, async (req, res) => {
+  const cutoff = getOrderRetentionCutoff()
+  const order = db.prepare('SELECT id,payment_proof_path,created_at FROM orders WHERE id = ?').get(req.params.id)
+  if (!order) throw httpError(404, 'Order history not found.')
+  if (order.created_at >= cutoff) throw httpError(409, 'Only order history older than 30 days can be permanently deleted.')
+  await removePaymentProof(order.payment_proof_path)
+  const result = db.prepare('DELETE FROM orders WHERE id = ? AND created_at < ?').run(order.id, cutoff)
+  if (!result.changes) throw httpError(409, 'This order history was already deleted or is not eligible for cleanup.')
+  res.json({ deleted: 1 })
+})
+
 app.get('/api/admin/reports', authenticate, requirePlatformAdmin, (req, res) => {
   res.json(getReportData({
     range: getReportRange(req.query),
@@ -1841,9 +1897,23 @@ const visitorCleanupTimer = setInterval(() => {
 }, 60 * 60 * 1000)
 visitorCleanupTimer.unref()
 
+async function runOrderRetentionCleanup() {
+  try {
+    const deleted = await purgeExpiredOrders()
+    if (deleted) console.log(`Deleted ${deleted} order records older than 30 days.`)
+  } catch (error) {
+    console.error('Unable to clean expired order history:', error)
+  }
+}
+
+runOrderRetentionCleanup()
+const orderRetentionTimer = setInterval(runOrderRetentionCleanup, 60 * 60 * 1000)
+orderRetentionTimer.unref()
+
 function shutdown() {
   clearInterval(cleanupTimer)
   clearInterval(visitorCleanupTimer)
+  clearInterval(orderRetentionTimer)
   server.close(() => {
     db.close()
     process.exit(0)

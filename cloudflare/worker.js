@@ -264,6 +264,31 @@ async function dbRun(env, sql, ...values) {
   return env.DB.prepare(sql).bind(...values).run()
 }
 
+const ORDER_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+
+function getOrderRetentionCutoff() {
+  return new Date(Date.now() - ORDER_RETENTION_MS).toISOString()
+}
+
+async function purgeExpiredOrders(env, cutoff = getOrderRetentionCutoff()) {
+  let deleted = 0
+  while (true) {
+    const orders = await dbAll(env, `SELECT id,payment_proof_path FROM orders
+      WHERE created_at < ? ORDER BY created_at ASC LIMIT 100`, cutoff)
+    if (!orders.length) return deleted
+
+    for (const order of orders) {
+      if (order.payment_proof_path) await deleteImage(env, order.payment_proof_path, { privateImage: true })
+    }
+
+    const ids = orders.map((order) => order.id)
+    const result = await dbRun(env, `DELETE FROM orders
+      WHERE created_at < ? AND id IN (${ids.map(() => '?').join(',')})`, cutoff, ...ids)
+    if (!result.meta.changes) continue
+    deleted += result.meta.changes
+  }
+}
+
 async function enforceRateLimit(request, env, scope, limit, windowMs, message) {
   const ip = request.headers.get('cf-connecting-ip') || 'local'
   const key = await crypto.subtle.importKey(
@@ -1413,6 +1438,34 @@ async function handleApi(request, env, ctx) {
     await ensureAdmin()
     return json({ traffic: await getPlatformTraffic(env) })
   }
+  if (path === '/api/admin/old-orders' && method === 'GET') {
+    await ensureAdmin()
+    const cutoff = getOrderRetentionCutoff()
+    const [total, orders] = await Promise.all([
+      dbFirst(env, 'SELECT COUNT(*) AS count FROM orders WHERE created_at < ?', cutoff),
+      dbAll(env, `SELECT o.id,o.restaurant_id,o.order_number,o.daily_serial,o.customer_name,o.customer_phone,
+        o.status,o.payment_status,o.total,o.created_at,r.name AS restaurant_name
+        FROM orders o LEFT JOIN restaurants r ON r.id=o.restaurant_id
+        WHERE o.created_at < ? ORDER BY o.created_at ASC LIMIT 100`, cutoff),
+    ])
+    return json({ cutoff, count: total.count, orders, hasMore: total.count > orders.length })
+  }
+  if (path === '/api/admin/old-orders/purge' && method === 'POST') {
+    await ensureAdmin()
+    return json({ deleted: await purgeExpiredOrders(env) })
+  }
+  const oldOrderRoute = route('/api/admin/old-orders/:id')
+  if (oldOrderRoute && method === 'DELETE') {
+    await ensureAdmin()
+    const cutoff = getOrderRetentionCutoff()
+    const order = await dbFirst(env, 'SELECT id,payment_proof_path,created_at FROM orders WHERE id=?', oldOrderRoute.id)
+    if (!order) fail(404, 'Order history not found.')
+    if (order.created_at >= cutoff) fail(409, 'Only order history older than 30 days can be permanently deleted.')
+    if (order.payment_proof_path) await deleteImage(env, order.payment_proof_path, { privateImage: true })
+    const result = await dbRun(env, 'DELETE FROM orders WHERE id=? AND created_at < ?', order.id, cutoff)
+    if (!result.meta.changes) fail(409, 'This order history was already deleted or is not eligible for cleanup.')
+    return json({ deleted: 1 })
+  }
   if (path === '/api/admin/reports' && method === 'GET') {
     await ensureAdmin()
     return json(await getReportData(env, { range: validateReportRange(url.searchParams), page: reportPage(url.searchParams.get('page')) }))
@@ -1673,5 +1726,7 @@ export default {
   async scheduled(_controller, env) {
     await dbRun(env, 'DELETE FROM store_live_visitors WHERE last_seen_at < ?', Date.now() - 24 * 60 * 60 * 1000)
     await dbRun(env, 'DELETE FROM request_rate_limits WHERE window_started_at < ?', Date.now() - 60 * 60 * 1000)
+    const deletedOrders = await purgeExpiredOrders(env)
+    if (deletedOrders) console.log(`Deleted ${deletedOrders} order records older than 30 days.`)
   },
 }

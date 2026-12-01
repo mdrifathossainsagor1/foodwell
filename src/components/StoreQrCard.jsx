@@ -34,46 +34,54 @@ export default function StoreQrCard({ restaurant }) {
 
       const canvas = document.createElement('canvas')
       canvas.width = 500
-      canvas.height = 640
+      canvas.height = 700
       const context = canvas.getContext('2d')
       if (!context) throw new Error('Image download is not supported in this browser.')
       context.fillStyle = '#f1f4f1'
       context.fillRect(0, 0, canvas.width, canvas.height)
-      drawRoundedRect(context, 20, 20, 460, 600, 22, '#ffffff')
-      drawRoundedRect(context, 20, 20, 460, 142, 22, '#155b42')
+      drawRoundedRect(context, 20, 20, 460, 660, 22, '#ffffff')
+      drawRoundedRect(context, 20, 20, 460, 130, 22, '#155b42')
       context.fillStyle = '#155b42'
-      context.fillRect(20, 140, 460, 22)
-      context.fillStyle = '#b8d5c3'
-      context.font = '700 11px Arial, sans-serif'
-      context.textAlign = 'center'
-      context.fillText('FOODWELL', 250, 58)
-      context.fillStyle = '#ffffff'
-      context.font = '700 24px Arial, sans-serif'
-      context.fillText(restaurant.name.slice(0, 30), 250, 102, 410)
-      context.fillStyle = '#d8e6dc'
-      context.font = '12px Arial, sans-serif'
-      context.fillText('Scan to view menu and order', 250, 128)
+      context.fillRect(20, 128, 460, 24)
       if (logoImage?.naturalWidth) {
         context.save()
         context.beginPath()
-        context.arc(250, 191, 20, 0, Math.PI * 2)
+        context.arc(78, 85, 32, 0, Math.PI * 2)
         context.clip()
-        context.drawImage(logoImage, 230, 171, 40, 40)
+        context.drawImage(logoImage, 46, 53, 64, 64)
         context.restore()
+      } else {
+        drawRoundedRect(context, 46, 53, 64, 64, 16, '#28775a')
+        context.fillStyle = '#ffffff'
+        context.font = '700 19px Arial, sans-serif'
+        context.textAlign = 'center'
+        context.fillText('FW', 78, 91)
       }
-      context.drawImage(qrImage, 130, 222, 240, 240)
+      context.fillStyle = '#b8d5c3'
+      context.font = '700 10px Arial, sans-serif'
+      context.textAlign = 'left'
+      context.fillText('FOODWELL', 132, 67)
+      context.fillStyle = '#ffffff'
+      context.font = '700 25px "Nirmala UI", "Noto Sans Bengali", Arial, sans-serif'
+      context.fillText(restaurant.name.slice(0, 30), 132, 104, 325)
+      context.textAlign = 'center'
+      context.fillStyle = '#155b42'
+      context.font = '700 30px "Nirmala UI", "Noto Sans Bengali", sans-serif'
+      context.fillText('লাইনে না দাঁড়িয়ে', 250, 207)
+      context.fillText('অর্ডার করুন এখানে', 250, 247)
+      context.drawImage(qrImage, 125, 278, 250, 250)
       context.fillStyle = '#155b42'
       context.font = '700 14px Arial, sans-serif'
-      context.fillText('SCAN TO OPEN STORE', 250, 500)
+      context.fillText('SCAN TO OPEN STORE', 250, 558)
       context.fillStyle = '#65736a'
       context.font = '12px Arial, sans-serif'
-      context.fillText('Browse the menu · Order in seconds', 250, 522)
+      context.fillText('Browse the menu · Order in seconds', 250, 580)
       context.fillStyle = '#155b42'
       context.font = '700 12px Arial, sans-serif'
-      context.fillText(restaurant.fulfillment_mode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP  ·  DELIVERY', 250, 570)
+      context.fillText(restaurant.fulfillment_mode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP  ·  DELIVERY', 250, 614)
       context.fillStyle = '#65736a'
       context.font = '10px Arial, sans-serif'
-      context.fillText(storeUrl, 250, 592, 420)
+      context.fillText(storeUrl, 250, 638, 420)
 
       const png = await new Promise((resolve, reject) => {
         canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('The QR card could not be downloaded.')), 'image/png')
@@ -99,6 +107,7 @@ export default function StoreQrCard({ restaurant }) {
           <span className="store-qr-logo">{restaurant.logo_path ? <img src={restaurant.logo_path} alt="" /> : <QrCode size={22} />}</span>
           <div><strong>{restaurant.name}</strong><small>Browse the menu · Order in seconds</small></div>
         </div>
+        <div className="store-qr-tagline">লাইনে না দাঁড়িয়ে<br />অর্ডার করুন এখানে</div>
         <div className="store-qr-code" ref={qrRef}><QRCodeSVG value={storeUrl} size={160} level="M" includeMargin /></div>
         <div className="store-qr-footer"><strong>{restaurant.fulfillment_mode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP · DELIVERY'}</strong><small>{storeUrl}</small></div>
       </div>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   BarChart3, Building2, Check, CreditCard, ExternalLink, Gift, KeyRound, LayoutDashboard,
-  LogOut, Plus, Store, X,
+  LogOut, Plus, Store, Trash2, X,
 } from 'lucide-react'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
@@ -19,6 +19,8 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
   const [paymentData, setPaymentData] = useState(null)
   const [report, setReport] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
+  const [oldOrderData, setOldOrderData] = useState(null)
+  const [oldOrdersLoading, setOldOrdersLoading] = useState(false)
   const [selectedOrders, setSelectedOrders] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -77,6 +79,19 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
     }
   }, [request])
 
+  const loadOldOrders = useCallback(async () => {
+    setOldOrdersLoading(true)
+    try {
+      const result = await request('/api/admin/old-orders')
+      setOldOrderData(result)
+      setError('')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setOldOrdersLoading(false)
+    }
+  }, [request])
+
   useEffect(() => {
     let active = true
     Promise.resolve().then(() => { if (active) return loadData() })
@@ -96,6 +111,10 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
   useEffect(() => {
     if (section === 'payments') Promise.resolve().then(() => loadPayments())
   }, [section, loadPayments])
+
+  useEffect(() => {
+    if (section === 'old-orders') Promise.resolve().then(() => loadOldOrders())
+  }, [section, loadOldOrders])
 
   useEffect(() => {
     if (!['overview', 'restaurants'].includes(section)) return undefined
@@ -313,6 +332,40 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
     }
   }
 
+  const deleteOldOrder = async (order) => {
+    const orderLabel = order.daily_serial == null ? `Order #${order.order_number}` : `Serial #${order.daily_serial}`
+    if (!window.confirm(`Permanently delete ${orderLabel} for ${order.restaurant_name}? Only order history older than 30 days can be deleted.`)) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await request(`/api/admin/old-orders/${order.id}`, { method: 'DELETE' })
+      setNotice(`${orderLabel} was permanently deleted.`)
+      await Promise.all([loadOldOrders(), loadData()])
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const purgeOldOrders = async () => {
+    const count = Number(oldOrderData?.count || 0)
+    if (!count || !window.confirm(`Permanently delete all ${count} order history records older than 30 days? Customer accounts and subscription/referral records will be retained.`)) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await request('/api/admin/old-orders/purge', { method: 'POST' })
+      setNotice(`${result.deleted} expired order history record${result.deleted === 1 ? '' : 's'} permanently deleted.`)
+      await Promise.all([loadOldOrders(), loadData()])
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const changePassword = async (event) => {
     event.preventDefault()
     const form = event.currentTarget
@@ -372,13 +425,14 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           <button className={section === 'plans' ? 'selected' : ''} aria-label="Subscription plans" title="Subscription plans" onClick={() => setSection('plans')}><CreditCard size={18} /><span>Subscription plans</span></button>
           <button className={section === 'payments' ? 'selected' : ''} aria-label="Payment verification" title="Payment verification" onClick={() => { setSection('payments'); setError(''); setNotice('') }}><CreditCard size={18} /><span>Payments</span></button>
           <button className={section === 'referrals' ? 'selected' : ''} aria-label="Referrals" title="Referrals" onClick={() => { setSection('referrals'); setError(''); setNotice('') }}><Gift size={18} /><span>Referrals</span></button>
+          <button className={section === 'old-orders' ? 'selected' : ''} aria-label="Order retention" title="Order retention" onClick={() => { setSection('old-orders'); setError(''); setNotice('') }}><Trash2 size={18} /><span>Order history</span></button>
           <button className={section === 'security' ? 'selected' : ''} aria-label="Security" title="Security" onClick={() => setSection('security')}><KeyRound size={18} /><span>Security</span></button>
         </nav>
         <button className="workspace-logout" aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={17} /> Sign out <small>{user.name}</small></button>
       </aside>
 
       <main className="workspace-main">
-        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : section === 'payments' ? 'Payment verification' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : section === 'payments' ? loadPayments : loadData}>Refresh data</button></header>
+        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : section === 'payments' ? 'Payment verification' : section === 'old-orders' ? 'Order retention' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : section === 'payments' ? loadPayments : section === 'old-orders' ? loadOldOrders : loadData}>Refresh data</button></header>
         {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
         {section === 'overview' && <AdminOverview overview={overview} restaurants={restaurants} setSection={setSection} />}
         {section === 'restaurants' && <RestaurantManagement restaurants={restaurants} review={reviewSubscription} openOrders={openOrders} busy={busy} />}
@@ -394,11 +448,41 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
         {section === 'plans' && <PlanManagement plans={plans} onCreate={createPlan} onUpdate={updatePlan} busy={busy} />}
         {section === 'payments' && <PaymentManagement data={paymentData} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} onReview={reviewSubscriptionPayment} busy={busy} onRefresh={loadPayments} />}
         {section === 'referrals' && <ReferralManagement data={referralData} onCreate={createReferral} onUpdate={updateReferral} onUpdateCommission={updateCommission} busy={busy} onRefresh={loadReferrals} />}
+        {section === 'old-orders' && <OrderRetentionManagement data={oldOrderData} loading={oldOrdersLoading} busy={busy} onDelete={deleteOldOrder} onPurge={purgeOldOrders} onRefresh={loadOldOrders} />}
         {section === 'security' && <AdminSecurity onSubmit={changePassword} busy={busy} />}
       </main>
 
       {selectedOrders && <RestaurantOrdersModal record={selectedOrders} onClose={() => setSelectedOrders(null)} />}
     </div>
+  )
+}
+
+function OrderRetentionManagement({ data, loading, busy, onDelete, onPurge, onRefresh }) {
+  if (!data) return <section className="owner-page"><div className="empty-state">Expired order history is loading…{!loading && <button className="secondary-button" onClick={onRefresh}>Try again</button>}</div></section>
+
+  return (
+    <section className="owner-page">
+      <div className="notice-banner warning order-retention-notice">
+        Orders older than 30 days are automatically purged hourly. Deletion permanently removes order records, their items, and attached payment proofs. Customer accounts and all restaurant, subscription, referral, and commission records are retained.
+      </div>
+      <div className="section-heading order-retention-heading">
+        <div><h2>{Number(data.count).toLocaleString('en-BD')} expired order{Number(data.count) === 1 ? '' : 's'}</h2><p>Eligible for permanent deletion since before {displayDate(data.cutoff)}.</p></div>
+        <button className="text-danger" disabled={busy || loading || !data.count} onClick={onPurge}><Trash2 size={14} /> Delete all expired orders</button>
+      </div>
+      {data.orders.length ? <div className="expired-order-list">
+        {data.orders.map((order) => (
+          <article className="expired-order-card" key={order.id}>
+            <div className="expired-order-details">
+              <strong>{order.restaurant_name || 'Restaurant'} · {order.daily_serial == null ? `Order #${order.order_number}` : `Serial #${order.daily_serial} · Order #${order.order_number}`}</strong>
+              <span>{order.customer_name || 'Customer'} · {order.customer_phone || 'No phone'} · {displayDate(order.created_at)}</span>
+              <small>{order.status} · {order.payment_status} · {money(order.total)}</small>
+            </div>
+            <button className="text-danger small-button" disabled={busy || loading} onClick={() => onDelete(order)}><Trash2 size={13} /> Delete permanently</button>
+          </article>
+        ))}
+        {data.hasMore && <p className="expired-order-more">Showing the 100 oldest records. “Delete all expired orders” applies to all {Number(data.count).toLocaleString('en-BD')} eligible records.</p>}
+      </div> : <div className="empty-state">No order history is older than 30 days.</div>}
+    </section>
   )
 }
 

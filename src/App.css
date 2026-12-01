@@ -332,6 +332,17 @@ a { color: inherit; }
 .admin-order-line { padding: 10px 0; display: flex; flex-direction: column; gap: 4px; border-bottom: 1px solid var(--line); font-size: 10px; }
 .admin-order-line>div { display: flex; justify-content: space-between; gap: 9px; }
 .admin-order-line span,.admin-order-line small { color: #7a857d; }
+.order-retention-notice { margin: 0 0 18px; }
+.order-retention-heading { align-items: flex-start; }
+.order-retention-heading>div { min-width: 0; }
+.order-retention-heading .text-danger { min-height: 34px; padding: 0 10px; border-color: #efcfcb; border-radius: 7px; background: #fff4f3; white-space: nowrap; }
+.expired-order-list { display: flex; flex-direction: column; gap: 8px; }
+.expired-order-card { padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.expired-order-details { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.expired-order-details strong { color: var(--ink); font-size: 11px; }
+.expired-order-details span,.expired-order-details small,.expired-order-more { color: #7a857d; font-size: 9px; line-height: 1.5; }
+.expired-order-card .text-danger { flex: 0 0 auto; }
+.expired-order-more { margin: 4px 0 0; }
 
 .public-store { min-height: 100vh; background: #f7f8f6; }
 .store-header { min-height: 82px; padding: 13px max(calc((100vw - 1200px)/2),24px); display: flex; align-items: center; justify-content: space-between; gap: 15px; border-bottom: 1px solid var(--line); background: #fff; }
@@ -456,6 +467,7 @@ a { color: inherit; }
 .store-qr-title strong,.store-qr-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .store-qr-title strong { font-size: 13px; }
 .store-qr-title small { margin-top: 4px; color: #87918a; font-size: 9px; }
+.store-qr-tagline { padding: 8px 12px 0; color: #155b42; font-family: "Nirmala UI","Noto Sans Bengali",sans-serif; font-size: clamp(20px,5vw,25px); font-weight: 800; line-height: 1.55; text-align: center; }
 .store-qr-code { width: max-content; max-width: 100%; margin: 12px auto; padding: 13px; border: 1px solid #edf0eb; border-radius: 9px; background: #fff; }
 .store-qr-code svg { display: block; max-width: 100%; height: auto; }
 .store-qr-footer { padding: 0 12px 13px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
