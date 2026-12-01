@@ -44,6 +44,8 @@ db.exec(`
     logo_path TEXT NOT NULL DEFAULT '',
     fulfillment_mode TEXT NOT NULL DEFAULT 'pickup_delivery'
       CHECK (fulfillment_mode IN ('pickup_only', 'pickup_delivery')),
+    preparation_time_minutes INTEGER NOT NULL DEFAULT 20
+      CHECK (preparation_time_minutes BETWEEN 5 AND 240),
     prepayment_required INTEGER NOT NULL DEFAULT 0,
     payment_instructions TEXT NOT NULL DEFAULT '',
     payment_qr_path TEXT NOT NULL DEFAULT '',
@@ -108,6 +110,9 @@ db.exec(`
     delivery_address TEXT NOT NULL DEFAULT '',
     fulfillment_type TEXT NOT NULL CHECK (fulfillment_type IN ('delivery', 'pickup', 'dine_in')),
     notes TEXT NOT NULL DEFAULT '',
+    preparation_time_minutes INTEGER NOT NULL DEFAULT 20
+      CHECK (preparation_time_minutes BETWEEN 5 AND 240),
+    estimated_ready_at TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending'
       CHECK (status IN ('pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled')),
     payment_status TEXT NOT NULL DEFAULT 'unpaid'
@@ -309,6 +314,7 @@ function addColumnIfMissing(table, column, definition) {
 }
 
 addColumnIfMissing('restaurants', 'fulfillment_mode', "TEXT NOT NULL DEFAULT 'pickup_delivery'")
+addColumnIfMissing('restaurants', 'preparation_time_minutes', 'INTEGER NOT NULL DEFAULT 20 CHECK (preparation_time_minutes BETWEEN 5 AND 240)')
 addColumnIfMissing('restaurants', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('restaurants', 'prepayment_required', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('restaurants', 'payment_instructions', "TEXT NOT NULL DEFAULT ''")
@@ -323,6 +329,8 @@ addColumnIfMissing('orders', 'customer_id', 'TEXT')
 addColumnIfMissing('orders', 'payment_reference', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'payment_sender_number', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'payment_receiver_number', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('orders', 'preparation_time_minutes', 'INTEGER NOT NULL DEFAULT 20 CHECK (preparation_time_minutes BETWEEN 5 AND 240)')
+addColumnIfMissing('orders', 'estimated_ready_at', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'payment_proof_path', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'requires_prepayment', 'INTEGER NOT NULL DEFAULT 0')
 db.prepare(`INSERT OR IGNORE INTO store_order_payment_transactions (restaurant_id,transaction_id,order_id,created_at)

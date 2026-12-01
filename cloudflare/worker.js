@@ -516,6 +516,7 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
   const tax = Math.round(subtotal * restaurant.tax_rate / 100)
   const total = subtotal + tax
   const orderId = crypto.randomUUID()
+  const preparationTimeMinutes = Number(restaurant.preparation_time_minutes) || 20
   const storePaymentMethod = source === 'store' && restaurant.prepayment_required
     ? await dbFirst(env, `SELECT p.id,p.name,a.receive_number FROM restaurant_payment_accounts a
       JOIN mfs_providers p ON p.id=a.provider_id
@@ -547,15 +548,18 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
   const orderInsert = env.DB.prepare(`
     INSERT INTO orders (id, restaurant_id, order_number, source, customer_name, customer_phone, customer_id,
       delivery_address, fulfillment_type, notes, status, payment_status, payment_method, payment_reference,
-      payment_proof_path, payment_sender_number, payment_receiver_number, requires_prepayment, order_day, daily_serial,
-      subtotal, tax, total, created_at)
-    SELECT ?, ?, nums.next_number, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, seq.last_serial, ?, ?, ?, ?
+      preparation_time_minutes, estimated_ready_at, payment_proof_path, payment_sender_number,
+      payment_receiver_number, requires_prepayment, order_day, daily_serial, subtotal, tax, total, created_at)
+    SELECT ?, ?, nums.next_number,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      seq.last_serial, ?, ?, ?, ?
     FROM order_number_sequences nums JOIN order_daily_sequences seq ON seq.restaurant_id = nums.restaurant_id
       AND seq.order_day = ? WHERE nums.restaurant_id = ?
   `).bind(
     orderId, restaurant.id, source, name, phone, customerId, address, fulfillment, notes,
     'pending', source === 'pos' ? 'paid' : 'unpaid',
-    paymentMethod, paymentReference, proofPath, paymentSenderNumber, paymentReceiverNumber,
+    paymentMethod, paymentReference, preparationTimeMinutes, '', proofPath, paymentSenderNumber, paymentReceiverNumber,
     requiresPrepayment,
     day, subtotal, tax, total, createdAt, day, restaurant.id,
   )
@@ -584,7 +588,8 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
 async function readCustomerOrders(env, restaurant, customer) {
   const orders = await dbAll(env, `
     SELECT o.id, o.order_number, o.daily_serial, o.order_day, o.status, o.payment_status,
-      o.payment_reference, o.fulfillment_type, o.total, o.created_at,
+      o.payment_reference, o.fulfillment_type, o.preparation_time_minutes, o.estimated_ready_at,
+      o.total, o.created_at,
       (SELECT COUNT(*) FROM orders prior WHERE prior.restaurant_id = o.restaurant_id
         AND prior.order_day = o.order_day AND prior.daily_serial < o.daily_serial
         AND prior.status NOT IN ('completed', 'cancelled')) AS active_orders_ahead
@@ -863,6 +868,12 @@ async function handleApi(request, env, ctx) {
     const phone = cleanText(input.phone || '', 'Phone number', 40)
     const address = cleanText(input.address || '', 'Address', 500)
     const description = cleanText(input.description || '', 'Store description', 700)
+    const preparationTimeMinutes = input.preparationTimeMinutes === undefined
+      ? Number(current.preparation_time_minutes) || 20
+      : Number(input.preparationTimeMinutes)
+    if (!Number.isInteger(preparationTimeMinutes) || preparationTimeMinutes < 5 || preparationTimeMinutes > 240) {
+      fail(400, 'Preparation time must be a whole number between 5 and 240 minutes.')
+    }
     const fulfillmentMode = cleanText(input.fulfillmentMode, 'Order fulfillment mode', 30, { required: true })
     if (!['pickup_only', 'pickup_delivery'].includes(fulfillmentMode)) fail(400, 'Choose pickup only or pickup and delivery.')
     const prepaymentRequired = input.prepaymentRequired === 'true' ? 1 : 0
@@ -880,8 +891,8 @@ async function handleApi(request, env, ctx) {
     try {
       paymentQr = input.paymentQr instanceof File && input.paymentQr.size ? await uploadImage(env, input.paymentQr) : current.payment_qr_path
       await dbRun(env, `UPDATE restaurants SET name=?,slug=?,phone=?,address=?,description=?,logo_path=?,
-        fulfillment_mode=?,prepayment_required=?,payment_instructions=?,payment_qr_path=? WHERE id=?`,
-      name, slug, phone, address, description, logo, fulfillmentMode, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
+        fulfillment_mode=?,preparation_time_minutes=?,prepayment_required=?,payment_instructions=?,payment_qr_path=? WHERE id=?`,
+      name, slug, phone, address, description, logo, fulfillmentMode, preparationTimeMinutes, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
     } catch (error) {
       if (logo !== current.logo_path) await deleteImage(env, logo)
       if (paymentQr !== current.payment_qr_path) await deleteImage(env, paymentQr)
@@ -1120,8 +1131,11 @@ async function handleApi(request, env, ctx) {
     if (order.source === 'store' && order.requires_prepayment && paymentStatus !== 'paid' && !['pending', 'cancelled'].includes(status)) {
       fail(409, 'Verify the customer payment before confirming or preparing this order.')
     }
-    await dbRun(env, 'UPDATE orders SET status=?,payment_status=?,payment_method=? WHERE id=? AND restaurant_id=?',
-      status, paymentStatus, paymentMethod, ownerOrderRoute.id, user.restaurant_id)
+    const estimatedReadyAt = status === 'preparing' && status !== order.status
+      ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60_000).toISOString()
+      : order.estimated_ready_at
+    await dbRun(env, 'UPDATE orders SET status=?,payment_status=?,payment_method=?,estimated_ready_at=? WHERE id=? AND restaurant_id=?',
+      status, paymentStatus, paymentMethod, estimatedReadyAt, ownerOrderRoute.id, user.restaurant_id)
     return json({ order: await dbFirst(env, 'SELECT * FROM orders WHERE id=? AND restaurant_id=?', ownerOrderRoute.id, user.restaurant_id) })
   }
 
@@ -1146,6 +1160,7 @@ async function handleApi(request, env, ctx) {
         id: restaurant.id, name: restaurant.name, slug: restaurant.slug, phone: restaurant.phone,
         address: restaurant.address, description: restaurant.description, logo_path: restaurant.logo_path,
         tax_rate: restaurant.tax_rate, fulfillment_mode: restaurant.fulfillment_mode,
+        preparation_time_minutes: restaurant.preparation_time_minutes,
         prepayment_required: restaurant.prepayment_required, payment_instructions: restaurant.payment_instructions,
         payment_qr_path: restaurant.payment_qr_path,
       },
@@ -1255,6 +1270,7 @@ async function handleApi(request, env, ctx) {
         paymentMethod: order.payment_method, paymentReference: order.payment_reference,
         paymentSenderNumber: order.payment_sender_number,
         paymentReceiverNumber: order.payment_receiver_number,
+        preparationTimeMinutes: order.preparation_time_minutes,
         paymentInstructions: restaurant.prepayment_required ? restaurant.payment_instructions : '',
         paymentQrPath: restaurant.prepayment_required ? restaurant.payment_qr_path : '',
         subtotal: order.subtotal, tax: order.tax, total: order.total,

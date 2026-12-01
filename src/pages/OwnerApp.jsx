@@ -19,6 +19,7 @@ const ownerSections = [
 ]
 const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
 const displayDate = (date) => date ? new Date(date).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+const displayDhakaTime = (date) => date ? new Date(date).toLocaleTimeString('en-BD', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : '—'
 const statusLabels = {
   pending: 'New request', confirmed: 'Confirmed', preparing: 'Preparing',
   ready: 'Ready for pickup', completed: 'Completed', cancelled: 'Cancelled',
@@ -470,6 +471,7 @@ function OwnerOrders({ orders, onChange, compact = false }) {
           <div className="owner-order-head"><div><strong>Order serial #{order.daily_serial ?? order.order_number}</strong><span className={`status-chip ${order.status}`}>{statusLabels[order.status] || order.status}</span></div><b>{money(order.total)}</b></div>
           <div className="owner-order-meta"><span>{order.customer_name || 'Customer'} · {order.customer_phone || 'No phone'}</span><span>{displayDate(order.created_at)}</span></div>
           <div className="owner-order-items">{order.items.map((item) => `${item.item_name} × ${item.quantity}`).join(' · ')}</div>
+          <div className="order-preparation-estimate"><span>Prep estimate: about {order.preparation_time_minutes || 20} min</span>{order.estimated_ready_at && <span>Expected ready around {displayDhakaTime(order.estimated_ready_at)} · Bangladesh time</span>}</div>
           {order.requires_prepayment ? <div className="order-payment-proof"><strong>Customer payment · {order.payment_method || 'MFS'}</strong><span>Transaction ID: {order.payment_reference || 'Not provided'}</span><span>Sender: {order.payment_sender_number || '—'} · Received at: {order.payment_receiver_number || '—'}</span><small>Verify the transfer against your MFS account before confirming the order.</small></div> : null}
           {!compact && <div className="owner-order-controls">
             <label>Payment<select value={order.payment_status} onChange={(event) => onChange(order, { paymentStatus: event.target.value, paymentMethod: event.target.value === 'paid' ? (order.payment_method || 'Cash') : order.payment_method })}><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="refunded">Refunded</option></select></label>
@@ -530,6 +532,7 @@ function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubm
           <label>Contact phone<input name="phone" maxLength="40" defaultValue={restaurant.phone} /></label>
           <label>Address<input name="address" maxLength="500" defaultValue={restaurant.address} /></label>
           <label>Order fulfillment<select name="fulfillmentMode" defaultValue={restaurant.fulfillment_mode}><option value="pickup_delivery">Pickup and delivery</option><option value="pickup_only">Pickup only</option></select><small>Customers can choose only the services you offer.</small></label>
+          <label>Default preparation time (minutes)<input name="preparationTimeMinutes" type="number" min="5" max="240" step="1" required defaultValue={restaurant.preparation_time_minutes || 20} /><small>Customers see this estimate. The ready-time clock starts when you mark an order as preparing.</small></label>
           <label className="full-span">Store description<textarea name="description" rows="3" maxLength="700" defaultValue={restaurant.description} /></label>
         </div>
         <label className="upload-field">Restaurant logo<input name="logo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPreview(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : '')} /><small>JPEG, PNG or WebP; maximum 5 MB.</small>{preview && <img className="logo-preview" src={preview} alt="Restaurant logo preview" />}</label>

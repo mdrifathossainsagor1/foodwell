@@ -162,6 +162,7 @@ a { color: inherit; }
 .status-chip.confirmed { background: #edf4fa; color: #486f87; }
 .owner-order-meta { margin-top: 7px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; color: #87918a; font-size: 9px; }
 .owner-order-items { margin-top: 8px; color: #4e5851; font-size: 10px; line-height: 1.5; }
+.order-preparation-estimate { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px 12px; color: #6d7f72; font-size: 9px; }
 .owner-order-controls { margin-top: 12px; display: flex; align-items: end; gap: 9px; flex-wrap: wrap; }
 .owner-order-controls label { display: flex; flex-direction: column; gap: 4px; color: #828b85; font-size: 9px; }
 .owner-order-controls select { min-height: 31px; border: 1px solid var(--line); border-radius: 6px; background: white; color: #4e5851; font-size: 10px; }
@@ -406,6 +407,9 @@ a { color: inherit; }
 .store-customer-fields input,.store-customer-fields select,.store-customer-fields textarea { width: 100%; min-height: 35px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; outline: 0; background: #fff; color: var(--ink); font-size: 10px; }
 .store-customer-fields textarea { resize: vertical; }
 .request-payment-note { margin-top: 11px; padding: 9px; border-radius: 6px; background: #f4f6f4; color: #737d76; font-size: 9px; line-height: 1.45; }
+.prep-time-note { margin: 10px 0; padding: 10px 11px; display: flex; flex-direction: column; gap: 4px; border: 1px solid #d5e8db; border-radius: 8px; background: #f3faf5; color: #52685a; text-align: left; }
+.prep-time-note strong { color: #176844; font-size: 10px; line-height: 1.45; }
+.prep-time-note span { color: #718078; font-size: 9px; line-height: 1.5; }
 .order-success { min-height: 420px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .order-success>span { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; background: var(--green-soft); color: var(--green); }
 .order-success h2 { margin: 13px 0 5px; font-size: 19px; }
@@ -423,13 +427,6 @@ a { color: inherit; }
 .admin-security-form label { display: flex; flex-direction: column; gap: 6px; color: #4e5851; font-size: 11px; font-weight: 700; }
 .admin-security-form input { width: 100%; min-height: 41px; padding: 0 11px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font-size: 12px; }
 .admin-security-form .primary-button { align-self: flex-start; }
-.pwa-install-control { position: fixed; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 20; display: flex; align-items: flex-end; flex-direction: column; gap: 8px; }
-.pwa-install-button { min-height: 42px; padding: 0 14px; display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 22px; background: #17865b; box-shadow: 0 3px 14px rgba(20,65,43,.22); color: #fff; font-size: 12px; font-weight: 750; }
-.pwa-install-button:hover { background: #116946; }
-.pwa-install-help { position: relative; width: min(320px,calc(100vw - 28px)); padding: 15px 34px 13px 15px; border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: 0 5px 25px rgba(25,40,30,.16); color: var(--ink); }
-.pwa-install-help strong { font-size: 13px; }
-.pwa-install-help p { margin: 7px 0 0; color: #657069; font-size: 11px; line-height: 1.55; }
-.pwa-help-close { position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 6px; background: #f3f5f3; color: #68736b; }
 .traffic-grid { margin: -12px 0 26px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
 .traffic-stat,.traffic-grid .stat-card { min-width: 0; min-height: 105px; padding: 14px; border: 1px solid #cfe6d7; border-radius: 10px; background: linear-gradient(135deg,#f3fbf5,#fff); }
 .traffic-stat.limit-reached { border-color: #efc9c4; background: #fff6f4; }
@@ -640,6 +637,4 @@ a { color: inherit; }
   .store-checkout { position: static; }
   .workspace-header { flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; }
   .admin-security-form { padding: 13px; }
-  .pwa-install-control { right: 12px; bottom: calc(78px + env(safe-area-inset-bottom)); }
-  .pwa-install-help { margin-bottom: 2px; }
 }

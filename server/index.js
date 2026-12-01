@@ -638,6 +638,7 @@ function createOrder(restaurant, input, source, customerId = null) {
   const tax = Math.round(subtotal * restaurant.tax_rate / 100)
   const total = subtotal + tax
   const orderId = crypto.randomUUID()
+  const preparationTimeMinutes = Number(restaurant.preparation_time_minutes) || 20
   const storePaymentMethod = source === 'store' && restaurant.prepayment_required
     ? db.prepare(`SELECT p.id,p.name,a.receive_number FROM restaurant_payment_accounts a
       JOIN mfs_providers p ON p.id=a.provider_id
@@ -669,9 +670,10 @@ function createOrder(restaurant, input, source, customerId = null) {
     INSERT INTO orders (
       id, restaurant_id, order_number, source, customer_name, customer_phone,
       customer_id, delivery_address, fulfillment_type, notes, status, payment_status, payment_method,
+      preparation_time_minutes, estimated_ready_at,
       payment_reference, payment_proof_path, payment_sender_number, payment_receiver_number, requires_prepayment,
       order_day, daily_serial, subtotal, tax, total, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const insertPaymentTransaction = db.prepare(`INSERT INTO store_order_payment_transactions
     (restaurant_id,transaction_id,order_id,created_at) VALUES (?,?,?,?)`)
@@ -694,7 +696,8 @@ function createOrder(restaurant, input, source, customerId = null) {
     saveDailySequence.run(restaurant.id, orderDay, dailySerial)
     insertOrder.run(
       orderId, restaurant.id, nextNumber, source, name, phone, customerId, address,
-      fulfillment, notes, status, paymentStatus, paymentMethod, paymentReference,
+      fulfillment, notes, status, paymentStatus, paymentMethod,
+      preparationTimeMinutes, '', paymentReference,
       paymentProofPath,
       paymentSenderNumber, paymentReceiverNumber,
       requiresPrepayment, orderDay, dailySerial,
@@ -730,6 +733,8 @@ function createOrder(restaurant, input, source, customerId = null) {
     payment_receiver_number: paymentReceiverNumber,
     payment_proof_path: paymentProofPath,
     requires_prepayment: requiresPrepayment,
+    preparation_time_minutes: preparationTimeMinutes,
+    estimated_ready_at: '',
     fulfillment_type: fulfillment,
     subtotal,
     tax,
@@ -904,6 +909,12 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   const phone = cleanText(req.body.phone || '', 'Phone number', 40)
   const address = cleanText(req.body.address || '', 'Address', 500)
   const description = cleanText(req.body.description || '', 'Store description', 700)
+  const preparationTimeMinutes = req.body.preparationTimeMinutes === undefined
+    ? Number(current.preparation_time_minutes) || 20
+    : Number(req.body.preparationTimeMinutes)
+  if (!Number.isInteger(preparationTimeMinutes) || preparationTimeMinutes < 5 || preparationTimeMinutes > 240) {
+    throw httpError(400, 'Preparation time must be a whole number between 5 and 240 minutes.')
+  }
   const fulfillmentMode = cleanText(req.body.fulfillmentMode, 'Order fulfillment mode', 30, { required: true })
   if (!['pickup_only', 'pickup_delivery'].includes(fulfillmentMode)) {
     throw httpError(400, 'Choose pickup only or pickup and delivery.')
@@ -925,11 +936,11 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   const paymentQrPath = paymentQrFile ? await storeImage(paymentQrFile) : current.payment_qr_path
   db.prepare(`
     UPDATE restaurants SET name = ?, slug = ?, phone = ?, address = ?, description = ?, logo_path = ?,
-      fulfillment_mode = ?, prepayment_required = ?, payment_instructions = ?, payment_qr_path = ?
+      fulfillment_mode = ?, preparation_time_minutes = ?, prepayment_required = ?, payment_instructions = ?, payment_qr_path = ?
     WHERE id = ?
   `).run(
     name, slug, phone, address, description, logoPath, fulfillmentMode,
-    prepaymentRequired, paymentInstructions, paymentQrPath, req.restaurantId,
+    preparationTimeMinutes, prepaymentRequired, paymentInstructions, paymentQrPath, req.restaurantId,
   )
   if (logoFile && current.logo_path) deleteImage(current.logo_path)
   if (paymentQrFile && current.payment_qr_path) deleteImage(current.payment_qr_path)
@@ -1196,10 +1207,13 @@ app.patch('/api/owner/orders/:id', authenticate, requireOwner, (req, res) => {
     && paymentStatus !== 'paid' && !['pending', 'cancelled'].includes(status)) {
     throw httpError(409, 'Verify the customer payment before confirming or preparing this order.')
   }
+  const estimatedReadyAt = status === 'preparing' && status !== order.status
+    ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60_000).toISOString()
+    : order.estimated_ready_at
   db.prepare(`
-    UPDATE orders SET status = ?, payment_status = ?, payment_method = ?
+    UPDATE orders SET status = ?, payment_status = ?, payment_method = ?, estimated_ready_at = ?
     WHERE id = ? AND restaurant_id = ?
-  `).run(status, paymentStatus, paymentMethod, req.params.id, req.restaurantId)
+  `).run(status, paymentStatus, paymentMethod, estimatedReadyAt, req.params.id, req.restaurantId)
   res.json({ order: db.prepare('SELECT * FROM orders WHERE id = ? AND restaurant_id = ?').get(req.params.id, req.restaurantId) })
 })
 
@@ -1218,6 +1232,7 @@ app.get('/api/store/:slug', (req, res) => {
     logo_path: restaurant.logo_path,
     tax_rate: restaurant.tax_rate,
     fulfillment_mode: restaurant.fulfillment_mode,
+    preparation_time_minutes: restaurant.preparation_time_minutes,
     prepayment_required: restaurant.prepayment_required,
   }
   const viewDate = getDhakaDate()
@@ -1309,7 +1324,8 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
   const orders = db.prepare(`
     SELECT o.id, o.order_number, o.daily_serial, o.order_day, o.status,
       o.payment_status, o.payment_method, o.payment_reference, o.payment_sender_number,
-      o.payment_receiver_number, o.fulfillment_type, o.total, o.created_at,
+      o.payment_receiver_number, o.fulfillment_type, o.preparation_time_minutes,
+      o.estimated_ready_at, o.total, o.created_at,
       (SELECT COUNT(*) FROM orders prior
         WHERE prior.restaurant_id = o.restaurant_id AND prior.order_day = o.order_day
           AND prior.daily_serial < o.daily_serial AND prior.status NOT IN ('completed', 'cancelled')) AS active_orders_ahead
@@ -1389,6 +1405,7 @@ app.post('/api/store/:slug/orders', async (req, res) => {
       paymentReference: order.payment_reference,
       paymentSenderNumber: order.payment_sender_number,
       paymentReceiverNumber: order.payment_receiver_number,
+      preparationTimeMinutes: order.preparation_time_minutes,
       subtotal: order.subtotal,
       tax: order.tax,
       total: order.total,

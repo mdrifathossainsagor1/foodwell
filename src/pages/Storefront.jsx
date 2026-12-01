@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { Minus, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
+const displayDhakaTime = (date) => date ? new Date(date).toLocaleTimeString('en-BD', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : ''
 const visitorIds = new Map()
 const orderStatuses = {
   pending: 'Awaiting restaurant confirmation',
@@ -39,6 +40,7 @@ export default function Storefront({ request }) {
 
   const record = loadResult.slug === slug ? loadResult.record : null
   const storeError = loadResult.slug === slug ? loadResult.error : ''
+  const customerId = customer?.id
   useEffect(() => {
     if (!record) return undefined
     let active = true
@@ -60,6 +62,32 @@ export default function Storefront({ request }) {
     loadCustomer()
     return () => { active = false }
   }, [record, request, slug])
+  useEffect(() => {
+    if (!record || !customerId) return undefined
+    let active = true
+    let loading = false
+    const refreshOrders = async () => {
+      if (loading) return
+      loading = true
+      try {
+        const history = await request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
+        if (active) {
+          setCustomerOrders(history.orders)
+          setAccountError('')
+        }
+      } catch (error) {
+        if (active) setAccountError(error.message)
+      } finally {
+        loading = false
+      }
+    }
+    refreshOrders()
+    const timer = window.setInterval(refreshOrders, 15000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [customerId, record, request, slug])
   useEffect(() => {
     if (!record) return undefined
     let active = true
@@ -218,7 +246,7 @@ export default function Storefront({ request }) {
             onSignOut={signOutCustomer}
           />
           {success ? (
-            <div className="order-success"><span><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p><small className="serial-label">TODAY'S ORDER SERIAL</small><strong className="order-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="payment-instructions"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="primary-button full-button" onClick={() => setSuccess(null)}>Place another order</button></div>
+            <div className="order-success"><span><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p><small className="serial-label">TODAY'S ORDER SERIAL</small><strong className="order-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b><div className="prep-time-note"><strong>Estimated preparation: about {success.preparationTimeMinutes || restaurant.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order. You’ll see an expected ready time and status updates in your account.</span></div>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="payment-instructions"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="primary-button full-button" onClick={() => setSuccess(null)}>Place another order</button></div>
           ) : (
             <form onSubmit={submitOrder}>
               <div className="store-checkout-heading"><span className="eyebrow">YOUR ORDER</span><h2>Checkout</h2></div>
@@ -226,6 +254,7 @@ export default function Storefront({ request }) {
                 {cart.length ? cart.map((item) => <div className="store-cart-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeQuantity(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeQuantity(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>) : <div className="store-cart-empty"><ShoppingBag size={24} /><span>Your cart is empty</span></div>}
               </div>
               <div className="store-cart-total"><span>Subtotal</span><b>{money(subtotal)}</b><span>Tax ({taxRate}%)</span><b>{money(tax)}</b><strong>Total</strong><strong>{money(subtotal + tax)}</strong></div>
+              <div className="prep-time-note"><strong>Typical preparation: about {restaurant.preparation_time_minutes || 20} minutes</strong><span>The restaurant will confirm your order before preparation starts.</span></div>
               <div className="store-customer-fields">
                 {customer ? <><input type="hidden" name="customerName" value={customer.name} /><input type="hidden" name="customerPhone" value={customer.phone} /><div className="signed-in-order">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div></> : <><label>Your name<input name="customerName" autoComplete="name" required maxLength="100" /></label><label>Phone number<input name="customerPhone" type="tel" autoComplete="tel" required maxLength="40" /></label><label>Customer PIN<input name="customerPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete="new-password" required /><small>Set a private 6–12 digit PIN for secure order history access.</small></label></>}
                 <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => setFulfillmentChoice(event.target.value)}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}<option value="pickup">Pickup</option></select></label>
@@ -249,7 +278,7 @@ function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmi
   return (
     <section className="customer-account-panel">
       <div className="customer-account-heading"><div><span className="eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <button className="text-button" disabled={busy} onClick={onSignOut}>Sign out</button>}</div>
-      {customer ? orders.length ? <div className="customer-order-history">{orders.map((order) => <article className="customer-order-card" key={order.id}><div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`customer-order-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>{order.status === 'ready' && <div className="customer-ready-alert" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}<b>{money(order.total)}</b><small>{new Date(order.created_at).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{order.items.map((item) => `${item.name} × ${item.quantity}`).join(' · ')}</small>{!['completed', 'cancelled'].includes(order.status) && <span className="customer-queue-position">{order.active_orders_ahead ? `${order.active_orders_ahead} active orders ahead` : 'You are next in the queue'}</span>}{order.payment_status !== 'paid' && <span className="customer-payment-status">Payment: {order.payment_status}</span>}</article>)}</div> : <p className="customer-history-empty">Your past and current orders will appear here.</p> : <><p className="customer-account-copy">Sign in to find your order status and place future orders faster. New customers can create an account here or securely during checkout.</p><div className="customer-account-tabs"><button type="button" className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="customer-account-form" onSubmit={onSubmit}>{mode === 'register' && <label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label>}<label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /><small>Use the 6–12 digit PIN you set when registering.</small></label><button className="secondary-button full-button" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in and view orders'}</button></form></>}
+      {customer ? orders.length ? <div className="customer-order-history">{orders.map((order) => <article className="customer-order-card" key={order.id}><div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`customer-order-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>{order.status === 'ready' && <div className="customer-ready-alert" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}{order.status === 'preparing' && order.estimated_ready_at && <div className="prep-time-note" role="status"><strong>Estimated ready around {displayDhakaTime(order.estimated_ready_at)} · Bangladesh time</strong><span>Preparation estimate: about {order.preparation_time_minutes || 20} minutes.</span></div>}{!['ready', 'completed', 'cancelled'].includes(order.status) && !order.estimated_ready_at && <div className="prep-time-note"><strong>Estimated preparation: about {order.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order.</span></div>}<b>{money(order.total)}</b><small>{new Date(order.created_at).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{order.items.map((item) => `${item.name} × ${item.quantity}`).join(' · ')}</small>{!['completed', 'cancelled'].includes(order.status) && <span className="customer-queue-position">{order.active_orders_ahead ? `${order.active_orders_ahead} active orders ahead` : 'You are next in the queue'}</span>}{order.payment_status !== 'paid' && <span className="customer-payment-status">Payment: {order.payment_status}</span>}</article>)}</div> : <p className="customer-history-empty">Your past and current orders will appear here.</p> : <><p className="customer-account-copy">Sign in to find your order status and place future orders faster. New customers can create an account here or securely during checkout.</p><div className="customer-account-tabs"><button type="button" className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="customer-account-form" onSubmit={onSubmit}>{mode === 'register' && <label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label>}<label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /><small>Use the 6–12 digit PIN you set when registering.</small></label><button className="secondary-button full-button" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in and view orders'}</button></form></>}
       {error && <div className="form-error" role="alert">{error}</div>}
     </section>
   )
