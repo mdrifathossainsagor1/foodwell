@@ -34,10 +34,10 @@ a { color: inherit; }
 .auth-card { width: min(460px,100%); }
 .auth-card h2 { margin: 10px 0 6px; font-size: 27px; letter-spacing: -.5px; }
 .auth-subtitle { margin: 0 0 24px; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.auth-card label,.settings-fields label,.settings-form>.upload-field,.edit-modal>label,.plan-create-form label,.plan-editor label { display: flex; flex-direction: column; gap: 7px; color: #4e5851; font-size: 11px; font-weight: 700; }
+.auth-card label,.settings-fields label,.settings-form>.upload-field,.edit-modal>label,.plan-create-form label,.plan-editor label,.referral-create-form label,.referral-code-fields label { display: flex; flex-direction: column; gap: 7px; color: #4e5851; font-size: 11px; font-weight: 700; }
 .auth-card>label,.form-columns { margin-top: 13px; }
-.auth-card input,.settings-form input,.settings-form textarea,.edit-modal input,.plan-create-form input,.plan-editor input,.review-controls input,.review-controls select,.plan-request-form input,.plan-request-form select { width: 100%; min-height: 41px; padding: 0 11px; border: 1px solid var(--line); border-radius: 7px; outline: 0; background: #fff; color: var(--ink); font-size: 12px; }
-.auth-card input:focus,.settings-form input:focus,.settings-form textarea:focus,.edit-modal input:focus,.plan-create-form input:focus,.plan-editor input:focus { border-color: #7fbd9d; box-shadow: 0 0 0 3px rgba(31,157,104,.09); }
+.auth-card input,.settings-form input,.settings-form textarea,.edit-modal input,.plan-create-form input,.plan-editor input,.review-controls input,.review-controls select,.plan-request-form input,.plan-request-form select,.referral-create-form input,.referral-code-fields input,.referral-commission-card input { width: 100%; min-height: 41px; padding: 0 11px; border: 1px solid var(--line); border-radius: 7px; outline: 0; background: #fff; color: var(--ink); font-size: 12px; }
+.auth-card input:focus,.settings-form input:focus,.settings-form textarea:focus,.edit-modal input:focus,.plan-create-form input:focus,.plan-editor input:focus,.referral-create-form input:focus,.referral-code-fields input:focus,.referral-commission-card input:focus { border-color: #7fbd9d; box-shadow: 0 0 0 3px rgba(31,157,104,.09); }
 .form-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
 .primary-button,.secondary-button,.icon-button,.text-button,.icon-danger,.text-danger { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: 8px; font-size: 11px; font-weight: 750; text-decoration: none; }
 .primary-button { min-height: 39px; padding: 0 14px; background: var(--green); color: #fff; }
@@ -280,6 +280,33 @@ a { color: inherit; }
 .plan-admin-list { display: flex; flex-direction: column; gap: 9px; margin-top: 13px; }
 .plan-editor { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .plan-editor .checkbox-label { min-height: 36px; white-space: nowrap; }
+.referral-management { display: flex; flex-direction: column; gap: 14px; }
+.referral-stats { width: 100%; }
+.referral-create-form,.referral-code-fields { padding: 15px; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); align-items: end; gap: 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.referral-create-form label,.referral-code-fields label { min-width: 0; font-size: 9px; }
+.referral-create-form input,.referral-code-fields input { min-height: 36px; font-size: 10px; }
+.referral-create-form button { justify-self: start; }
+.referral-code-list,.referral-store-list,.referral-commission-list { display: flex; flex-direction: column; gap: 9px; }
+.referral-code-card { padding: 14px; display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.referral-code-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.referral-code-heading>div,.referral-commission-info { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.referral-code-heading strong { color: var(--ink); font-size: 13px; letter-spacing: .5px; }
+.referral-code-heading span,.referral-commission-info span,.referral-commission-info small { color: #7f8982; font-size: 9px; overflow-wrap: anywhere; }
+.referral-code-fields { padding: 0; grid-template-columns: repeat(4,minmax(0,1fr)); border: 0; background: transparent; }
+.referral-code-fields .checkbox-label { min-height: 36px; flex-direction: row; align-items: center; white-space: nowrap; }
+.referral-code-fields .checkbox-label input { width: 15px; min-height: 15px; accent-color: var(--green); }
+.referral-code-summary { display: flex; align-items: center; gap: 15px; padding-top: 9px; border-top: 1px solid #eff1ef; color: #77827a; font-size: 9px; }
+.referral-code-summary b { margin-left: 4px; color: var(--ink); }
+.referral-code-summary button { margin-left: auto; }
+.referral-store-card { padding: 12px; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 11px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.referral-store-card>div { min-width: 0; display: flex; flex-direction: column; gap: 4px; color: #59645c; font-size: 10px; overflow-wrap: anywhere; }
+.referral-store-card b { color: #939c96; font-size: 8px; text-transform: uppercase; letter-spacing: .4px; }
+.referral-store-card strong { color: var(--ink); font-size: 12px; }
+.referral-store-card>div:first-child { grid-column: 1 / -1; }
+.referral-store-card>div:first-child span { color: #7f8982; font-size: 9px; }
+.referral-commission-card { padding: 11px; display: grid; grid-template-columns: minmax(150px,1.4fr) auto auto minmax(140px,1fr) auto; align-items: center; gap: 9px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.referral-commission-amount { white-space: nowrap; font-size: 12px; }
+.referral-commission-card input { min-height: 32px; font-size: 9px; }
 .admin-restaurant-list { display: flex; flex-direction: column; gap: 10px; }
 .admin-restaurant-card { padding: 15px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
 .admin-restaurant-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
@@ -451,6 +478,10 @@ a { color: inherit; }
   .admin-restaurant-details { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .public-menu-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .referral-create-form,.referral-code-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .referral-commission-card { grid-template-columns: minmax(0,1fr) auto auto; }
+  .referral-commission-info { grid-column: 1 / -1; }
+  .referral-commission-card input { grid-column: 1 / 3; }
 }
 @media (max-width:850px) {
   .workspace-sidebar { width: 66px; }
@@ -515,6 +546,13 @@ a { color: inherit; }
   .settings-fields,.plan-request-form,.trial-start-form { grid-template-columns: 1fr; }
   .full-span { grid-column: auto; }
   .plan-create-form,.plan-editor { grid-template-columns: 1fr; }
+  .referral-create-form,.referral-code-fields { grid-template-columns: 1fr; }
+  .referral-code-summary { align-items: flex-start; flex-wrap: wrap; gap: 8px 12px; }
+  .referral-code-summary button { margin-left: 0; }
+  .referral-store-card { grid-template-columns: 1fr 1fr; }
+  .referral-commission-card { grid-template-columns: minmax(0,1fr) auto; }
+  .referral-commission-info,.referral-commission-card input { grid-column: 1 / -1; }
+  .referral-commission-card button { grid-column: 1 / -1; justify-self: start; }
   .admin-restaurant-details { grid-template-columns: 1fr 1fr; }
   .admin-restaurant-actions { align-items: flex-start; flex-direction: column; }
   .review-controls { width: 100%; }

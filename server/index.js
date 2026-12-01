@@ -638,14 +638,27 @@ function createOrder(restaurant, input, source, customerId = null) {
   const tax = Math.round(subtotal * restaurant.tax_rate / 100)
   const total = subtotal + tax
   const orderId = crypto.randomUUID()
+  const storePaymentMethod = source === 'store' && restaurant.prepayment_required
+    ? db.prepare(`SELECT p.id,p.name,a.receive_number FROM restaurant_payment_accounts a
+      JOIN mfs_providers p ON p.id=a.provider_id
+      WHERE a.restaurant_id=? AND a.provider_id=? AND a.is_active=1 AND p.is_active=1`)
+      .get(restaurant.id, cleanText(input.paymentMethodId, 'Payment method', 80, { required: true }))
+    : null
+  if (source === 'store' && restaurant.prepayment_required && !storePaymentMethod) {
+    throw httpError(400, 'Choose an active store payment method.')
+  }
   const paymentMethod = source === 'pos'
     ? cleanText(input.paymentMethod || '', 'Payment method', 30, { required: true })
-    : restaurant.prepayment_required ? 'Manual transfer' : ''
+    : storePaymentMethod?.name || ''
   const paymentReference = source === 'store' && restaurant.prepayment_required
     ? cleanText(input.paymentReference, 'Payment transaction reference', 100, { required: true })
     : ''
+  const paymentSenderNumber = source === 'store' && restaurant.prepayment_required
+    ? normalizePhone(input.paymentSenderNumber)
+    : ''
+  const paymentReceiverNumber = storePaymentMethod?.receive_number || ''
   const requiresPrepayment = source === 'store' && restaurant.prepayment_required ? 1 : 0
-  const status = source === 'pos' ? 'completed' : 'pending'
+  const status = 'pending'
   const paymentStatus = source === 'pos' ? 'paid' : 'unpaid'
   const created = new Date()
   const createdAt = created.toISOString()
@@ -655,9 +668,9 @@ function createOrder(restaurant, input, source, customerId = null) {
     INSERT INTO orders (
       id, restaurant_id, order_number, source, customer_name, customer_phone,
       customer_id, delivery_address, fulfillment_type, notes, status, payment_status, payment_method,
-      payment_reference, payment_proof_path, requires_prepayment,
+      payment_reference, payment_proof_path, payment_sender_number, payment_receiver_number, requires_prepayment,
       order_day, daily_serial, subtotal, tax, total, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const getNextOrderNumber = db.prepare('SELECT COALESCE(MAX(order_number), 1000) + 1 AS next_number FROM orders WHERE restaurant_id = ?')
   const getDailySequence = db.prepare('SELECT last_serial FROM order_daily_sequences WHERE restaurant_id = ? AND order_day = ?')
@@ -680,6 +693,7 @@ function createOrder(restaurant, input, source, customerId = null) {
       orderId, restaurant.id, nextNumber, source, name, phone, customerId, address,
       fulfillment, notes, status, paymentStatus, paymentMethod, paymentReference,
       source === 'store' && restaurant.prepayment_required ? input.paymentProofPath : '',
+      paymentSenderNumber, paymentReceiverNumber,
       requiresPrepayment, orderDay, dailySerial,
       subtotal, tax, total, createdAt,
     )
@@ -698,6 +712,8 @@ function createOrder(restaurant, input, source, customerId = null) {
     payment_status: paymentStatus,
     payment_method: paymentMethod,
     payment_reference: paymentReference,
+    payment_sender_number: paymentSenderNumber,
+    payment_receiver_number: paymentReceiverNumber,
     payment_proof_path: source === 'store' && restaurant.prepayment_required ? input.paymentProofPath : '',
     requires_prepayment: requiresPrepayment,
     fulfillment_type: fulfillment,
@@ -763,10 +779,15 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   const password = req.body.password
   const phone = cleanText(req.body.phone || '', 'Phone number', 40)
   const address = cleanText(req.body.address || '', 'Address', 500)
+  const referralCode = cleanText(req.body.referralCode || '', 'Referral code', 32).toUpperCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw httpError(400, 'Enter a valid email address.')
   if (typeof password !== 'string' || password.length < 12 || password.length > 128) {
     throw httpError(400, 'Password must be between 12 and 128 characters.')
   }
+  const referral = referralCode
+    ? db.prepare('SELECT id, monthly_commission FROM referral_codes WHERE code = ? COLLATE NOCASE AND is_active = 1').get(referralCode)
+    : null
+  if (referralCode && !referral) throw httpError(400, 'That referral code is invalid or inactive.')
   const userId = crypto.randomUUID()
   const restaurantId = crypto.randomUUID()
   const baseSlug = createSlug(restaurantName) || `restaurant-${crypto.randomBytes(3).toString('hex')}`
@@ -785,6 +806,10 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
       INSERT INTO restaurants (id, owner_user_id, name, slug, phone, address, created_at, subscription_requested_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(restaurantId, userId, restaurantName, slug, phone, address, createdAt, createdAt)
+    if (referral) {
+      db.prepare(`INSERT INTO restaurant_referrals (restaurant_id, referral_code_id, commission_per_month, created_at)
+        VALUES (?, ?, ?, ?)`).run(restaurantId, referral.id, referral.monthly_commission, createdAt)
+    }
     db.prepare('UPDATE users SET restaurant_id = ? WHERE id = ?').run(restaurantId, userId)
   })
   try {
@@ -1364,17 +1389,106 @@ app.get('/api/admin/restaurants', authenticate, requirePlatformAdmin, (_req, res
       r.subscription_requested_at, r.subscription_started_at, r.subscription_expires_at, r.trial_started_at,
       r.subscription_note, r.created_at, u.email AS owner_email, u.full_name AS owner_name,
       p.id AS plan_id, p.name AS plan_name, p.monthly_price, p.trial_days AS plan_trial_days, p.currency,
+      rc.code AS referral_code, rc.referrer_name, rr.commission_per_month AS referral_commission_per_month,
       COUNT(DISTINCT o.id) AS order_count,
       COALESCE(SUM(CASE WHEN o.payment_status = 'paid' AND o.status != 'cancelled' THEN o.total ELSE 0 END), 0) AS revenue
     FROM restaurants r
     JOIN users u ON u.id = r.owner_user_id
     LEFT JOIN plans p ON p.id = r.plan_id
+    LEFT JOIN restaurant_referrals rr ON rr.restaurant_id = r.id
+    LEFT JOIN referral_codes rc ON rc.id = rr.referral_code_id
     LEFT JOIN store_daily_views v ON v.restaurant_id = r.id AND v.view_date = ?
     LEFT JOIN orders o ON o.restaurant_id = r.id
     GROUP BY r.id
     ORDER BY r.created_at DESC
   `).all(Date.now() - 60 * 1000, new Date().toISOString(), viewDate)
   res.json({ restaurants })
+})
+
+app.get('/api/admin/referrals', authenticate, requirePlatformAdmin, (_req, res) => {
+  const referralCodes = db.prepare(`
+    SELECT c.id,c.code,c.referrer_name,c.referrer_contact,c.monthly_commission,c.is_active,c.created_at,c.updated_at,
+      COUNT(DISTINCT rr.restaurant_id) AS referred_store_count,COALESCE(SUM(rc.months),0) AS approved_months,
+      COALESCE(SUM(rc.amount),0) AS accrued_amount,
+      COALESCE(SUM(CASE WHEN rc.status='unpaid' THEN rc.amount ELSE 0 END),0) AS unpaid_amount,
+      COALESCE(SUM(CASE WHEN rc.status='paid' THEN rc.amount ELSE 0 END),0) AS paid_amount
+    FROM referral_codes c LEFT JOIN restaurant_referrals rr ON rr.referral_code_id=c.id
+    LEFT JOIN referral_commissions rc ON rc.referral_code_id=c.id
+    GROUP BY c.id ORDER BY c.created_at DESC
+  `).all()
+  const referredStores = db.prepare(`
+    SELECT rr.restaurant_id,r.name AS restaurant_name,r.slug,r.created_at AS restaurant_created_at,
+      u.full_name AS owner_name,u.email AS owner_email,c.id AS referral_code_id,c.code,c.referrer_name,
+      rr.commission_per_month,rr.created_at AS referred_at,COALESCE(SUM(rc.months),0) AS approved_months,
+      COALESCE(SUM(rc.amount),0) AS accrued_amount,
+      COALESCE(SUM(CASE WHEN rc.status='unpaid' THEN rc.amount ELSE 0 END),0) AS unpaid_amount,
+      COALESCE(SUM(CASE WHEN rc.status='paid' THEN rc.amount ELSE 0 END),0) AS paid_amount
+    FROM restaurant_referrals rr JOIN restaurants r ON r.id=rr.restaurant_id
+    JOIN users u ON u.id=r.owner_user_id JOIN referral_codes c ON c.id=rr.referral_code_id
+    LEFT JOIN referral_commissions rc ON rc.restaurant_id=r.id
+    GROUP BY rr.restaurant_id ORDER BY rr.created_at DESC
+  `).all()
+  const commissions = db.prepare(`
+    SELECT rc.id,rc.restaurant_id,r.name AS restaurant_name,rc.referral_code_id,c.code,c.referrer_name,
+      rc.months,rc.commission_per_month,rc.amount,rc.status,rc.payout_note,rc.created_at,rc.paid_at
+    FROM referral_commissions rc JOIN referral_codes c ON c.id=rc.referral_code_id
+    JOIN restaurants r ON r.id=rc.restaurant_id ORDER BY rc.created_at DESC
+  `).all()
+  res.json({ referralCodes, referredStores, commissions })
+})
+
+app.post('/api/admin/referrals', authenticate, requirePlatformAdmin, (req, res) => {
+  const code = cleanText(req.body.code, 'Referral code', 32, { required: true }).toUpperCase()
+  if (!/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code)) throw httpError(400, 'Use 3 to 32 letters, numbers, hyphens, or underscores for the referral code.')
+  const referrerName = cleanText(req.body.referrerName, 'Referrer name', 100, { required: true })
+  const referrerContact = cleanText(req.body.referrerContact || '', 'Referrer contact', 120)
+  const monthlyCommission = Number(req.body.monthlyCommission)
+  if (!Number.isSafeInteger(monthlyCommission) || monthlyCommission < 0 || monthlyCommission > 10000000) {
+    throw httpError(400, 'Enter a valid monthly commission in BDT.')
+  }
+  const id = crypto.randomUUID()
+  const now = new Date().toISOString()
+  try {
+    db.prepare(`INSERT INTO referral_codes
+      (id,code,referrer_name,referrer_contact,monthly_commission,created_at,updated_at) VALUES (?,?,?,?,?,?,?)`)
+      .run(id, code, referrerName, referrerContact, monthlyCommission, now, now)
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That referral code already exists.')
+    throw error
+  }
+  res.status(201).json({ referralCode: db.prepare('SELECT * FROM referral_codes WHERE id=?').get(id) })
+})
+
+app.patch('/api/admin/referrals/:id', authenticate, requirePlatformAdmin, (req, res) => {
+  const existing = db.prepare('SELECT * FROM referral_codes WHERE id=?').get(req.params.id)
+  if (!existing) throw httpError(404, 'Referral code not found.')
+  const referrerName = cleanText(req.body.referrerName ?? existing.referrer_name, 'Referrer name', 100, { required: true })
+  const referrerContact = cleanText(req.body.referrerContact ?? existing.referrer_contact, 'Referrer contact', 120)
+  const monthlyCommission = req.body.monthlyCommission === undefined
+    ? existing.monthly_commission : Number(req.body.monthlyCommission)
+  if (!Number.isSafeInteger(monthlyCommission) || monthlyCommission < 0 || monthlyCommission > 10000000) {
+    throw httpError(400, 'Enter a valid monthly commission in BDT.')
+  }
+  let isActive = existing.is_active
+  if (req.body.isActive !== undefined) {
+    if (![true, false, 0, 1, 'true', 'false'].includes(req.body.isActive)) throw httpError(400, 'Choose whether the referral code is active.')
+    isActive = [true, 1, 'true'].includes(req.body.isActive) ? 1 : 0
+  }
+  db.prepare('UPDATE referral_codes SET referrer_name=?,referrer_contact=?,monthly_commission=?,is_active=?,updated_at=? WHERE id=?')
+    .run(referrerName, referrerContact, monthlyCommission, isActive, new Date().toISOString(), req.params.id)
+  res.json({ referralCode: db.prepare('SELECT * FROM referral_codes WHERE id=?').get(req.params.id) })
+})
+
+app.patch('/api/admin/referral-commissions/:id', authenticate, requirePlatformAdmin, (req, res) => {
+  const existing = db.prepare('SELECT * FROM referral_commissions WHERE id=?').get(req.params.id)
+  if (!existing) throw httpError(404, 'Referral commission not found.')
+  const status = cleanText(req.body.status, 'Commission status', 10, { required: true })
+  if (!['paid', 'unpaid'].includes(status)) throw httpError(400, 'Choose paid or unpaid.')
+  const payoutNote = cleanText(req.body.payoutNote ?? existing.payout_note, 'Payout note', 200)
+  const paidAt = status === 'paid' ? existing.paid_at || new Date().toISOString() : null
+  db.prepare('UPDATE referral_commissions SET status=?,payout_note=?,paid_at=? WHERE id=?')
+    .run(status, payoutNote, paidAt, req.params.id)
+  res.json({ commission: db.prepare('SELECT * FROM referral_commissions WHERE id=?').get(req.params.id) })
 })
 
 app.get('/api/admin/plans', authenticate, requirePlatformAdmin, (_req, res) => {
@@ -1427,6 +1541,7 @@ app.patch('/api/admin/restaurants/:id/subscription', authenticate, requirePlatfo
   const action = cleanText(req.body.action, 'Subscription action', 20, { required: true })
   const note = cleanText(req.body.note || '', 'Admin note', 300)
   const planId = req.body.planId || restaurant.plan_id
+  let commissionEntry = null
   let nextStatus = restaurant.subscription_status
   let startedAt = restaurant.subscription_started_at
   let expiresAt = restaurant.subscription_expires_at
@@ -1435,6 +1550,18 @@ app.patch('/api/admin/restaurants/:id/subscription', authenticate, requirePlatfo
     if (!plan) throw httpError(400, 'Select an active subscription plan before approval.')
     const months = Number(req.body.months)
     if (!Number.isInteger(months) || months < 1 || months > 12) throw httpError(400, 'Subscription duration must be from 1 to 12 months.')
+    const referral = db.prepare('SELECT referral_code_id,commission_per_month FROM restaurant_referrals WHERE restaurant_id=?').get(restaurant.id)
+    if (referral) {
+      const amount = referral.commission_per_month * months
+      if (!Number.isSafeInteger(amount)) throw httpError(400, 'Referral commission amount is invalid.')
+      commissionEntry = {
+        id: crypto.randomUUID(),
+        referralCodeId: referral.referral_code_id,
+        months,
+        commissionPerMonth: referral.commission_per_month,
+        amount,
+      }
+    }
     const now = new Date()
     const currentExpiry = restaurant.subscription_expires_at ? new Date(restaurant.subscription_expires_at) : null
     const start = currentExpiry && currentExpiry > now ? currentExpiry : now
@@ -1456,6 +1583,8 @@ app.patch('/api/admin/restaurants/:id/subscription', authenticate, requirePlatfo
   } else {
     throw httpError(400, 'Choose approve, suspend, reject, expire, or restore.')
   }
+  const eventId = crypto.randomUUID()
+  const createdAt = new Date().toISOString()
   const transaction = db.transaction(() => {
     db.prepare(`
       UPDATE restaurants SET subscription_status = ?, plan_id = ?, subscription_started_at = ?,
@@ -1465,7 +1594,15 @@ app.patch('/api/admin/restaurants/:id/subscription', authenticate, requirePlatfo
     db.prepare(`
       INSERT INTO subscription_events (id, restaurant_id, admin_user_id, action, plan_id, note, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(crypto.randomUUID(), restaurant.id, req.user.id, action, planId || null, note, new Date().toISOString())
+    `).run(eventId, restaurant.id, req.user.id, action, planId || null, note, createdAt)
+    if (commissionEntry) {
+      db.prepare(`INSERT INTO referral_commissions
+        (id,subscription_event_id,restaurant_id,referral_code_id,months,commission_per_month,amount,created_at)
+        VALUES (?,?,?,?,?,?,?,?)`).run(
+        commissionEntry.id, eventId, restaurant.id, commissionEntry.referralCodeId, commissionEntry.months,
+        commissionEntry.commissionPerMonth, commissionEntry.amount, createdAt,
+      )
+    }
   })
   transaction()
   res.json({ restaurant: getRestaurant(restaurant.id) })

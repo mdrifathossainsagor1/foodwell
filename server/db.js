@@ -115,6 +115,8 @@ db.exec(`
     payment_method TEXT NOT NULL DEFAULT '',
     payment_reference TEXT NOT NULL DEFAULT '',
     payment_proof_path TEXT NOT NULL DEFAULT '',
+    payment_sender_number TEXT NOT NULL DEFAULT '',
+    payment_receiver_number TEXT NOT NULL DEFAULT '',
     requires_prepayment INTEGER NOT NULL DEFAULT 0,
     order_day TEXT,
     daily_serial INTEGER,
@@ -148,6 +150,97 @@ db.exec(`
     FOREIGN KEY (admin_user_id) REFERENCES users(id),
     FOREIGN KEY (plan_id) REFERENCES plans(id)
   );
+
+  CREATE TABLE IF NOT EXISTS referral_codes (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    referrer_name TEXT NOT NULL,
+    referrer_contact TEXT NOT NULL DEFAULT '',
+    monthly_commission INTEGER NOT NULL CHECK (monthly_commission >= 0),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS restaurant_referrals (
+    restaurant_id TEXT PRIMARY KEY,
+    referral_code_id TEXT NOT NULL,
+    commission_per_month INTEGER NOT NULL CHECK (commission_per_month >= 0),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE,
+    FOREIGN KEY (referral_code_id) REFERENCES referral_codes(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS referral_commissions (
+    id TEXT PRIMARY KEY,
+    subscription_event_id TEXT NOT NULL UNIQUE,
+    restaurant_id TEXT NOT NULL,
+    referral_code_id TEXT NOT NULL,
+    months INTEGER NOT NULL CHECK (months > 0),
+    commission_per_month INTEGER NOT NULL CHECK (commission_per_month >= 0),
+    amount INTEGER NOT NULL CHECK (amount >= 0),
+    status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid', 'paid')),
+    payout_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    paid_at TEXT,
+    FOREIGN KEY (subscription_event_id) REFERENCES subscription_events(id),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE,
+    FOREIGN KEY (referral_code_id) REFERENCES referral_codes(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS mfs_providers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    platform_receive_number TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS restaurant_payment_accounts (
+    restaurant_id TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    receive_number TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (restaurant_id, provider_id),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE,
+    FOREIGN KEY (provider_id) REFERENCES mfs_providers(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS subscription_payments (
+    id TEXT PRIMARY KEY,
+    restaurant_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    provider_name TEXT NOT NULL,
+    receiver_number TEXT NOT NULL,
+    sender_number TEXT NOT NULL,
+    transaction_id TEXT NOT NULL COLLATE NOCASE,
+    months INTEGER NOT NULL CHECK (months IN (1, 3, 6, 12)),
+    amount INTEGER NOT NULL CHECK (amount >= 0),
+    owner_note TEXT NOT NULL DEFAULT '',
+    review_note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'cancelled')),
+    subscription_event_id TEXT UNIQUE,
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT,
+    reviewed_by TEXT,
+    UNIQUE (provider_id, transaction_id),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE,
+    FOREIGN KEY (plan_id) REFERENCES plans(id),
+    FOREIGN KEY (provider_id) REFERENCES mfs_providers(id),
+    FOREIGN KEY (subscription_event_id) REFERENCES subscription_events(id),
+    FOREIGN KEY (reviewed_by) REFERENCES users(id)
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_restaurant_referrals_code ON restaurant_referrals(referral_code_id);
+  CREATE INDEX IF NOT EXISTS idx_referral_commissions_code_status ON referral_commissions(referral_code_id, status);
+  CREATE INDEX IF NOT EXISTS idx_referral_commissions_restaurant ON referral_commissions(restaurant_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_restaurant_payment_accounts_provider ON restaurant_payment_accounts(provider_id, is_active);
+  CREATE INDEX IF NOT EXISTS idx_subscription_payments_status_created ON subscription_payments(status, created_at);
+  CREATE INDEX IF NOT EXISTS idx_subscription_payments_restaurant ON subscription_payments(restaurant_id, created_at);
 
   CREATE TABLE IF NOT EXISTS order_daily_sequences (
     restaurant_id TEXT NOT NULL,
@@ -210,6 +303,8 @@ addColumnIfMissing('orders', 'order_day', 'TEXT')
 addColumnIfMissing('orders', 'daily_serial', 'INTEGER')
 addColumnIfMissing('orders', 'customer_id', 'TEXT')
 addColumnIfMissing('orders', 'payment_reference', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('orders', 'payment_sender_number', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('orders', 'payment_receiver_number', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'payment_proof_path', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'requires_prepayment', 'INTEGER NOT NULL DEFAULT 0')
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_restaurant_customer ON orders(restaurant_id, customer_id, created_at)')

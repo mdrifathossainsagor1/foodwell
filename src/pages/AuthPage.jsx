@@ -87,6 +87,7 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
                 <label>Phone<input name="phone" autoComplete="tel" maxLength="40" placeholder="+880..." /></label>
                 <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" /></label>
               </div>
+              <label>Referral code (optional)<input name="referralCode" autoComplete="off" maxLength="32" placeholder="Enter a referral code" /></label>
               <label>Restaurant address<input name="address" autoComplete="street-address" maxLength="500" placeholder="Area, city" /></label>
             </>
           )}

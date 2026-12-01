@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  BarChart3, Building2, Check, CreditCard, ExternalLink, KeyRound, LayoutDashboard,
+  BarChart3, Building2, Check, CreditCard, ExternalLink, Gift, KeyRound, LayoutDashboard,
   LogOut, Plus, Store, X,
 } from 'lucide-react'
 import ReportsPanel from '../components/ReportsPanel'
@@ -15,6 +15,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
   const [overview, setOverview] = useState(null)
   const [restaurants, setRestaurants] = useState([])
   const [plans, setPlans] = useState([])
+  const [referralData, setReferralData] = useState(null)
   const [report, setReport] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
   const [selectedOrders, setSelectedOrders] = useState(null)
@@ -55,6 +56,16 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
     }
   }, [request])
 
+  const loadReferrals = useCallback(async () => {
+    try {
+      const result = await request('/api/admin/referrals')
+      setReferralData(result)
+      setError('')
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }, [request])
+
   useEffect(() => {
     let active = true
     Promise.resolve().then(() => { if (active) return loadData() })
@@ -66,6 +77,10 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
     if (section === 'reports') Promise.resolve().then(() => { if (active) return loadReport() })
     return () => { active = false }
   }, [section, loadReport])
+
+  useEffect(() => {
+    if (section === 'referrals') Promise.resolve().then(() => loadReferrals())
+  }, [section, loadReferrals])
 
   useEffect(() => {
     if (!['overview', 'restaurants'].includes(section)) return undefined
@@ -119,6 +134,60 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
       form.reset()
       setNotice('Monthly plan created.')
       await loadData()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const createReferral = async (event) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const formData = new FormData(form)
+    setBusy(true)
+    setError('')
+    try {
+      await request('/api/admin/referrals', {
+        method: 'POST',
+        body: {
+          referrerName: formData.get('referrerName'),
+          referrerContact: formData.get('referrerContact'),
+          code: formData.get('code'),
+          monthlyCommission: Number(formData.get('monthlyCommission')),
+        },
+      })
+      form.reset()
+      setNotice('Referral code created.')
+      await loadReferrals()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const updateReferral = async (referral, updates) => {
+    setBusy(true)
+    setError('')
+    try {
+      await request(`/api/admin/referrals/${referral.id}`, { method: 'PATCH', body: updates })
+      setNotice(`Referral code ${referral.code} updated. Existing stores keep their original commission rate.`)
+      await loadReferrals()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const updateCommission = async (commission, updates) => {
+    setBusy(true)
+    setError('')
+    try {
+      await request(`/api/admin/referral-commissions/${commission.id}`, { method: 'PATCH', body: updates })
+      setNotice(`Commission for ${commission.restaurant_name} updated.`)
+      await loadReferrals()
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -236,13 +305,14 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           <button className={section === 'restaurants' ? 'selected' : ''} aria-label="Restaurants" title="Restaurants" onClick={() => setSection('restaurants')}><Store size={18} /><span>Restaurants</span>{overview.pendingSubscriptions > 0 && <b className="nav-count">{overview.pendingSubscriptions}</b>}</button>
           <button className={section === 'reports' ? 'selected' : ''} aria-label="Reports" title="Reports" onClick={() => { setSection('reports'); setError(''); setNotice('') }}><BarChart3 size={18} /><span>Reports</span></button>
           <button className={section === 'plans' ? 'selected' : ''} aria-label="Subscription plans" title="Subscription plans" onClick={() => setSection('plans')}><CreditCard size={18} /><span>Subscription plans</span></button>
+          <button className={section === 'referrals' ? 'selected' : ''} aria-label="Referrals" title="Referrals" onClick={() => { setSection('referrals'); setError(''); setNotice('') }}><Gift size={18} /><span>Referrals</span></button>
           <button className={section === 'security' ? 'selected' : ''} aria-label="Security" title="Security" onClick={() => setSection('security')}><KeyRound size={18} /><span>Security</span></button>
         </nav>
         <button className="workspace-logout" aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={17} /> Sign out <small>{user.name}</small></button>
       </aside>
 
       <main className="workspace-main">
-        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : loadData}>Refresh data</button></header>
+        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : loadData}>Refresh data</button></header>
         {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
         {section === 'overview' && <AdminOverview overview={overview} restaurants={restaurants} setSection={setSection} />}
         {section === 'restaurants' && <RestaurantManagement restaurants={restaurants} plans={plans} review={reviewSubscription} openOrders={openOrders} busy={busy} />}
@@ -256,6 +326,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           />
           : <section className="owner-page"><div className="empty-state">Full platform reports are loading…{error && <button className="secondary-button" onClick={() => loadReport()}>Try again</button>}</div></section>)}
         {section === 'plans' && <PlanManagement plans={plans} onCreate={createPlan} onUpdate={updatePlan} busy={busy} />}
+        {section === 'referrals' && <ReferralManagement data={referralData} onCreate={createReferral} onUpdate={updateReferral} onUpdateCommission={updateCommission} busy={busy} onRefresh={loadReferrals} />}
         {section === 'security' && <AdminSecurity onSubmit={changePassword} busy={busy} />}
       </main>
 
@@ -324,6 +395,7 @@ function RestaurantTable({ restaurants, plans, review, openOrders, busy, compact
             <span><b>Restaurant address</b>{restaurant.address || '—'}</span>
             <span><b>Store description</b>{restaurant.description || 'No description'}</span>
             <span><b>Plan</b>{restaurant.plan_name ? `${restaurant.plan_name} · ${money(restaurant.monthly_price)}/mo` : 'No plan assigned'}</span>
+            <span><b>Referral</b>{restaurant.referral_code ? `${restaurant.referral_code} · ${restaurant.referrer_name} · ${money(restaurant.referral_commission_per_month)}/paid month` : 'Direct signup'}</span>
             <span><b>Expires</b>{displayDate(restaurant.subscription_expires_at)}</span>
             <span><b>Free trial</b>{restaurant.trial_started_at ? `Used · ${displayDate(restaurant.trial_started_at)}` : restaurant.plan_trial_days ? `${restaurant.plan_trial_days} days available` : 'Not used'}</span>
             <span><b>Orders / sales</b>{restaurant.order_count} orders · {money(restaurant.revenue)}</span>
@@ -354,6 +426,102 @@ function RestaurantTable({ restaurants, plans, review, openOrders, busy, compact
         </article>
       ))}
     </div>
+  )
+}
+
+function ReferralManagement({ data, onCreate, onUpdate, onUpdateCommission, busy, onRefresh }) {
+  if (!data) return <section className="owner-page"><div className="empty-state">Referral data is loading…<button className="secondary-button" onClick={onRefresh}>Try again</button></div></section>
+  const { referralCodes, referredStores, commissions } = data
+  const accruedTotal = referralCodes.reduce((sum, referral) => sum + Number(referral.accrued_amount || 0), 0)
+  const unpaidTotal = referralCodes.reduce((sum, referral) => sum + Number(referral.unpaid_amount || 0), 0)
+
+  return (
+    <section className="owner-page referral-management">
+      <div className="section-heading">
+        <div><h2>Referral codes and commissions</h2><p>Each code has a fixed BDT amount per paid subscription month. Rates are saved with the store when it signs up.</p></div>
+      </div>
+      <div className="stats-grid referral-stats">
+        <AdminStat label="Referral codes" value={referralCodes.length} note="Active and inactive codes" />
+        <AdminStat label="Referred stores" value={referredStores.length} note="Stores attributed to a code" />
+        <AdminStat label="Total commission" value={money(accruedTotal)} note="Accrued on approved paid months" />
+        <AdminStat label="Unpaid commission" value={money(unpaidTotal)} note="Outstanding referrer balance" />
+      </div>
+
+      <div className="section-heading"><div><h2>Create a referral code</h2><p>Only active codes can be used during restaurant signup.</p></div></div>
+      <form className="referral-create-form" onSubmit={onCreate}>
+        <label>Referrer name<input name="referrerName" required maxLength="100" placeholder="Partner or referrer name" /></label>
+        <label>Referral code<input name="code" required minLength="3" maxLength="32" pattern="[A-Za-z0-9][A-Za-z0-9_-]{2,31}" placeholder="PARTNER2026" /></label>
+        <label>Contact details<input name="referrerContact" maxLength="120" placeholder="Phone or email (optional)" /></label>
+        <label>Commission per paid month (৳)<input name="monthlyCommission" type="number" min="0" max="10000000" step="1" required placeholder="e.g. 300" /></label>
+        <button className="primary-button" disabled={busy}><Plus size={16} /> Create code</button>
+      </form>
+
+      <div className="section-heading"><div><h2>Manage referrers</h2><p>Changing a commission rate only affects stores that sign up with that code later.</p></div></div>
+      <div className="referral-code-list">
+        {referralCodes.map((referral) => (
+          <form className="referral-code-card" key={referral.id} onSubmit={(event) => {
+            event.preventDefault()
+            const formData = new FormData(event.currentTarget)
+            onUpdate(referral, {
+              referrerName: formData.get('referrerName'),
+              referrerContact: formData.get('referrerContact'),
+              monthlyCommission: Number(formData.get('monthlyCommission')),
+              isActive: formData.has('isActive'),
+            })
+          }}>
+            <div className="referral-code-heading"><div><strong>{referral.code}</strong><span>{referral.referred_store_count} referred store{Number(referral.referred_store_count) === 1 ? '' : 's'} · {referral.approved_months} paid month{Number(referral.approved_months) === 1 ? '' : 's'}</span></div><span className={`subscription-chip ${referral.is_active ? 'active' : 'expired'}`}>{referral.is_active ? 'active' : 'inactive'}</span></div>
+            <div className="referral-code-fields">
+              <label>Referrer<input name="referrerName" defaultValue={referral.referrer_name} required maxLength="100" /></label>
+              <label>Contact<input name="referrerContact" defaultValue={referral.referrer_contact} maxLength="120" /></label>
+              <label>৳ per paid month<input name="monthlyCommission" type="number" min="0" max="10000000" step="1" defaultValue={referral.monthly_commission} required /></label>
+              <label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(referral.is_active)} /> Active for new signups</label>
+            </div>
+            <div className="referral-code-summary"><span>Total accrued <b>{money(referral.accrued_amount)}</b></span><span>Unpaid <b>{money(referral.unpaid_amount)}</b></span><span>Paid <b>{money(referral.paid_amount)}</b></span><button className="secondary-button small-button" disabled={busy}>Save changes</button></div>
+          </form>
+        ))}
+        {!referralCodes.length && <div className="empty-state">No referral codes yet. Create one above to start tracking signups.</div>}
+      </div>
+
+      <div className="section-heading"><div><h2>Stores opened with a referral</h2><p>Referral attribution and the saved commission rate for each store.</p></div></div>
+      <div className="referral-store-list">
+        {referredStores.map((store) => (
+          <article className="referral-store-card" key={store.restaurant_id}>
+            <div><strong>{store.restaurant_name}</strong><span>{store.owner_name} · {store.owner_email}</span></div>
+            <div><b>Code / referrer</b><span>{store.code} · {store.referrer_name}</span></div>
+            <div><b>Commission rate</b><span>{money(store.commission_per_month)} / paid month</span></div>
+            <div><b>Approved paid months</b><span>{store.approved_months}</span></div>
+            <div><b>Commission earned</b><span>{money(store.accrued_amount)} · unpaid {money(store.unpaid_amount)}</span></div>
+            <div><b>Store opened</b><span>{displayDate(store.referred_at)}</span></div>
+          </article>
+        ))}
+        {!referredStores.length && <div className="empty-state">No stores have signed up with a referral code.</div>}
+      </div>
+
+      <div className="section-heading"><div><h2>Commission ledger</h2><p>Each approval records the exact number of paid months and commission accrued.</p></div></div>
+      <div className="referral-commission-list">
+        {commissions.map((commission) => (
+          <form className="referral-commission-card" key={commission.id} onSubmit={(event) => {
+            event.preventDefault()
+            const formData = new FormData(event.currentTarget)
+            onUpdateCommission(commission, {
+              status: commission.status === 'paid' ? 'unpaid' : 'paid',
+              payoutNote: formData.get('payoutNote'),
+            })
+          }}>
+            <div className="referral-commission-info">
+              <strong>{commission.restaurant_name}</strong>
+              <span>{commission.code} · {commission.referrer_name} · {commission.months} month{Number(commission.months) === 1 ? '' : 's'} × {money(commission.commission_per_month)}</span>
+              <small>{displayDate(commission.created_at)}{commission.paid_at ? ` · Paid ${displayDate(commission.paid_at)}` : ''}</small>
+            </div>
+            <strong className="referral-commission-amount">{money(commission.amount)}</strong>
+            <span className={`subscription-chip ${commission.status === 'paid' ? 'active' : ''}`}>{commission.status}</span>
+            <input name="payoutNote" maxLength="200" defaultValue={commission.payout_note} placeholder="Payout reference / note" aria-label={`Payout note for ${commission.restaurant_name}`} />
+            <button className={commission.status === 'paid' ? 'secondary-button small-button' : 'primary-button small-button'} disabled={busy}>{commission.status === 'paid' ? 'Mark unpaid' : 'Mark paid'}</button>
+          </form>
+        ))}
+        {!commissions.length && <div className="empty-state">No commission is due yet. Commission is added when a referred store's paid months are approved.</div>}
+      </div>
+    </section>
   )
 }
 
