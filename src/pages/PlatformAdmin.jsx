@@ -110,6 +110,7 @@ export default function PlatformAdmin({ request, user, onLogout }) {
           name: formData.get('name'),
           description: formData.get('description'),
           monthlyPrice: Number(formData.get('monthlyPrice')),
+          trialDays: Number(formData.get('trialDays')),
           maxProducts: Number(formData.get('maxProducts')),
           dailyViewLimit: Number(formData.get('dailyViewLimit')),
         },
@@ -132,6 +133,7 @@ export default function PlatformAdmin({ request, user, onLogout }) {
           name: updates.name ?? plan.name,
           description: updates.description ?? plan.description,
           monthlyPrice: updates.monthlyPrice ?? plan.monthly_price,
+          trialDays: updates.trialDays ?? plan.trial_days,
           maxProducts: updates.maxProducts ?? plan.max_products,
           dailyViewLimit: updates.dailyViewLimit ?? plan.daily_view_limit,
           isActive: updates.isActive ?? Boolean(plan.is_active),
@@ -306,6 +308,7 @@ function RestaurantTable({ restaurants, plans, review, openOrders, busy, compact
             <span><b>Store description</b>{restaurant.description || 'No description'}</span>
             <span><b>Plan</b>{restaurant.plan_name ? `${restaurant.plan_name} · ${money(restaurant.monthly_price)}/mo` : 'No plan assigned'}</span>
             <span><b>Expires</b>{displayDate(restaurant.subscription_expires_at)}</span>
+            <span><b>Free trial</b>{restaurant.trial_started_at ? `Used · ${displayDate(restaurant.trial_started_at)}` : restaurant.plan_trial_days ? `${restaurant.plan_trial_days} days available` : 'Not used'}</span>
             <span><b>Orders / sales</b>{restaurant.order_count} orders · {money(restaurant.revenue)}</span>
             <span><b>Traffic today</b>{restaurant.views_today || 0} views · {restaurant.live_visitors || 0} live</span>
             <span><b>Plan quotas</b>{restaurant.max_products ? `${restaurant.menu_count}/${restaurant.max_products} products` : `${restaurant.menu_count} products · Unlimited`} · {restaurant.daily_view_limit ? `${restaurant.daily_view_limit.toLocaleString('en-BD')} daily views` : 'Unlimited views'}{restaurant.view_limit_reached ? ' · View cap reached' : ''}</span>
@@ -340,10 +343,11 @@ function RestaurantTable({ restaurants, plans, review, openOrders, busy, compact
 function PlanManagement({ plans, onCreate, onUpdate, busy }) {
   return (
     <section className="owner-page">
-      <div className="section-heading"><div><h2>Monthly plans</h2><p>Set BDT pricing and the plan-controlled product and daily store-view quotas. A quota of 0 means unlimited.</p></div></div>
+      <div className="section-heading"><div><h2>Monthly plans</h2><p>Set BDT pricing, free-trial days and plan-controlled product and daily store-view quotas. A quota of 0 means unlimited.</p></div></div>
       <form className="plan-create-form" onSubmit={onCreate}>
         <label>Plan name<input name="name" required maxLength="60" placeholder="Starter" /></label>
         <label>Monthly price (৳)<input name="monthlyPrice" type="number" min="0" max="10000000" step="1" required placeholder="e.g. 1500" /></label>
+        <label>Free trial days<input name="trialDays" type="number" min="0" max="365" step="1" defaultValue="14" required /><small>14 by default · 0 disables trials</small></label>
         <label>Maximum menu products<input name="maxProducts" type="number" min="0" max="10000000" step="1" defaultValue="0" required /><small>0 = unlimited</small></label>
         <label>Daily store views<input name="dailyViewLimit" type="number" min="0" max="10000000" step="1" defaultValue="0" required /><small>0 = unlimited</small></label>
         <label>Features / description<input name="description" maxLength="250" placeholder="Menu, POS, online store…" /></label>
@@ -361,13 +365,15 @@ function PlanEditor({ plan, onUpdate, busy }) {
   const [name, setName] = useState(plan.name)
   const [description, setDescription] = useState(plan.description)
   const [price, setPrice] = useState(String(plan.monthly_price))
+  const [trialDays, setTrialDays] = useState(String(plan.trial_days ?? 14))
   const [maxProducts, setMaxProducts] = useState(String(plan.max_products || 0))
   const [dailyViewLimit, setDailyViewLimit] = useState(String(plan.daily_view_limit || 0))
   const [active, setActive] = useState(Boolean(plan.is_active))
   return (
-    <form className="plan-editor" onSubmit={(event) => { event.preventDefault(); onUpdate(plan, { name, description, monthlyPrice: Number(price), maxProducts: Number(maxProducts), dailyViewLimit: Number(dailyViewLimit), isActive: active }) }}>
+    <form className="plan-editor" onSubmit={(event) => { event.preventDefault(); onUpdate(plan, { name, description, monthlyPrice: Number(price), trialDays: Number(trialDays), maxProducts: Number(maxProducts), dailyViewLimit: Number(dailyViewLimit), isActive: active }) }}>
       <label>Plan name<input value={name} onChange={(event) => setName(event.target.value)} maxLength="60" required /></label>
       <label>Monthly price<input type="number" min="0" max="10000000" step="1" value={price} onChange={(event) => setPrice(event.target.value)} required /></label>
+      <label>Trial days<input type="number" min="0" max="365" step="1" value={trialDays} onChange={(event) => setTrialDays(event.target.value)} required /></label>
       <label>Max products<input type="number" min="0" max="10000000" step="1" value={maxProducts} onChange={(event) => setMaxProducts(event.target.value)} required /></label>
       <label>Daily views<input type="number" min="0" max="10000000" step="1" value={dailyViewLimit} onChange={(event) => setDailyViewLimit(event.target.value)} required /></label>
       <label>Description<input value={description} onChange={(event) => setDescription(event.target.value)} maxLength="250" /></label>

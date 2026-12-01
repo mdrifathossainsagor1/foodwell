@@ -30,6 +30,8 @@ export default function OwnerApp({ request, user, onLogout }) {
   const [menu, setMenu] = useState([])
   const [orders, setOrders] = useState([])
   const [customers, setCustomers] = useState([])
+  const [customersLoading, setCustomersLoading] = useState(false)
+  const [customersError, setCustomersError] = useState('')
   const [plans, setPlans] = useState([])
   const [report, setReport] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
@@ -42,22 +44,43 @@ export default function OwnerApp({ request, user, onLogout }) {
   const [posReceipt, setPosReceipt] = useState(null)
 
   const loadData = useCallback(async () => {
+    setError('')
+    let nextOverview
     try {
-      const [nextOverview, nextMenu, nextOrders, nextPlans, nextCustomers] = await Promise.all([
-        request('/api/owner/overview'),
-        request('/api/owner/menu'),
-        request('/api/owner/orders'),
-        request('/api/owner/plans'),
-        request('/api/owner/customers'),
-      ])
-      setError('')
+      nextOverview = await request('/api/owner/overview')
       setOverview(nextOverview)
-      setMenu(nextMenu.menu)
-      setOrders(nextOrders.orders)
-      setPlans(nextPlans.plans)
-      setCustomers(nextCustomers.customers)
     } catch (requestError) {
       setError(requestError.message)
+      return
+    }
+
+    const endpoints = [
+      { path: '/api/owner/menu', load: request('/api/owner/menu'), onSuccess: (result) => setMenu(result.menu) },
+      { path: '/api/owner/orders', load: request('/api/owner/orders'), onSuccess: (result) => setOrders(result.orders) },
+      { path: '/api/owner/plans', load: request('/api/owner/plans'), onSuccess: (result) => setPlans(result.plans) },
+    ]
+    const requestErrors = await Promise.all(endpoints.map(async ({ path, load, onSuccess }) => {
+      try {
+        onSuccess(await load)
+        return ''
+      } catch (requestError) {
+        return `${path}: ${requestError.message}`
+      }
+    }))
+    const failedRequests = requestErrors.filter(Boolean)
+    if (failedRequests.length) setError(`Some workspace data could not be loaded. ${failedRequests.join(' · ')}`)
+  }, [request])
+
+  const loadCustomers = useCallback(async () => {
+    setCustomersLoading(true)
+    setCustomersError('')
+    try {
+      const result = await request('/api/owner/customers')
+      setCustomers(result.customers)
+    } catch (requestError) {
+      setCustomersError(requestError.message)
+    } finally {
+      setCustomersLoading(false)
     }
   }, [request])
 
@@ -89,6 +112,12 @@ export default function OwnerApp({ request, user, onLogout }) {
     if (section === 'reports') Promise.resolve().then(() => { if (active) return loadReport() })
     return () => { active = false }
   }, [section, loadReport])
+
+  useEffect(() => {
+    let active = true
+    if (section === 'customers') Promise.resolve().then(() => { if (active) return loadCustomers() })
+    return () => { active = false }
+  }, [section, loadCustomers])
 
   useEffect(() => {
     if (section !== 'dashboard') return undefined
@@ -240,6 +269,25 @@ export default function OwnerApp({ request, user, onLogout }) {
     }
   }
 
+  const startFreeTrial = async (event) => {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    setBusy(true)
+    setError('')
+    try {
+      const result = await request('/api/owner/subscription/start-trial', {
+        method: 'POST',
+        body: { planId: formData.get('planId') },
+      })
+      setNotice(`${result.trialDays}-day free trial started.`)
+      await loadData()
+    } catch (requestError) {
+      reportError(requestError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const changeOrder = async (order, updates) => {
     try {
       await request(`/api/owner/orders/${order.id}`, {
@@ -258,7 +306,7 @@ export default function OwnerApp({ request, user, onLogout }) {
     try {
       await request(`/api/owner/customers/${customer.id}/block`, { method: 'POST', body: { reason } })
       setNotice(`${customer.full_name} is blocked from placing online orders.`)
-      await loadData()
+      await loadCustomers()
     } catch (requestError) {
       reportError(requestError)
     } finally {
@@ -272,7 +320,7 @@ export default function OwnerApp({ request, user, onLogout }) {
     try {
       await request(`/api/owner/customers/${customer.id}/block`, { method: 'DELETE' })
       setNotice(`${customer.full_name} can place online orders again.`)
-      await loadData()
+      await loadCustomers()
     } catch (requestError) {
       reportError(requestError)
     } finally {
@@ -326,7 +374,7 @@ export default function OwnerApp({ request, user, onLogout }) {
           </section>
         )}
         {section === 'orders' && <OwnerOrders orders={orders} onChange={changeOrder} />}
-        {section === 'customers' && <CustomerManagement customers={customers} onBlock={blockCustomer} onUnblock={unblockCustomer} busy={busy} />}
+        {section === 'customers' && <CustomerManagement customers={customers} loading={customersLoading} error={customersError} onRetry={loadCustomers} onBlock={blockCustomer} onUnblock={unblockCustomer} busy={busy} />}
         {section === 'reports' && (report
           ? <ReportsPanel
             report={report}
@@ -344,7 +392,7 @@ export default function OwnerApp({ request, user, onLogout }) {
           </section>
         )}
         {section === 'store' && <StoreSettings restaurant={restaurant} onSubmit={saveStore} busy={busy} />}
-        {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} onSubmit={requestSubscription} busy={busy} />}
+        {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} onSubmit={requestSubscription} onStartTrial={startFreeTrial} busy={busy} />}
       </main>
 
       {menuDraft && <MenuEditor item={menuDraft} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} />}
@@ -397,7 +445,9 @@ function OwnerOrders({ orders, onChange, compact = false }) {
   )
 }
 
-function CustomerManagement({ customers, onBlock, onUnblock, busy }) {
+function CustomerManagement({ customers, loading, error, onRetry, onBlock, onUnblock, busy }) {
+  if (loading) return <section className="owner-page"><div className="section-heading"><div><h2>Customers</h2><p>Customer accounts are created when customers order or register on your public store.</p></div></div><div className="empty-state">Loading customer accounts…</div></section>
+  if (error) return <section className="owner-page"><div className="section-heading"><div><h2>Customers</h2><p>Customer-management API request failed; the rest of the owner workspace remains available.</p></div></div><div className="notice-banner error" role="alert">{error}<button className="secondary-button small-button" onClick={onRetry}>Retry</button></div></section>
   if (!customers.length) return <section className="owner-page"><div className="section-heading"><div><h2>Customers</h2><p>Customer accounts are created when customers order or register on your public store.</p></div></div><div className="empty-state">No customers yet.</div></section>
   return (
     <section className="owner-page">
@@ -453,16 +503,18 @@ function StoreSettings({ restaurant, onSubmit, busy }) {
   )
 }
 
-function SubscriptionPage({ restaurant, plans, onSubmit, busy }) {
+function SubscriptionPage({ restaurant, plans, onSubmit, onStartTrial, busy }) {
   const currentPlan = plans.find((plan) => plan.id === restaurant.plan_id)
+  const trialPlans = plans.filter((plan) => plan.trial_days > 0)
   const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.daily_view_limit ? `${plan.daily_view_limit.toLocaleString('en-BD')} daily views` : 'Unlimited views'}`
   return (
     <section className="owner-page">
       <div className="section-heading"><div><h2>Monthly subscription</h2><p>Choose a plan. The platform administrator reviews requests and confirms payments manually.</p></div></div>
       <div className="subscription-summary"><span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span><strong>{currentPlan ? `${currentPlan.name} · ${money(currentPlan.monthly_price)}/month` : 'No plan assigned'}</strong><span>{currentPlan ? quotaDescription(currentPlan) : 'Plan quotas are set by the platform administrator.'}</span><span>{restaurant.subscription_expires_at ? `Expires ${displayDate(restaurant.subscription_expires_at)}` : 'No active subscription period'}</span></div>
+      {restaurant.trial_started_at ? <div className="info-card trial-status-card"><strong>Free trial already used</strong><p>Started {displayDate(restaurant.trial_started_at)}. A restaurant account can use one free trial.</p></div> : trialPlans.length && restaurant.subscription_status !== 'active' && restaurant.subscription_status !== 'suspended' ? <form className="trial-start-form" onSubmit={onStartTrial}><div><strong>Start your free trial</strong><small>One free trial per restaurant; access starts immediately.</small></div><label>Choose a plan<select name="planId" required defaultValue={trialPlans.find((plan) => plan.id === currentPlan?.id)?.id || trialPlans[0].id}>{trialPlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.trial_days} free days · {quotaDescription(plan)}</option>)}</select></label><button className="primary-button" disabled={busy}><CreditCard size={16} /> {busy ? 'Starting…' : 'Start free trial'}</button></form> : null}
       {plans.length ? (
         <form className="plan-request-form" onSubmit={onSubmit}>
-          <label>Available plan<select name="planId" required defaultValue={currentPlan?.id || ''}><option value="" disabled>Select a plan</option>{plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} — {money(plan.monthly_price)} / month · {quotaDescription(plan)}{plan.description ? ` · ${plan.description}` : ''}</option>)}</select></label>
+          <label>Available plan<select name="planId" required defaultValue={currentPlan?.id || ''}><option value="" disabled>Select a plan</option>{plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} — {money(plan.monthly_price)} / month{plan.trial_days ? ` · ${plan.trial_days}-day free trial` : ''} · {quotaDescription(plan)}{plan.description ? ` · ${plan.description}` : ''}</option>)}</select></label>
           <label>Payment reference / note (optional)<input name="note" maxLength="300" placeholder="How or when you paid the platform admin" /></label>
           <button className="primary-button" disabled={busy || restaurant.subscription_status === 'active'}><CreditCard size={16} /> {busy ? 'Sending…' : 'Request activation / renewal'}</button>
         </form>

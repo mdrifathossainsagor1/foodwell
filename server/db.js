@@ -25,6 +25,7 @@ db.exec(`
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     monthly_price INTEGER NOT NULL CHECK (monthly_price >= 0),
+    trial_days INTEGER NOT NULL DEFAULT 14 CHECK (trial_days >= 0),
     max_products INTEGER NOT NULL DEFAULT 0 CHECK (max_products >= 0),
     daily_view_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_view_limit >= 0),
     currency TEXT NOT NULL DEFAULT 'BDT',
@@ -54,6 +55,7 @@ db.exec(`
     subscription_started_at TEXT,
     subscription_expires_at TEXT,
     subscription_requested_at TEXT,
+    trial_started_at TEXT,
     subscription_note TEXT NOT NULL DEFAULT '',
     tax_rate REAL NOT NULL DEFAULT 0 CHECK (tax_rate >= 0 AND tax_rate <= 100),
     created_at TEXT NOT NULL,
@@ -200,8 +202,10 @@ addColumnIfMissing('restaurants', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 
 addColumnIfMissing('restaurants', 'prepayment_required', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('restaurants', 'payment_instructions', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('restaurants', 'payment_qr_path', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('restaurants', 'trial_started_at', 'TEXT')
 addColumnIfMissing('plans', 'max_products', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('plans', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('plans', 'trial_days', 'INTEGER NOT NULL DEFAULT 14')
 addColumnIfMissing('orders', 'order_day', 'TEXT')
 addColumnIfMissing('orders', 'daily_serial', 'INTEGER')
 addColumnIfMissing('orders', 'customer_id', 'TEXT')

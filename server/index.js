@@ -160,6 +160,12 @@ function cleanPlanLimit(value, field) {
   return limit
 }
 
+function cleanTrialDays(value) {
+  const days = cleanPlanLimit(value, 'Free trial duration')
+  if (days > 365) throw httpError(400, 'Free trial duration must be from 0 to 365 days.')
+  return days
+}
+
 function normalizePhone(value, { required = true } = {}) {
   const phone = cleanText(value, 'Phone number', 40, { required })
   if (!phone) return ''
@@ -890,7 +896,7 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
 
 app.get('/api/owner/plans', authenticate, requireOwner, (_req, res) => {
   const plans = db.prepare(`
-    SELECT id, name, description, monthly_price, currency, max_products, daily_view_limit
+    SELECT id, name, description, monthly_price, currency, trial_days, max_products, daily_view_limit
     FROM plans WHERE is_active = 1 ORDER BY monthly_price ASC, name ASC
   `).all()
   res.json({ plans })
@@ -913,6 +919,34 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
     WHERE id = ?
   `).run(planId, requestedAt, note, req.restaurantId)
   res.json({ restaurant: getRestaurant(req.restaurantId) })
+})
+
+app.post('/api/owner/subscription/start-trial', authenticate, requireOwner, (req, res) => {
+  const planId = cleanText(req.body.planId, 'Subscription plan', 80, { required: true })
+  const now = new Date()
+  const result = db.transaction(() => {
+    const restaurant = getRestaurant(req.restaurantId)
+    if (restaurant.trial_started_at) throw httpError(409, 'This restaurant has already used its free trial.')
+    if (restaurant.subscription_status === 'suspended' || !restaurant.is_active) {
+      throw httpError(409, 'Contact the platform administrator before starting a trial on a suspended store.')
+    }
+    if (isSubscriptionActive(restaurant)) {
+      throw httpError(409, 'Your subscription is already active.')
+    }
+    const plan = db.prepare('SELECT id, trial_days FROM plans WHERE id = ? AND is_active = 1').get(planId)
+    if (!plan) throw httpError(404, 'That subscription plan is unavailable.')
+    if (plan.trial_days < 1) throw httpError(400, 'This plan does not include a free trial.')
+    const startedAt = now.toISOString()
+    const expiresAt = new Date(now.getTime() + plan.trial_days * 24 * 60 * 60 * 1000).toISOString()
+    db.prepare(`
+      UPDATE restaurants SET plan_id = ?, subscription_status = 'active', is_active = 1,
+        subscription_started_at = ?, subscription_expires_at = ?, subscription_requested_at = NULL,
+        subscription_note = 'Free trial', trial_started_at = ?
+      WHERE id = ?
+    `).run(plan.id, startedAt, expiresAt, startedAt, req.restaurantId)
+    return { restaurant: getRestaurant(req.restaurantId), trialDays: plan.trial_days }
+  }).immediate()
+  res.json(result)
 })
 
 app.get('/api/owner/menu', authenticate, requireOwner, (req, res) => {
@@ -1327,9 +1361,9 @@ app.get('/api/admin/restaurants', authenticate, requirePlatformAdmin, (_req, res
         AND COALESCE(v.view_count, 0) >= p.daily_view_limit THEN 1 ELSE 0 END AS view_limit_reached,
       CASE WHEN r.subscription_status = 'active' AND r.subscription_expires_at IS NOT NULL
         AND r.subscription_expires_at <= ? THEN 'expired' ELSE r.subscription_status END AS subscription_status,
-      r.subscription_requested_at, r.subscription_started_at, r.subscription_expires_at,
+      r.subscription_requested_at, r.subscription_started_at, r.subscription_expires_at, r.trial_started_at,
       r.subscription_note, r.created_at, u.email AS owner_email, u.full_name AS owner_name,
-      p.id AS plan_id, p.name AS plan_name, p.monthly_price, p.currency,
+      p.id AS plan_id, p.name AS plan_name, p.monthly_price, p.trial_days AS plan_trial_days, p.currency,
       COUNT(DISTINCT o.id) AS order_count,
       COALESCE(SUM(CASE WHEN o.payment_status = 'paid' AND o.status != 'cancelled' THEN o.total ELSE 0 END), 0) AS revenue
     FROM restaurants r
@@ -1356,11 +1390,12 @@ app.post('/api/admin/plans', authenticate, requirePlatformAdmin, (req, res) => {
   }
   const maxProducts = cleanPlanLimit(req.body.maxProducts ?? 0, 'Maximum products')
   const dailyViewLimit = cleanPlanLimit(req.body.dailyViewLimit ?? 0, 'Daily store-view limit')
+  const trialDays = cleanTrialDays(req.body.trialDays ?? 14)
   const id = crypto.randomUUID()
   db.prepare(`
-    INSERT INTO plans (id, name, description, monthly_price, max_products, daily_view_limit, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(id, name, description, monthlyPrice, maxProducts, dailyViewLimit, new Date().toISOString())
+    INSERT INTO plans (id, name, description, monthly_price, trial_days, max_products, daily_view_limit, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(id, name, description, monthlyPrice, trialDays, maxProducts, dailyViewLimit, new Date().toISOString())
   res.status(201).json({ plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(id) })
 })
 
@@ -1377,9 +1412,12 @@ app.patch('/api/admin/plans/:id', authenticate, requirePlatformAdmin, (req, res)
   const dailyViewLimit = req.body.dailyViewLimit === undefined
     ? existing.daily_view_limit
     : cleanPlanLimit(req.body.dailyViewLimit, 'Daily store-view limit')
+  const trialDays = req.body.trialDays === undefined
+    ? existing.trial_days
+    : cleanTrialDays(req.body.trialDays)
   const isActive = req.body.isActive === false ? 0 : 1
-  db.prepare('UPDATE plans SET name = ?, description = ?, monthly_price = ?, max_products = ?, daily_view_limit = ?, is_active = ? WHERE id = ?')
-    .run(name, description, monthlyPrice, maxProducts, dailyViewLimit, isActive, req.params.id)
+  db.prepare('UPDATE plans SET name = ?, description = ?, monthly_price = ?, trial_days = ?, max_products = ?, daily_view_limit = ?, is_active = ? WHERE id = ?')
+    .run(name, description, monthlyPrice, trialDays, maxProducts, dailyViewLimit, isActive, req.params.id)
   res.json({ plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(req.params.id) })
 })
 

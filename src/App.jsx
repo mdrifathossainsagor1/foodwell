@@ -44,7 +44,7 @@ function App() {
 
   if (loading) return <main className="loading-view">Connecting to restaurant platform…</main>
   if (serverError) {
-    return <main className="loading-view"><h1>Restaurant platform unavailable</h1><p>{serverError}</p><p>Start the application with <code>npm run dev</code>.</p></main>
+    return <main className="loading-view"><h1>Restaurant platform unavailable</h1><p>{serverError}</p><p>Start the API and frontend with <code>npm run dev</code>. If they use different ports or hosts, set <code>VITE_API_PROXY_TARGET</code> in <code>.env</code> to the backend origin and restart the frontend.</p><p>Check that <code>/api/health</code> responds from the same origin as this page.</p></main>
   }
 
   const logout = async (navigate, destination = '/login') => {

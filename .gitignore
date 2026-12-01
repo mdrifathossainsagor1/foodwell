@@ -8,12 +8,14 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
+.wrangler/
 dist
 dist-ssr
 *.local
 .env
 .env.*
 !.env.example
+.dev.vars*
 server/data/
 server/uploads/
 server/private-payment-proofs/

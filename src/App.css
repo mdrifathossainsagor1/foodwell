@@ -251,6 +251,13 @@ a { color: inherit; }
 .subscription-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .subscription-summary strong { font-size: 12px; }
 .subscription-summary>span:last-child { color: #87918a; font-size: 10px; }
+.trial-start-form { margin-top: 14px; padding: 14px; display: grid; grid-template-columns: minmax(0,1fr) minmax(220px,1fr) auto; align-items: end; gap: 12px; border: 1px solid #cfe6d7; border-radius: 9px; background: linear-gradient(120deg,#f0faf3,#fff); }
+.trial-start-form>div strong,.trial-start-form>div small { display: block; }
+.trial-start-form>div strong { color: var(--green-dark); font-size: 12px; }
+.trial-start-form>div small { margin-top: 5px; color: #78877e; font-size: 9px; }
+.trial-start-form>label { display: flex; flex-direction: column; gap: 6px; color: #4e5851; font-size: 9px; font-weight: 700; }
+.trial-start-form select { min-height: 36px; width: 100%; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: white; font-size: 10px; }
+.trial-status-card { border: 1px solid #e8dfc7; background: #fffcf4; }
 .plan-request-form { margin-top: 13px; display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
 .plan-request-form label { display: flex; flex-direction: column; gap: 7px; color: #4e5851; font-size: 10px; font-weight: 700; }
 .plan-request-form .primary-button { justify-self: start; }
@@ -505,7 +512,7 @@ a { color: inherit; }
   .owner-menu-row { flex-wrap: wrap; }
   .menu-row-info { flex: 1 1 calc(100% - 65px); }
   .owner-menu-row .small-button:first-of-type { margin-left: 55px; }
-  .settings-fields,.plan-request-form { grid-template-columns: 1fr; }
+  .settings-fields,.plan-request-form,.trial-start-form { grid-template-columns: 1fr; }
   .full-span { grid-column: auto; }
   .plan-create-form,.plan-editor { grid-template-columns: 1fr; }
   .admin-restaurant-details { grid-template-columns: 1fr 1fr; }

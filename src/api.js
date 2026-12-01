@@ -15,11 +15,11 @@ export async function apiRequest(path, options = {}, csrfToken = '') {
     response = await fetch(path, { ...options, method, headers, body, credentials: 'same-origin' })
   } catch (error) {
     console.error('API connection failed:', error)
-    throw new Error('Cannot reach the server. Check that the app server is running.')
+    throw new Error(`Cannot reach ${method} ${path}. Check that the API server is running and reachable.`)
   }
 
   if (response.status === 204) return null
   const result = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`)
+  if (!response.ok) throw new Error(`${result.error || `Request failed (${response.status}).`} (${method} ${path})`)
   return result
 }
