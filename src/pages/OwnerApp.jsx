@@ -33,6 +33,9 @@ export default function OwnerApp({ request, user, onLogout }) {
   const [customersLoading, setCustomersLoading] = useState(false)
   const [customersError, setCustomersError] = useState('')
   const [plans, setPlans] = useState([])
+  const [paymentMethods, setPaymentMethods] = useState([])
+  const [storePaymentMethods, setStorePaymentMethods] = useState([])
+  const [subscriptionPayments, setSubscriptionPayments] = useState([])
   const [report, setReport] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
   const [cart, setCart] = useState([])
@@ -57,7 +60,16 @@ export default function OwnerApp({ request, user, onLogout }) {
     const endpoints = [
       { path: '/api/owner/menu', load: request('/api/owner/menu'), onSuccess: (result) => setMenu(result.menu) },
       { path: '/api/owner/orders', load: request('/api/owner/orders'), onSuccess: (result) => setOrders(result.orders) },
-      { path: '/api/owner/plans', load: request('/api/owner/plans'), onSuccess: (result) => setPlans(result.plans) },
+      {
+        path: '/api/owner/plans',
+        load: request('/api/owner/plans'),
+        onSuccess: (result) => {
+          setPlans(result.plans)
+          setPaymentMethods(result.paymentMethods || [])
+          setStorePaymentMethods(result.storePaymentMethods || [])
+          setSubscriptionPayments(result.subscriptionPayments || [])
+        },
+      },
     ]
     const requestErrors = await Promise.all(endpoints.map(async ({ path, load, onSuccess }) => {
       try {
@@ -250,6 +262,24 @@ export default function OwnerApp({ request, user, onLogout }) {
     }
   }
 
+  const saveStorePaymentMethod = async (providerId, form) => {
+    const formData = new FormData(form)
+    setBusy(true)
+    setError('')
+    try {
+      const result = await request(`/api/owner/payment-methods/${providerId}`, {
+        method: 'PUT',
+        body: { receiveNumber: formData.get('receiveNumber'), isActive: formData.get('isActive') === 'on' },
+      })
+      setStorePaymentMethods(result.methods)
+      setNotice('Store payment account saved.')
+    } catch (requestError) {
+      reportError(requestError)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const requestSubscription = async (event) => {
     event.preventDefault()
     const formData = new FormData(event.currentTarget)
@@ -258,9 +288,16 @@ export default function OwnerApp({ request, user, onLogout }) {
     try {
       await request('/api/owner/subscription/request', {
         method: 'POST',
-        body: { planId: formData.get('planId'), note: formData.get('note') },
+        body: {
+          planId: formData.get('planId'),
+          months: Number(formData.get('months')),
+          paymentMethodId: formData.get('paymentMethodId'),
+          senderNumber: formData.get('senderNumber'),
+          transactionId: formData.get('transactionId'),
+          note: formData.get('note'),
+        },
       })
-      setNotice('Subscription request sent. The platform admin will review it.')
+      setNotice('Subscription payment submitted. The platform admin will verify the transaction.')
       await loadData()
     } catch (requestError) {
       reportError(requestError)
@@ -391,8 +428,8 @@ export default function OwnerApp({ request, user, onLogout }) {
             </div>
           </section>
         )}
-        {section === 'store' && <StoreSettings restaurant={restaurant} onSubmit={saveStore} busy={busy} />}
-        {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} onSubmit={requestSubscription} onStartTrial={startFreeTrial} busy={busy} />}
+        {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} />}
+        {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} paymentMethods={paymentMethods} payments={subscriptionPayments} onSubmit={requestSubscription} onStartTrial={startFreeTrial} busy={busy} />}
       </main>
 
       {menuDraft && <MenuEditor item={menuDraft} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} />}
@@ -433,11 +470,19 @@ function OwnerOrders({ orders, onChange, compact = false }) {
           <div className="owner-order-head"><div><strong>Order serial #{order.daily_serial ?? order.order_number}</strong><span className={`status-chip ${order.status}`}>{statusLabels[order.status] || order.status}</span></div><b>{money(order.total)}</b></div>
           <div className="owner-order-meta"><span>{order.customer_name || 'Customer'} · {order.customer_phone || 'No phone'}</span><span>{displayDate(order.created_at)}</span></div>
           <div className="owner-order-items">{order.items.map((item) => `${item.item_name} × ${item.quantity}`).join(' · ')}</div>
-          {order.requires_prepayment ? <div className="order-payment-proof"><strong>Payment proof submitted</strong><span>Transaction reference: {order.payment_reference || 'Not provided'}</span>{order.payment_proof_path && <a href={`/api/owner/orders/${order.id}/payment-proof`} target="_blank" rel="noreferrer">View uploaded proof <ExternalLink size={12} /></a>}<small>Confirm the transfer before marking this order as paid or moving it to preparation.</small></div> : null}
+          {order.requires_prepayment ? <div className="order-payment-proof"><strong>Customer payment · {order.payment_method || 'MFS'}</strong><span>Transaction ID: {order.payment_reference || 'Not provided'}</span><span>Sender: {order.payment_sender_number || '—'} · Received at: {order.payment_receiver_number || '—'}</span><small>Verify the transfer against your MFS account before confirming the order.</small></div> : null}
           {!compact && <div className="owner-order-controls">
-            <label>Status<select value={order.status} onChange={(event) => onChange(order, { status: event.target.value })}>{Object.entries(statusLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
             <label>Payment<select value={order.payment_status} onChange={(event) => onChange(order, { paymentStatus: event.target.value, paymentMethod: event.target.value === 'paid' ? (order.payment_method || 'Cash') : order.payment_method })}><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="refunded">Refunded</option></select></label>
             {order.payment_method && <span className="order-payment-method">{order.payment_method}</span>}
+            <div className="order-status-actions">
+              {order.status === 'pending' && <button className="primary-button small-button" onClick={() => onChange(order, order.requires_prepayment && order.payment_status !== 'paid'
+                ? { status: 'confirmed', paymentStatus: 'paid' }
+                : { status: 'confirmed' })}>{order.requires_prepayment && order.payment_status !== 'paid' ? 'Verify payment & confirm' : 'Confirm order'}</button>}
+              {order.status === 'confirmed' && <button className="primary-button small-button" onClick={() => onChange(order, { status: 'preparing' })}>Start preparing</button>}
+              {order.status === 'preparing' && <button className="primary-button small-button" onClick={() => onChange(order, { status: 'ready' })}>Mark ready</button>}
+              {order.status === 'ready' && <button className="primary-button small-button" onClick={() => onChange(order, { status: 'completed' })}>Complete order</button>}
+              {!['completed', 'cancelled'].includes(order.status) && <button className="text-danger" onClick={() => onChange(order, { status: 'cancelled' })}>Cancel order</button>}
+            </div>
           </div>}
         </article>
       ))}
@@ -468,9 +513,8 @@ function CustomerRow({ customer, onBlock, onUnblock, busy }) {
   )
 }
 
-function StoreSettings({ restaurant, onSubmit, busy }) {
+function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy }) {
   const [preview, setPreview] = useState(restaurant.logo_path ? `${window.location.origin}${restaurant.logo_path}` : '')
-  const [paymentPreview, setPaymentPreview] = useState(restaurant.payment_qr_path ? `${window.location.origin}${restaurant.payment_qr_path}` : '')
   const [error, setError] = useState('')
   const submit = async (event) => {
     setError('')
@@ -491,21 +535,39 @@ function StoreSettings({ restaurant, onSubmit, busy }) {
         <label className="upload-field">Restaurant logo<input name="logo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPreview(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : '')} /><small>JPEG, PNG or WebP; maximum 5 MB.</small>{preview && <img className="logo-preview" src={preview} alt="Restaurant logo preview" />}</label>
         <div className="store-prepayment-settings">
           <label className="checkbox-label"><input type="checkbox" name="prepaymentRequired" value="true" defaultChecked={Boolean(restaurant.prepayment_required)} /> Require customers to pay before placing online orders</label>
-          <label>Payment instructions<textarea name="paymentInstructions" rows="3" maxLength="500" defaultValue={restaurant.payment_instructions || ''} placeholder="Share your bank/mobile wallet name, account number and transfer instructions." /><small>Required when prepayment is enabled.</small></label>
-          <label className="upload-field">Payment QR code<input name="paymentQr" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPaymentPreview(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : '')} /><small>Customers can scan this to pay. JPEG, PNG or WebP; maximum 5 MB.</small>{paymentPreview && <img className="payment-qr-preview" src={paymentPreview} alt="Payment QR preview" />}</label>
+          <small>Select this only after adding at least one active receiving account below.</small>
         </div>
         <p className="subtle-copy">The public store is visible only after a platform admin activates your subscription.</p>
         {error && <div className="form-error" role="alert">{error}</div>}
         <button className="primary-button" disabled={busy}><Check size={16} /> Save store details</button>
       </form>
+      <div className="store-payment-account-section">
+        <div className="section-heading"><div><h2>Store payment accounts</h2><p>Choose the MFS providers you accept and set the receiving number customers should pay.</p></div></div>
+        {paymentMethods.length ? <div className="store-payment-method-list">{paymentMethods.map((method) => (
+          <form className="store-payment-method-card" key={method.id} onSubmit={(event) => { event.preventDefault(); onSavePaymentMethod(method.id, event.currentTarget) }}>
+            <strong>{method.name}</strong>
+            <label>Receiving number<input name="receiveNumber" type="tel" required maxLength="40" defaultValue={method.store_receive_number || ''} placeholder="Your store's wallet/mobile number" /></label>
+            <label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(method.store_is_active)} /> Accept this provider</label>
+            <button className="secondary-button small-button" disabled={busy}>Save account</button>
+          </form>
+        ))}</div> : <div className="empty-state">No MFS providers are enabled by the platform administrator yet.</div>}
+      </div>
       <div className="store-qr-section"><div className="section-heading"><div><h2>Branded store QR card</h2><p>Download and display this code so customers can open your store directly.</p></div></div><StoreQrCard restaurant={restaurant} /></div>
     </section>
   )
 }
 
-function SubscriptionPage({ restaurant, plans, onSubmit, onStartTrial, busy }) {
+function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmit, onStartTrial, busy }) {
+  const [selectedPlanId, setSelectedPlanId] = useState(restaurant.plan_id || '')
+  const [selectedMonths, setSelectedMonths] = useState(1)
+  const [selectedMethodId, setSelectedMethodId] = useState(paymentMethods[0]?.id || '')
+  const activePlanId = plans.some((plan) => plan.id === selectedPlanId) ? selectedPlanId : plans[0]?.id || ''
+  const activeMethodId = paymentMethods.some((method) => method.id === selectedMethodId) ? selectedMethodId : paymentMethods[0]?.id || ''
   const currentPlan = plans.find((plan) => plan.id === restaurant.plan_id)
   const trialPlans = plans.filter((plan) => plan.trial_days > 0)
+  const selectedPlan = plans.find((plan) => plan.id === activePlanId)
+  const selectedMethod = paymentMethods.find((method) => method.id === activeMethodId)
+  const pendingPayment = payments.some((payment) => payment.status === 'pending')
   const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.daily_view_limit ? `${plan.daily_view_limit.toLocaleString('en-BD')} daily views` : 'Unlimited views'}`
   return (
     <section className="owner-page">
@@ -514,12 +576,20 @@ function SubscriptionPage({ restaurant, plans, onSubmit, onStartTrial, busy }) {
       {restaurant.trial_started_at ? <div className="info-card trial-status-card"><strong>Free trial already used</strong><p>Started {displayDate(restaurant.trial_started_at)}. A restaurant account can use one free trial.</p></div> : trialPlans.length && restaurant.subscription_status !== 'active' && restaurant.subscription_status !== 'suspended' ? <form className="trial-start-form" onSubmit={onStartTrial}><div><strong>Start your free trial</strong><small>One free trial per restaurant; access starts immediately.</small></div><label>Choose a plan<select name="planId" required defaultValue={trialPlans.find((plan) => plan.id === currentPlan?.id)?.id || trialPlans[0].id}>{trialPlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.trial_days} free days · {quotaDescription(plan)}</option>)}</select></label><button className="primary-button" disabled={busy}><CreditCard size={16} /> {busy ? 'Starting…' : 'Start free trial'}</button></form> : null}
       {plans.length ? (
         <form className="plan-request-form" onSubmit={onSubmit}>
-          <label>Available plan<select name="planId" required defaultValue={currentPlan?.id || ''}><option value="" disabled>Select a plan</option>{plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} — {money(plan.monthly_price)} / month{plan.trial_days ? ` · ${plan.trial_days}-day free trial` : ''} · {quotaDescription(plan)}{plan.description ? ` · ${plan.description}` : ''}</option>)}</select></label>
-          <label>Payment reference / note (optional)<input name="note" maxLength="300" placeholder="How or when you paid the platform admin" /></label>
-          <button className="primary-button" disabled={busy || restaurant.subscription_status === 'active'}><CreditCard size={16} /> {busy ? 'Sending…' : 'Request activation / renewal'}</button>
+          <label>Available plan<select name="planId" required value={activePlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="" disabled>Select a plan</option>{plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} — {money(plan.monthly_price)} / month · {quotaDescription(plan)}</option>)}</select></label>
+          <label>Subscription period<select name="months" value={selectedMonths} onChange={(event) => setSelectedMonths(Number(event.target.value))}><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label>
+          {paymentMethods.length ? <>
+            <label>Pay with<select name="paymentMethodId" required value={activeMethodId} onChange={(event) => setSelectedMethodId(event.target.value)}>{paymentMethods.map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}</select></label>
+            {selectedMethod && <div className="subscription-receiving-account"><span>Send ৳{Number((selectedPlan?.monthly_price || 0) * selectedMonths).toLocaleString('en-BD')} to {selectedMethod.name}</span><strong>{selectedMethod.platform_receive_number}</strong></div>}
+            <label>Number you paid from<input name="senderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label>
+            <label>Transaction ID<input name="transactionId" required maxLength="100" placeholder="Enter the payment transaction ID" /></label>
+            <label>Payment note (optional)<input name="note" maxLength="300" placeholder="Optional note for the administrator" /></label>
+            {pendingPayment && <div className="notice-banner warning">A subscription payment is already waiting for verification.</div>}
+            <button className="primary-button" disabled={busy || pendingPayment || !selectedPlan || !selectedMethod}><CreditCard size={16} /> {busy ? 'Sending…' : 'Submit payment for verification'}</button>
+          </> : <div className="empty-state">The platform administrator has not configured a payment method yet.</div>}
         </form>
       ) : <div className="empty-state">The platform administrator has not published a subscription plan yet.</div>}
-      <div className="info-card"><strong>Manual subscription approval</strong><p>This app does not collect subscription money automatically. Contact the platform administrator and provide your payment reference. The admin will activate your plan and expiry date after confirming payment.</p></div>
+      {!!payments.length && <div className="subscription-payment-history"><div className="section-heading"><div><h2>Subscription payment history</h2><p>Payment details and verification status.</p></div></div>{payments.map((payment) => <article className="subscription-payment-row" key={payment.id}><div><strong>{payment.plan_name} · {payment.months} month{payment.months === 1 ? '' : 's'}</strong><small>{payment.provider_name} · transaction {payment.transaction_id}</small><small>From {payment.sender_number} to {payment.receiver_number} · {displayDate(payment.created_at)}</small>{payment.review_note && <small>Admin note: {payment.review_note}</small>}</div><b>{money(payment.amount)}</b><span className={`subscription-chip ${payment.status === 'accepted' ? 'active' : payment.status === 'cancelled' ? 'expired' : ''}`}>{payment.status}</span></article>)}</div>}
     </section>
   )
 }

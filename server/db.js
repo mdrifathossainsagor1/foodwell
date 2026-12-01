@@ -128,6 +128,16 @@ db.exec(`
     FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
   );
 
+  CREATE TABLE IF NOT EXISTS store_order_payment_transactions (
+    restaurant_id TEXT NOT NULL,
+    transaction_id TEXT NOT NULL COLLATE NOCASE,
+    order_id TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (restaurant_id, transaction_id),
+    FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+  );
+
   CREATE TABLE IF NOT EXISTS order_items (
     id TEXT PRIMARY KEY,
     order_id TEXT NOT NULL,
@@ -283,6 +293,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_store_live_visitors_seen ON store_live_visitors(last_seen_at);
 `)
 
+db.prepare(`UPDATE subscription_payments
+  SET status='cancelled',review_note='Superseded duplicate pending request',reviewed_at=CURRENT_TIMESTAMP
+  WHERE status='pending' AND id<>(SELECT canonical.id FROM subscription_payments canonical
+    WHERE canonical.restaurant_id=subscription_payments.restaurant_id AND canonical.status='pending'
+    ORDER BY canonical.created_at ASC,canonical.id ASC LIMIT 1)`).run()
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_subscription_payments_one_pending_per_store
+  ON subscription_payments(restaurant_id) WHERE status='pending'`)
+
 function addColumnIfMissing(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all()
   if (!columns.some((entry) => entry.name === column)) {
@@ -307,6 +325,10 @@ addColumnIfMissing('orders', 'payment_sender_number', "TEXT NOT NULL DEFAULT ''"
 addColumnIfMissing('orders', 'payment_receiver_number', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'payment_proof_path', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'requires_prepayment', 'INTEGER NOT NULL DEFAULT 0')
+db.prepare(`INSERT OR IGNORE INTO store_order_payment_transactions (restaurant_id,transaction_id,order_id,created_at)
+  SELECT restaurant_id,payment_reference,MIN(id),MIN(created_at)
+  FROM orders WHERE requires_prepayment=1 AND payment_reference<>''
+  GROUP BY restaurant_id,payment_reference`).run()
 db.exec('CREATE INDEX IF NOT EXISTS idx_orders_restaurant_customer ON orders(restaurant_id, customer_id, created_at)')
 
 const existingOrders = db.prepare(`

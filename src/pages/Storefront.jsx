@@ -119,17 +119,11 @@ export default function Storefront({ request }) {
         deliveryAddress: formData.get('deliveryAddress'),
         notes: formData.get('notes'),
         paymentReference: formData.get('paymentReference'),
+        paymentMethodId: formData.get('paymentMethodId'),
+        paymentSenderNumber: formData.get('paymentSenderNumber'),
         items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
       }
-      let body = requestBody
-      if (restaurant.prepayment_required) {
-        formData.set('items', JSON.stringify(requestBody.items))
-        Object.entries(requestBody).forEach(([key, value]) => {
-          if (key !== 'items' && value !== null && value !== '') formData.set(key, String(value))
-        })
-        body = formData
-      }
-      const result = await request(`/api/store/${encodeURIComponent(slug)}/orders`, { method: 'POST', body })
+      const result = await request(`/api/store/${encodeURIComponent(slug)}/orders`, { method: 'POST', body: requestBody })
       setSuccess(result.order)
       setCustomer(result.customer)
       setCart([])
@@ -156,7 +150,7 @@ export default function Storefront({ request }) {
       const result = await request(`/api/store/${encodeURIComponent(slug)}/customer/${action}`, {
         method: 'POST',
         body: {
-          name: formData.get('accountName'),
+          ...(accountMode === 'register' ? { name: formData.get('accountName') } : {}),
           phone: formData.get('accountPhone'),
           pin: formData.get('accountPin'),
         },
@@ -224,7 +218,7 @@ export default function Storefront({ request }) {
             onSignOut={signOutCustomer}
           />
           {success ? (
-            <div className="order-success"><span><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p><small className="serial-label">TODAY'S ORDER SERIAL</small><strong className="order-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentInstructions && <div className="payment-instructions"><strong>Payment sent for confirmation</strong><p>{success.paymentInstructions}</p>{success.paymentQrPath && <img src={success.paymentQrPath} alt={`${restaurant.name} payment QR code`} />}</div>}<button className="primary-button full-button" onClick={() => setSuccess(null)}>Place another order</button></div>
+            <div className="order-success"><span><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p><small className="serial-label">TODAY'S ORDER SERIAL</small><strong className="order-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="payment-instructions"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="primary-button full-button" onClick={() => setSuccess(null)}>Place another order</button></div>
           ) : (
             <form onSubmit={submitOrder}>
               <div className="store-checkout-heading"><span className="eyebrow">YOUR ORDER</span><h2>Checkout</h2></div>
@@ -237,7 +231,7 @@ export default function Storefront({ request }) {
                 <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => setFulfillmentChoice(event.target.value)}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}<option value="pickup">Pickup</option></select></label>
                 {fulfillment === 'delivery' && <label>Delivery address<input name="deliveryAddress" required maxLength="500" autoComplete="street-address" /></label>}
                 <label>Order note (optional)<textarea name="notes" rows="2" maxLength="500" /></label>
-                {restaurant.prepayment_required && <><div className="store-payment-instructions"><strong>Payment required before ordering</strong><p>{restaurant.payment_instructions}</p>{restaurant.payment_qr_path && <img src={restaurant.payment_qr_path} alt={`${restaurant.name} payment QR code`} />}</div><label>Transaction reference<input name="paymentReference" required maxLength="100" placeholder="Enter your transfer transaction ID" /></label><label>Upload payment proof<input name="paymentProof" type="file" accept="image/jpeg,image/png,image/webp" required /><small>JPEG, PNG or WebP image, maximum 5 MB.</small></label></>}
+                {restaurant.prepayment_required && <><div className="store-payment-instructions"><strong>Pay before sending your order</strong><p>Choose an MFS number configured by this restaurant, then enter the transaction ID and the phone number you paid from.</p></div><label>Payment provider<select name="paymentMethodId" required defaultValue=""><option value="" disabled>Choose a provider</option>{record.paymentMethods.map((method) => <option value={method.id} key={method.id}>{method.name} · {method.receive_number}</option>)}</select></label><label>Number you paid from<input name="paymentSenderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label><label>Transaction ID<input name="paymentReference" required maxLength="100" placeholder="Enter the transfer transaction ID" /></label></>}
               </div>
               {orderError && <div className="form-error" role="alert">{orderError}</div>}
               <div className="request-payment-note">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
@@ -255,7 +249,7 @@ function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmi
   return (
     <section className="customer-account-panel">
       <div className="customer-account-heading"><div><span className="eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <button className="text-button" disabled={busy} onClick={onSignOut}>Sign out</button>}</div>
-      {customer ? orders.length ? <div className="customer-order-history">{orders.map((order) => <article className="customer-order-card" key={order.id}><div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`customer-order-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div><b>{money(order.total)}</b><small>{new Date(order.created_at).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{order.items.map((item) => `${item.name} × ${item.quantity}`).join(' · ')}</small>{!['completed', 'cancelled'].includes(order.status) && <span className="customer-queue-position">{order.active_orders_ahead ? `${order.active_orders_ahead} active orders ahead` : 'You are next in the queue'}</span>}{order.payment_status !== 'paid' && <span className="customer-payment-status">Payment: {order.payment_status}</span>}</article>)}</div> : <p className="customer-history-empty">Your past and current orders will appear here.</p> : <><p className="customer-account-copy">Sign in to find your order status and place future orders faster. New customers can create an account here or securely during checkout.</p><div className="customer-account-tabs"><button type="button" className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="customer-account-form" onSubmit={onSubmit}><label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label><label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /><small>Use the 6–12 digit PIN you set when registering.</small></label><button className="secondary-button full-button" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in and view orders'}</button></form></>}
+      {customer ? orders.length ? <div className="customer-order-history">{orders.map((order) => <article className="customer-order-card" key={order.id}><div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`customer-order-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>{order.status === 'ready' && <div className="customer-ready-alert" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}<b>{money(order.total)}</b><small>{new Date(order.created_at).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{order.items.map((item) => `${item.name} × ${item.quantity}`).join(' · ')}</small>{!['completed', 'cancelled'].includes(order.status) && <span className="customer-queue-position">{order.active_orders_ahead ? `${order.active_orders_ahead} active orders ahead` : 'You are next in the queue'}</span>}{order.payment_status !== 'paid' && <span className="customer-payment-status">Payment: {order.payment_status}</span>}</article>)}</div> : <p className="customer-history-empty">Your past and current orders will appear here.</p> : <><p className="customer-account-copy">Sign in to find your order status and place future orders faster. New customers can create an account here or securely during checkout.</p><div className="customer-account-tabs"><button type="button" className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="customer-account-form" onSubmit={onSubmit}>{mode === 'register' && <label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label>}<label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /><small>Use the 6–12 digit PIN you set when registering.</small></label><button className="secondary-button full-button" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in and view orders'}</button></form></>}
       {error && <div className="form-error" role="alert">{error}</div>}
     </section>
   )

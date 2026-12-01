@@ -16,6 +16,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
   const [restaurants, setRestaurants] = useState([])
   const [plans, setPlans] = useState([])
   const [referralData, setReferralData] = useState(null)
+  const [paymentData, setPaymentData] = useState(null)
   const [report, setReport] = useState(null)
   const [reportLoading, setReportLoading] = useState(false)
   const [selectedOrders, setSelectedOrders] = useState(null)
@@ -66,6 +67,16 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
     }
   }, [request])
 
+  const loadPayments = useCallback(async () => {
+    try {
+      const result = await request('/api/admin/payments')
+      setPaymentData(result)
+      setError('')
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }, [request])
+
   useEffect(() => {
     let active = true
     Promise.resolve().then(() => { if (active) return loadData() })
@@ -81,6 +92,10 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
   useEffect(() => {
     if (section === 'referrals') Promise.resolve().then(() => loadReferrals())
   }, [section, loadReferrals])
+
+  useEffect(() => {
+    if (section === 'payments') Promise.resolve().then(() => loadPayments())
+  }, [section, loadPayments])
 
   useEffect(() => {
     if (!['overview', 'restaurants'].includes(section)) return undefined
@@ -195,6 +210,58 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
     }
   }
 
+  const createPaymentMethod = async (event) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const formData = new FormData(form)
+    setBusy(true)
+    setError('')
+    try {
+      await request('/api/admin/payment-methods', {
+        method: 'POST',
+        body: { name: formData.get('name'), receiveNumber: formData.get('receiveNumber') },
+      })
+      form.reset()
+      setNotice('Platform payment method added.')
+      await loadPayments()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const updatePaymentMethod = async (method, updates) => {
+    setBusy(true)
+    setError('')
+    try {
+      await request(`/api/admin/payment-methods/${method.id}`, { method: 'PATCH', body: updates })
+      setNotice(`${method.name} payment settings saved.`)
+      await loadPayments()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const reviewSubscriptionPayment = async (payment, action, reviewNote) => {
+    setBusy(true)
+    setError('')
+    try {
+      await request(`/api/admin/subscription-payments/${payment.id}`, {
+        method: 'PATCH',
+        body: { action, reviewNote },
+      })
+      setNotice(`${payment.restaurant_name}: subscription payment ${action === 'accept' ? 'verified' : 'cancelled'}.`)
+      await Promise.all([loadPayments(), loadData()])
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const updatePlan = async (plan, updates) => {
     try {
       await request(`/api/admin/plans/${plan.id}`, {
@@ -225,8 +292,6 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
         method: 'PATCH',
         body: {
           action,
-          planId: formData.get('planId') || restaurant.plan_id,
-          months: Number(formData.get('months') || 1),
           note: formData.get('note') || '',
         },
       })
@@ -305,6 +370,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           <button className={section === 'restaurants' ? 'selected' : ''} aria-label="Restaurants" title="Restaurants" onClick={() => setSection('restaurants')}><Store size={18} /><span>Restaurants</span>{overview.pendingSubscriptions > 0 && <b className="nav-count">{overview.pendingSubscriptions}</b>}</button>
           <button className={section === 'reports' ? 'selected' : ''} aria-label="Reports" title="Reports" onClick={() => { setSection('reports'); setError(''); setNotice('') }}><BarChart3 size={18} /><span>Reports</span></button>
           <button className={section === 'plans' ? 'selected' : ''} aria-label="Subscription plans" title="Subscription plans" onClick={() => setSection('plans')}><CreditCard size={18} /><span>Subscription plans</span></button>
+          <button className={section === 'payments' ? 'selected' : ''} aria-label="Payment verification" title="Payment verification" onClick={() => { setSection('payments'); setError(''); setNotice('') }}><CreditCard size={18} /><span>Payments</span></button>
           <button className={section === 'referrals' ? 'selected' : ''} aria-label="Referrals" title="Referrals" onClick={() => { setSection('referrals'); setError(''); setNotice('') }}><Gift size={18} /><span>Referrals</span></button>
           <button className={section === 'security' ? 'selected' : ''} aria-label="Security" title="Security" onClick={() => setSection('security')}><KeyRound size={18} /><span>Security</span></button>
         </nav>
@@ -312,10 +378,10 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
       </aside>
 
       <main className="workspace-main">
-        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : loadData}>Refresh data</button></header>
+        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : section === 'payments' ? 'Payment verification' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : section === 'payments' ? loadPayments : loadData}>Refresh data</button></header>
         {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
         {section === 'overview' && <AdminOverview overview={overview} restaurants={restaurants} setSection={setSection} />}
-        {section === 'restaurants' && <RestaurantManagement restaurants={restaurants} plans={plans} review={reviewSubscription} openOrders={openOrders} busy={busy} />}
+        {section === 'restaurants' && <RestaurantManagement restaurants={restaurants} review={reviewSubscription} openOrders={openOrders} busy={busy} />}
         {section === 'reports' && (report
           ? <ReportsPanel
             report={report}
@@ -326,6 +392,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           />
           : <section className="owner-page"><div className="empty-state">Full platform reports are loading…{error && <button className="secondary-button" onClick={() => loadReport()}>Try again</button>}</div></section>)}
         {section === 'plans' && <PlanManagement plans={plans} onCreate={createPlan} onUpdate={updatePlan} busy={busy} />}
+        {section === 'payments' && <PaymentManagement data={paymentData} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} onReview={reviewSubscriptionPayment} busy={busy} onRefresh={loadPayments} />}
         {section === 'referrals' && <ReferralManagement data={referralData} onCreate={createReferral} onUpdate={updateReferral} onUpdateCommission={updateCommission} busy={busy} onRefresh={loadReferrals} />}
         {section === 'security' && <AdminSecurity onSubmit={changePassword} busy={busy} />}
       </main>
@@ -364,22 +431,91 @@ function AdminOverview({ overview, restaurants, setSection }) {
         <AdminStat label="Stores at view limit" value={overview.storesAtLimit || 0} note="Blocked for new visits until tomorrow" />
       </div>
       <div className="section-heading"><div><h2>Latest restaurant accounts</h2><p>Review the newest store applications and subscription requests.</p></div><button className="secondary-button" onClick={() => setSection('restaurants')}>Manage all</button></div>
-      <RestaurantTable restaurants={restaurants.slice(0, 6)} plans={[]} review={() => {}} openOrders={() => setSection('restaurants')} compact />
+      <RestaurantTable restaurants={restaurants.slice(0, 6)} review={() => {}} openOrders={() => setSection('restaurants')} compact />
     </section>
   )
 }
 
-function RestaurantManagement({ restaurants, plans, review, openOrders, busy }) {
+function RestaurantManagement({ restaurants, review, openOrders, busy }) {
   return (
     <section className="owner-page">
       <div className="section-heading"><div><h2>{restaurants.length} registered restaurant{restaurants.length === 1 ? '' : 's'}</h2><p>Business contact information, storefront status, subscriptions, sales and order history.</p></div></div>
-      <RestaurantTable restaurants={restaurants} plans={plans} review={review} openOrders={openOrders} busy={busy} />
+      <RestaurantTable restaurants={restaurants} review={review} openOrders={openOrders} busy={busy} />
       {!restaurants.length && <div className="empty-state">No restaurant accounts have signed up yet.</div>}
     </section>
   )
 }
 
-function RestaurantTable({ restaurants, plans, review, openOrders, busy, compact = false }) {
+function PaymentManagement({ data, onCreate, onUpdate, onReview, busy, onRefresh }) {
+  if (!data) return <section className="owner-page"><div className="empty-state">Payment settings are loading…<button className="secondary-button" onClick={onRefresh}>Try again</button></div></section>
+  const pendingPayments = data.subscriptionPayments.filter((payment) => payment.status === 'pending')
+  return (
+    <section className="owner-page payment-management">
+      <div className="section-heading"><div><h2>Platform MFS accounts</h2><p>These are the receiving accounts shown to restaurant owners when they pay subscriptions.</p></div></div>
+      <form className="provider-create-form" onSubmit={onCreate}>
+        <label>Provider name<input name="name" required maxLength="40" placeholder="bKash, Nagad, Rocket…" /></label>
+        <label>Platform receiving number<input name="receiveNumber" type="tel" required maxLength="40" placeholder="Number that receives subscription payments" /></label>
+        <button className="primary-button" disabled={busy}><Plus size={15} /> Add payment method</button>
+      </form>
+      {data.methods.length ? <div className="provider-method-list">{data.methods.map((method) => <form className="provider-method-card" key={method.id} onSubmit={(event) => {
+        event.preventDefault()
+        const values = new FormData(event.currentTarget)
+        onUpdate(method, {
+          name: values.get('name'),
+          receiveNumber: values.get('receiveNumber'),
+          isActive: values.get('isActive') === 'on',
+        })
+      }}>
+        <label>Provider<input name="name" required maxLength="40" defaultValue={method.name} /></label>
+        <label>Platform receiving number<input name="receiveNumber" type="tel" required maxLength="40" defaultValue={method.platform_receive_number} /></label>
+        <label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(method.is_active)} /> Active for subscriptions</label>
+        <button className="secondary-button small-button" disabled={busy}>Save</button>
+      </form>)}</div> : <div className="empty-state">No MFS payment method configured. Add one before accepting subscription payments.</div>}
+
+      <div className="section-heading payment-review-heading"><div><h2>Subscription payment verification</h2><p>Each transaction can be accepted or cancelled only once.</p></div><span className="customer-count">{pendingPayments.length} pending</span></div>
+      {pendingPayments.length ? <div className="subscription-review-list">{pendingPayments.map((payment) => <SubscriptionPaymentCard key={payment.id} payment={payment} onReview={onReview} busy={busy} />)}</div>
+        : <div className="empty-state">No subscription payments are waiting for verification.</div>}
+      {data.subscriptionPayments.some((payment) => payment.status !== 'pending') && <details className="payment-history-details">
+        <summary>Reviewed payments</summary>
+        <div className="subscription-review-list">{data.subscriptionPayments.filter((payment) => payment.status !== 'pending').map((payment) => <SubscriptionPaymentCard key={payment.id} payment={payment} onReview={onReview} busy={busy} readOnly />)}</div>
+      </details>}
+    </section>
+  )
+}
+
+function SubscriptionPaymentCard({ payment, onReview, busy, readOnly = false }) {
+  const [reviewNote, setReviewNote] = useState('')
+  const submitReview = (action) => {
+    if (action === 'cancel' && !window.confirm(`Cancel ${payment.restaurant_name}'s subscription payment request?`)) return
+    onReview(payment, action, reviewNote)
+  }
+  return (
+    <article className="subscription-review-card">
+      <div className="subscription-review-title">
+        <div><strong>{payment.restaurant_name}</strong><span>{payment.owner_name} · <a href={`mailto:${payment.owner_email}`}>{payment.owner_email}</a></span></div>
+        <span className={`subscription-chip ${payment.status === 'accepted' ? 'active' : payment.status === 'cancelled' ? 'expired' : ''}`}>{payment.status}</span>
+      </div>
+      <div className="subscription-review-details">
+        <span><b>Plan</b>{payment.plan_name} · {payment.months} month{payment.months === 1 ? '' : 's'}</span>
+        <span><b>Amount</b>{money(payment.amount)}</span>
+        <span><b>Provider / received at</b>{payment.provider_name} · {payment.receiver_number}</span>
+        <span><b>Sender number</b>{payment.sender_number}</span>
+        <span><b>Transaction ID</b><code>{payment.transaction_id}</code></span>
+        <span><b>Submitted</b>{displayDate(payment.created_at)}</span>
+        {payment.owner_note && <span><b>Owner note</b>{payment.owner_note}</span>}
+        {payment.review_note && <span><b>Review note</b>{payment.review_note}</span>}
+      </div>
+      {!readOnly && <div className="subscription-review-actions">
+        <label>Admin note<input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} maxLength="300" placeholder="Optional verification note" /></label>
+        <button className="primary-button small-button" disabled={busy} onClick={() => submitReview('accept')}><Check size={14} /> Verify & activate</button>
+        <button className="secondary-button small-button" disabled={busy} onClick={() => submitReview('cancel')}>Cancel payment</button>
+      </div>}
+      {readOnly && <small className="subscription-review-date">Reviewed {displayDate(payment.reviewed_at)}</small>}
+    </article>
+  )
+}
+
+function RestaurantTable({ restaurants, review, openOrders, busy, compact = false }) {
   if (!restaurants.length) return <div className="empty-state">No restaurants to show.</div>
   return (
     <div className="admin-restaurant-list">
@@ -411,16 +547,10 @@ function RestaurantTable({ restaurants, plans, review, openOrders, busy, compact
           <div className="admin-restaurant-actions">
             <button className="secondary-button small-button" onClick={() => openOrders(restaurant)}>{compact ? 'Manage account' : 'View orders'}</button>
             {!compact && <form id={`review-${restaurant.id}`} className="review-controls">
-              <select name="planId" defaultValue={restaurant.plan_id || ''} aria-label={`Plan for ${restaurant.name}`}>
-                <option value="">Select plan</option>
-                {plans.filter((plan) => plan.is_active).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {money(plan.monthly_price)}/mo</option>)}
-              </select>
-              <select name="months" defaultValue="1" aria-label={`Subscription months for ${restaurant.name}`}><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select>
               <input name="note" maxLength="300" placeholder="Admin note / payment reference" aria-label={`Admin note for ${restaurant.name}`} />
               {restaurant.subscription_status === 'suspended' && <button type="button" className="secondary-button small-button" disabled={busy} onClick={(event) => review(restaurant, 'restore', event.currentTarget.form)}>Restore store</button>}
-              <button type="button" className="primary-button small-button" disabled={busy || !plans.some((plan) => plan.is_active)} onClick={(event) => review(restaurant, 'approve', event.currentTarget.form)}>Approve / extend</button>
-                <button type="button" className="secondary-button small-button" disabled={busy} onClick={(event) => review(restaurant, 'suspend', event.currentTarget.form)}>Suspend</button>
-                {restaurant.subscription_status === 'pending' && <button type="button" className="text-danger" disabled={busy} onClick={(event) => review(restaurant, 'reject', event.currentTarget.form)}>Reject</button>}
+              <button type="button" className="secondary-button small-button" disabled={busy} onClick={(event) => review(restaurant, 'suspend', event.currentTarget.form)}>Suspend</button>
+              {restaurant.subscription_status === 'pending' && <button type="button" className="text-danger" disabled={busy} onClick={(event) => review(restaurant, 'reject', event.currentTarget.form)}>Reject request</button>}
             </form>}
           </div>
         </article>
@@ -573,7 +703,7 @@ function RestaurantOrdersModal({ record, onClose }) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <section className="edit-modal admin-orders-modal" onMouseDown={(event) => event.stopPropagation()}>
         <div className="section-heading"><div><span className="eyebrow">PLATFORM ADMIN</span><h2>{record.restaurant.name} orders</h2></div><button className="icon-button" onClick={onClose} aria-label="Close orders"><X size={18} /></button></div>
-        {record.orders.length ? record.orders.map((order) => <article className="admin-order-line" key={order.id}><div><strong>Serial #{order.daily_serial ?? order.order_number} · Order #{order.order_number} · {money(order.total)}</strong><span>{order.customer_name || 'Customer'} · {order.customer_phone || '—'} · {displayDate(order.created_at)}</span></div><span>{order.status} · {order.payment_status} · {order.payment_method || 'No payment method'}</span><small>{order.items.map((item) => `${item.item_name} × ${item.quantity}`).join(', ')}</small>{order.requires_prepayment ? <small>Transaction reference: {order.payment_reference || '—'}{order.payment_proof_path && <> · <a href={`/api/admin/restaurants/${record.restaurant.id}/orders/${order.id}/payment-proof`} target="_blank" rel="noreferrer">View payment proof</a></>}</small> : null}</article>) : <div className="empty-state">No orders for this restaurant.</div>}
+        {record.orders.length ? record.orders.map((order) => <article className="admin-order-line" key={order.id}><div><strong>Serial #{order.daily_serial ?? order.order_number} · Order #{order.order_number} · {money(order.total)}</strong><span>{order.customer_name || 'Customer'} · {order.customer_phone || '—'} · {displayDate(order.created_at)}</span></div><span>{order.source} · {order.fulfillment_type} · {order.status} · {order.payment_status} · {order.payment_method || 'No payment method'}</span><small>{order.items.map((item) => `${item.item_name} × ${item.quantity}`).join(', ')}</small>{order.requires_prepayment ? <small>Transaction {order.payment_reference || '—'} · From {order.payment_sender_number || '—'} · To {order.payment_receiver_number || '—'}{order.payment_proof_path && <> · <a href={`/api/admin/restaurants/${record.restaurant.id}/orders/${order.id}/payment-proof`} target="_blank" rel="noreferrer">Legacy proof</a></>}</small> : null}</article>) : <div className="empty-state">No orders for this restaurant.</div>}
       </section>
     </div>
   )

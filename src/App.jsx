@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { apiRequest } from './api'
-import InstallAppButton from './components/InstallAppButton'
 import AuthPage from './pages/AuthPage'
 import OwnerApp from './pages/OwnerApp'
 import PlatformAdmin from './pages/PlatformAdmin'
@@ -73,7 +72,6 @@ function App() {
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Routes>
         </HashRouter>
-        <InstallAppButton />
       </>
     )
   }
@@ -89,7 +87,6 @@ function App() {
           <Route path="/" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-        <InstallAppButton />
       </>
     </BrowserRouter>
   )

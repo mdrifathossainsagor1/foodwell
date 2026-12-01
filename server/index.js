@@ -657,6 +657,7 @@ function createOrder(restaurant, input, source, customerId = null) {
     ? normalizePhone(input.paymentSenderNumber)
     : ''
   const paymentReceiverNumber = storePaymentMethod?.receive_number || ''
+  const paymentProofPath = source === 'store' && restaurant.prepayment_required ? input.paymentProofPath || '' : ''
   const requiresPrepayment = source === 'store' && restaurant.prepayment_required ? 1 : 0
   const status = 'pending'
   const paymentStatus = source === 'pos' ? 'paid' : 'unpaid'
@@ -672,6 +673,8 @@ function createOrder(restaurant, input, source, customerId = null) {
       order_day, daily_serial, subtotal, tax, total, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
+  const insertPaymentTransaction = db.prepare(`INSERT INTO store_order_payment_transactions
+    (restaurant_id,transaction_id,order_id,created_at) VALUES (?,?,?,?)`)
   const getNextOrderNumber = db.prepare('SELECT COALESCE(MAX(order_number), 1000) + 1 AS next_number FROM orders WHERE restaurant_id = ?')
   const getDailySequence = db.prepare('SELECT last_serial FROM order_daily_sequences WHERE restaurant_id = ? AND order_day = ?')
   const saveDailySequence = db.prepare(`
@@ -692,17 +695,28 @@ function createOrder(restaurant, input, source, customerId = null) {
     insertOrder.run(
       orderId, restaurant.id, nextNumber, source, name, phone, customerId, address,
       fulfillment, notes, status, paymentStatus, paymentMethod, paymentReference,
-      source === 'store' && restaurant.prepayment_required ? input.paymentProofPath : '',
+      paymentProofPath,
       paymentSenderNumber, paymentReceiverNumber,
       requiresPrepayment, orderDay, dailySerial,
       subtotal, tax, total, createdAt,
     )
+    if (requiresPrepayment) insertPaymentTransaction.run(restaurant.id, paymentReference, orderId, createdAt)
     for (const item of items) {
       insertItem.run(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity)
     }
     return { nextNumber, dailySerial }
   })
-  const { nextNumber, dailySerial } = transaction.immediate()
+  let orderSequence
+  try {
+    orderSequence = transaction.immediate()
+  } catch (error) {
+    if (requiresPrepayment && error.message.includes('store_order_payment_transactions')
+      && ['SQLITE_CONSTRAINT_PRIMARYKEY', 'SQLITE_CONSTRAINT_UNIQUE'].includes(error.code)) {
+      throw httpError(409, 'This payment transaction ID has already been used for an order at this store.')
+    }
+    throw error
+  }
+  const { nextNumber, dailySerial } = orderSequence
   return {
     id: orderId,
     order_number: nextNumber,
@@ -714,7 +728,7 @@ function createOrder(restaurant, input, source, customerId = null) {
     payment_reference: paymentReference,
     payment_sender_number: paymentSenderNumber,
     payment_receiver_number: paymentReceiverNumber,
-    payment_proof_path: source === 'store' && restaurant.prepayment_required ? input.paymentProofPath : '',
+    payment_proof_path: paymentProofPath,
     requires_prepayment: requiresPrepayment,
     fulfillment_type: fulfillment,
     subtotal,
@@ -896,8 +910,11 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   }
   const prepaymentRequired = req.body.prepaymentRequired === 'true' ? 1 : 0
   const paymentInstructions = cleanText(req.body.paymentInstructions || '', 'Payment instructions', 1000)
-  if (prepaymentRequired && !paymentInstructions) {
-    throw httpError(400, 'Add payment instructions before requiring payment before orders.')
+  if (prepaymentRequired) {
+    const activeMethods = db.prepare(`SELECT COUNT(*) AS count FROM restaurant_payment_accounts a
+      JOIN mfs_providers p ON p.id=a.provider_id WHERE a.restaurant_id=? AND a.is_active=1 AND p.is_active=1`)
+      .get(req.restaurantId).count
+    if (!activeMethods) throw httpError(400, 'Configure at least one active MFS payment method before requiring prepayment.')
   }
   if (db.prepare('SELECT id FROM restaurants WHERE slug = ? COLLATE NOCASE AND id != ?').get(slug, req.restaurantId)) {
     throw httpError(409, 'That store address is already in use.')
@@ -919,31 +936,99 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   res.json({ restaurant: getRestaurant(req.restaurantId) })
 })
 
-app.get('/api/owner/plans', authenticate, requireOwner, (_req, res) => {
+app.get('/api/owner/plans', authenticate, requireOwner, (req, res) => {
   const plans = db.prepare(`
     SELECT id, name, description, monthly_price, currency, trial_days, max_products, daily_view_limit
     FROM plans WHERE is_active = 1 ORDER BY monthly_price ASC, name ASC
   `).all()
-  res.json({ plans })
+  const paymentMethods = db.prepare('SELECT id,name,platform_receive_number FROM mfs_providers WHERE is_active=1 ORDER BY name').all()
+  const subscriptionPayments = db.prepare(`SELECT sp.id,sp.provider_name,sp.receiver_number,sp.sender_number,sp.transaction_id,
+    sp.months,sp.amount,sp.status,sp.owner_note,sp.review_note,sp.created_at,sp.reviewed_at,p.name AS plan_name
+    FROM subscription_payments sp JOIN plans p ON p.id=sp.plan_id
+    WHERE sp.restaurant_id=? ORDER BY sp.created_at DESC LIMIT 10`).all(req.restaurantId)
+  const storePaymentMethods = db.prepare(`SELECT p.id,p.name,a.receive_number AS store_receive_number,
+    COALESCE(a.is_active,0) AS store_is_active
+    FROM mfs_providers p LEFT JOIN restaurant_payment_accounts a
+    ON a.provider_id=p.id AND a.restaurant_id=? WHERE p.is_active=1 ORDER BY p.name`).all(req.restaurantId)
+  res.json({ plans, paymentMethods, subscriptionPayments, storePaymentMethods })
+})
+
+app.put('/api/owner/payment-methods/:providerId', authenticate, requireOwner, (req, res) => {
+  const provider = db.prepare('SELECT id FROM mfs_providers WHERE id=? AND is_active=1').get(req.params.providerId)
+  if (!provider) throw httpError(404, 'Payment provider not found or inactive.')
+  const existing = db.prepare('SELECT receive_number FROM restaurant_payment_accounts WHERE restaurant_id=? AND provider_id=?')
+    .get(req.restaurantId, provider.id)
+  if (req.body.isActive !== undefined && ![true, false, 0, 1, 'true', 'false'].includes(req.body.isActive)) {
+    throw httpError(400, 'Choose whether this MFS provider is active for your store.')
+  }
+  const isActive = req.body.isActive === undefined || [true, 1, 'true'].includes(req.body.isActive)
+  const receiveNumber = isActive || req.body.receiveNumber || existing?.receive_number
+    ? normalizePhone(req.body.receiveNumber || existing?.receive_number)
+    : ''
+  if (!isActive && getRestaurant(req.restaurantId).prepayment_required) {
+    const remaining = db.prepare(`SELECT COUNT(*) AS count FROM restaurant_payment_accounts a
+      JOIN mfs_providers p ON p.id=a.provider_id AND p.is_active=1
+      WHERE a.restaurant_id=? AND a.is_active=1 AND a.provider_id!=?`).get(req.restaurantId, provider.id).count
+    if (!remaining) throw httpError(409, 'Keep at least one active payment account while customer prepayment is enabled.')
+  }
+  const now = new Date().toISOString()
+  db.prepare(`INSERT INTO restaurant_payment_accounts
+    (restaurant_id,provider_id,receive_number,is_active,created_at,updated_at) VALUES (?,?,?,?,?,?)
+    ON CONFLICT (restaurant_id,provider_id) DO UPDATE SET receive_number=excluded.receive_number,
+    is_active=excluded.is_active,updated_at=excluded.updated_at`)
+    .run(req.restaurantId, provider.id, receiveNumber, isActive ? 1 : 0, now, now)
+  const methods = db.prepare(`SELECT p.id,p.name,p.platform_receive_number,a.receive_number AS store_receive_number,
+    COALESCE(a.is_active,0) AS store_is_active
+    FROM mfs_providers p LEFT JOIN restaurant_payment_accounts a
+    ON a.provider_id=p.id AND a.restaurant_id=? WHERE p.is_active=1 ORDER BY p.name`).all(req.restaurantId)
+  res.json({ methods })
 })
 
 app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, res) => {
   const planId = cleanText(req.body.planId, 'Subscription plan', 80, { required: true })
-  const plan = db.prepare('SELECT id FROM plans WHERE id = ? AND is_active = 1').get(planId)
+  const plan = db.prepare('SELECT id,monthly_price FROM plans WHERE id = ? AND is_active = 1').get(planId)
   if (!plan) throw httpError(404, 'That subscription plan is unavailable.')
   const restaurant = getRestaurant(req.restaurantId)
   if (restaurant.subscription_status === 'active' && restaurant.subscription_expires_at
     && new Date(restaurant.subscription_expires_at).getTime() > Date.now()) {
     throw httpError(409, 'Your subscription is active. Request a renewal near its expiry.')
   }
-  const note = cleanText(req.body.note || '', 'Payment note', 300)
-  const requestedAt = new Date().toISOString()
-  db.prepare(`
-    UPDATE restaurants SET plan_id = ?, subscription_status = 'pending',
-      subscription_requested_at = ?, subscription_note = ?
-    WHERE id = ?
-  `).run(planId, requestedAt, note, req.restaurantId)
-  res.json({ restaurant: getRestaurant(req.restaurantId) })
+  if (restaurant.subscription_status === 'suspended') throw httpError(409, 'Contact the platform administrator before renewing a suspended store.')
+  if (db.prepare("SELECT id FROM subscription_payments WHERE restaurant_id=? AND status='pending'").get(req.restaurantId)) {
+    throw httpError(409, 'A subscription payment is already waiting for verification.')
+  }
+  const months = Number(req.body.months)
+  if (![1, 3, 6, 12].includes(months)) throw httpError(400, 'Choose a subscription period of 1, 3, 6, or 12 months.')
+  const providerId = cleanText(req.body.paymentMethodId, 'Mobile payment provider', 80, { required: true })
+  const provider = db.prepare('SELECT id,name,platform_receive_number FROM mfs_providers WHERE id=? AND is_active=1').get(providerId)
+  if (!provider?.platform_receive_number) throw httpError(400, 'Choose an active platform payment method.')
+  const senderNumber = normalizePhone(req.body.senderNumber)
+  const transactionId = cleanText(req.body.transactionId, 'Transaction ID', 100, { required: true })
+  const ownerNote = cleanText(req.body.note || '', 'Payment note', 300)
+  const amount = plan.monthly_price * months
+  if (!Number.isSafeInteger(amount)) throw httpError(400, 'Subscription amount is invalid.')
+  const id = crypto.randomUUID()
+  const createdAt = new Date().toISOString()
+  const submit = db.transaction(() => {
+    db.prepare(`INSERT INTO subscription_payments
+      (id,restaurant_id,plan_id,provider_id,provider_name,receiver_number,sender_number,transaction_id,months,amount,owner_note,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      id, req.restaurantId, planId, provider.id, provider.name, provider.platform_receive_number,
+      senderNumber, transactionId, months, amount, ownerNote, createdAt,
+    )
+    db.prepare(`UPDATE restaurants SET plan_id=?,subscription_status='pending',subscription_requested_at=?,subscription_note=?
+      WHERE id=?`).run(planId, createdAt, ownerNote, req.restaurantId)
+  })
+  try {
+    submit.immediate()
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'This transaction ID has already been submitted for this payment method.')
+    throw error
+  }
+  res.status(201).json({
+    restaurant: getRestaurant(req.restaurantId),
+    payment: db.prepare('SELECT * FROM subscription_payments WHERE id=?').get(id),
+  })
 })
 
 app.post('/api/owner/subscription/start-trial', authenticate, requireOwner, (req, res) => {
@@ -1134,8 +1219,6 @@ app.get('/api/store/:slug', (req, res) => {
     tax_rate: restaurant.tax_rate,
     fulfillment_mode: restaurant.fulfillment_mode,
     prepayment_required: restaurant.prepayment_required,
-    payment_instructions: restaurant.payment_instructions,
-    payment_qr_path: restaurant.payment_qr_path,
   }
   const viewDate = getDhakaDate()
   const recordView = db.transaction(() => {
@@ -1162,7 +1245,12 @@ app.get('/api/store/:slug', (req, res) => {
     SELECT id, name, category, description, price, image_path
     FROM menu_items WHERE restaurant_id = ? AND is_available = 1 ORDER BY category, name
   `).all(restaurant.id)
-  res.json({ restaurant: publicRestaurant, menu })
+  const paymentMethods = restaurant.prepayment_required
+    ? db.prepare(`SELECT p.id,p.name,a.receive_number FROM restaurant_payment_accounts a
+      JOIN mfs_providers p ON p.id=a.provider_id WHERE a.restaurant_id=? AND a.is_active=1 AND p.is_active=1 ORDER BY p.name`)
+      .all(restaurant.id)
+    : []
+  res.json({ restaurant: publicRestaurant, menu, paymentMethods })
 })
 
 app.post('/api/store/:slug/presence', presenceLimiter, (req, res) => {
@@ -1202,14 +1290,12 @@ app.post('/api/store/:slug/customer/register', authLimiter, async (req, res) => 
 app.post('/api/store/:slug/customer/login', authLimiter, async (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const name = cleanText(req.body.name, 'Customer name', 100, { required: true })
   const phone = normalizePhone(req.body.phone)
   const pin = cleanText(req.body.pin, 'Customer PIN', 12, { required: true })
   const customer = db.prepare('SELECT * FROM customers WHERE restaurant_id = ? AND phone = ?')
     .get(restaurant.id, phone)
-  const nameMatches = customer?.full_name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()
-  if (!customer || !nameMatches || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
-    throw httpError(401, 'Customer name, phone, or PIN is incorrect.')
+  if (!customer || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
+    throw httpError(401, 'Customer phone or PIN is incorrect.')
   }
   setStoreCustomerSession(req, restaurant.id, customer)
   res.json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
@@ -1219,10 +1305,11 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
   const customer = getStoreCustomer(req, restaurant.id)
-  if (!customer) throw httpError(401, 'Sign in with your customer name, phone, and PIN to view orders.')
+  if (!customer) throw httpError(401, 'Sign in with your phone number and PIN to view orders.')
   const orders = db.prepare(`
     SELECT o.id, o.order_number, o.daily_serial, o.order_day, o.status,
-      o.payment_status, o.payment_reference, o.fulfillment_type, o.total, o.created_at,
+      o.payment_status, o.payment_method, o.payment_reference, o.payment_sender_number,
+      o.payment_receiver_number, o.fulfillment_type, o.total, o.created_at,
       (SELECT COUNT(*) FROM orders prior
         WHERE prior.restaurant_id = o.restaurant_id AND prior.order_day = o.order_day
           AND prior.daily_serial < o.daily_serial AND prior.status NOT IN ('completed', 'cancelled')) AS active_orders_ahead
@@ -1254,7 +1341,7 @@ app.post('/api/store/:slug/customer/logout', (req, res) => {
   res.json({ ok: true })
 })
 
-app.post('/api/store/:slug/orders', upload.single('paymentProof'), async (req, res) => {
+app.post('/api/store/:slug/orders', async (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
   if (typeof req.body.items === 'string') {
@@ -1275,23 +1362,15 @@ app.post('/api/store/:slug/orders', upload.single('paymentProof'), async (req, r
   validateOrderItems(restaurant.id, req.body.items)
   if (restaurant.prepayment_required) {
     cleanText(req.body.paymentReference, 'Payment transaction reference', 100, { required: true })
-    if (!req.file) throw httpError(400, 'Upload your payment proof before submitting the order.')
+    cleanText(req.body.paymentSenderNumber, 'Sender mobile number', 40, { required: true })
+    cleanText(req.body.paymentMethodId, 'Payment method', 80, { required: true })
   }
   const customer = await ensureStoreCustomer(req, restaurant, req.body)
-  let paymentProofPath = ''
-  let order
-  try {
-    if (restaurant.prepayment_required) paymentProofPath = await storeImage(req.file, { privateImage: true })
-    order = createOrder(restaurant, {
-      ...req.body,
-      customerName: customer.full_name,
-      customerPhone: customer.phone,
-      paymentProofPath,
-    }, 'store', customer.id)
-  } catch (error) {
-    deleteImage(paymentProofPath, { privateImage: true })
-    throw error
-  }
+  const order = createOrder(restaurant, {
+    ...req.body,
+    customerName: customer.full_name,
+    customerPhone: customer.phone,
+  }, 'store', customer.id)
   const activeOrdersAhead = db.prepare(`
     SELECT COUNT(*) AS count FROM orders
     WHERE restaurant_id = ? AND order_day = ? AND daily_serial < ?
@@ -1306,8 +1385,10 @@ app.post('/api/store/:slug/orders', upload.single('paymentProof'), async (req, r
       status: order.status,
       paymentStatus: order.payment_status,
       activeOrdersAhead,
-      paymentInstructions: restaurant.prepayment_required ? restaurant.payment_instructions : '',
-      paymentQrPath: restaurant.prepayment_required ? restaurant.payment_qr_path : '',
+      paymentMethod: order.payment_method,
+      paymentReference: order.payment_reference,
+      paymentSenderNumber: order.payment_sender_number,
+      paymentReceiverNumber: order.payment_receiver_number,
       subtotal: order.subtotal,
       tax: order.tax,
       total: order.total,
@@ -1491,6 +1572,119 @@ app.patch('/api/admin/referral-commissions/:id', authenticate, requirePlatformAd
   res.json({ commission: db.prepare('SELECT * FROM referral_commissions WHERE id=?').get(req.params.id) })
 })
 
+app.get('/api/admin/payments', authenticate, requirePlatformAdmin, (_req, res) => {
+  const methods = db.prepare('SELECT * FROM mfs_providers ORDER BY name').all()
+  const subscriptionPayments = db.prepare(`SELECT sp.*,r.name AS restaurant_name,r.slug,u.full_name AS owner_name,
+    u.email AS owner_email,p.name AS plan_name,p.monthly_price
+    FROM subscription_payments sp JOIN restaurants r ON r.id=sp.restaurant_id
+    JOIN users u ON u.id=r.owner_user_id JOIN plans p ON p.id=sp.plan_id
+    ORDER BY CASE sp.status WHEN 'pending' THEN 0 WHEN 'cancelled' THEN 1 ELSE 2 END,sp.created_at DESC`).all()
+  res.json({ methods, subscriptionPayments })
+})
+
+app.post('/api/admin/payment-methods', authenticate, requirePlatformAdmin, (req, res) => {
+  const name = cleanText(req.body.name, 'MFS provider name', 40, { required: true })
+  const receiveNumber = normalizePhone(req.body.receiveNumber)
+  const id = crypto.randomUUID()
+  const now = new Date().toISOString()
+  try {
+    db.prepare('INSERT INTO mfs_providers (id,name,platform_receive_number,created_at,updated_at) VALUES (?,?,?,?,?)')
+      .run(id, name, receiveNumber, now, now)
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That MFS provider already exists.')
+    throw error
+  }
+  res.status(201).json({ method: db.prepare('SELECT * FROM mfs_providers WHERE id=?').get(id) })
+})
+
+app.patch('/api/admin/payment-methods/:id', authenticate, requirePlatformAdmin, (req, res) => {
+  const existing = db.prepare('SELECT * FROM mfs_providers WHERE id=?').get(req.params.id)
+  if (!existing) throw httpError(404, 'MFS provider not found.')
+  const name = cleanText(req.body.name ?? existing.name, 'MFS provider name', 40, { required: true })
+  const receiveNumber = normalizePhone(req.body.receiveNumber ?? existing.platform_receive_number)
+  let isActive = existing.is_active
+  if (req.body.isActive !== undefined) {
+    if (![true, false, 0, 1, 'true', 'false'].includes(req.body.isActive)) throw httpError(400, 'Choose whether this MFS provider is active.')
+    isActive = [true, 1, 'true'].includes(req.body.isActive) ? 1 : 0
+  }
+  if (!isActive) {
+    const dependentStore = db.prepare(`SELECT r.name FROM restaurants r
+      JOIN restaurant_payment_accounts a ON a.restaurant_id=r.id AND a.provider_id=? AND a.is_active=1
+      WHERE r.prepayment_required=1 AND NOT EXISTS (
+        SELECT 1 FROM restaurant_payment_accounts other JOIN mfs_providers active ON active.id=other.provider_id AND active.is_active=1
+        WHERE other.restaurant_id=r.id AND other.is_active=1 AND other.provider_id!=?
+      ) LIMIT 1`).get(existing.id, existing.id)
+    if (dependentStore) throw httpError(409, `Add another active store payment account for ${dependentStore.name} or turn off customer prepayment before disabling this provider.`)
+  }
+  try {
+    db.prepare('UPDATE mfs_providers SET name=?,platform_receive_number=?,is_active=?,updated_at=? WHERE id=?')
+      .run(name, receiveNumber, isActive, new Date().toISOString(), req.params.id)
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That MFS provider already exists.')
+    throw error
+  }
+  res.json({ method: db.prepare('SELECT * FROM mfs_providers WHERE id=?').get(req.params.id) })
+})
+
+app.patch('/api/admin/subscription-payments/:id', authenticate, requirePlatformAdmin, (req, res) => {
+  const payment = db.prepare('SELECT * FROM subscription_payments WHERE id=?').get(req.params.id)
+  if (!payment) throw httpError(404, 'Subscription payment not found.')
+  if (payment.status !== 'pending') throw httpError(409, 'This subscription payment has already been reviewed.')
+  const action = cleanText(req.body.action, 'Payment review action', 20, { required: true })
+  const reviewNote = cleanText(req.body.reviewNote || '', 'Review note', 300)
+  const reviewedAt = new Date().toISOString()
+  const review = db.transaction(() => {
+    const currentPayment = db.prepare('SELECT * FROM subscription_payments WHERE id=?').get(payment.id)
+    if (!currentPayment || currentPayment.status !== 'pending') throw httpError(409, 'This subscription payment has already been reviewed.')
+    if (action === 'cancel') {
+      db.prepare(`UPDATE subscription_payments SET status='cancelled',review_note=?,reviewed_at=?,reviewed_by=?
+        WHERE id=? AND status='pending'`).run(reviewNote, reviewedAt, req.user.id, payment.id)
+      db.prepare(`UPDATE restaurants SET subscription_status=CASE
+        WHEN subscription_expires_at IS NOT NULL AND subscription_expires_at>? THEN 'active' ELSE 'expired' END,
+        subscription_requested_at=NULL,subscription_note=?
+        WHERE id=?`).run(reviewedAt, reviewNote || 'Subscription payment cancelled', payment.restaurant_id)
+      return
+    }
+    if (action !== 'accept') throw httpError(400, 'Choose accept or cancel.')
+    const restaurant = db.prepare('SELECT * FROM restaurants WHERE id=?').get(payment.restaurant_id)
+    if (!restaurant) throw httpError(404, 'Restaurant not found.')
+    if (restaurant.subscription_status === 'suspended' || !restaurant.is_active) {
+      throw httpError(409, 'This store is suspended. Restore eligibility before verifying its subscription payment.')
+    }
+    const now = new Date(reviewedAt)
+    const expiry = restaurant.subscription_expires_at ? new Date(restaurant.subscription_expires_at) : null
+    const start = expiry && expiry > now ? expiry : now
+    const end = new Date(start)
+    end.setUTCMonth(end.getUTCMonth() + payment.months)
+    const startedAt = restaurant.subscription_started_at || reviewedAt
+    const eventId = crypto.randomUUID()
+    const eventNote = `Verified ${payment.provider_name} transaction ${payment.transaction_id}${reviewNote ? ` · ${reviewNote}` : ''}`
+    db.prepare(`INSERT INTO subscription_events (id,restaurant_id,admin_user_id,action,plan_id,note,created_at)
+      VALUES (?,?,?,?,?,?,?)`).run(eventId, payment.restaurant_id, req.user.id, 'approve', payment.plan_id, eventNote, reviewedAt)
+    const changed = db.prepare(`UPDATE subscription_payments SET status='accepted',review_note=?,reviewed_at=?,
+      reviewed_by=?,subscription_event_id=? WHERE id=? AND status='pending'`)
+      .run(reviewNote, reviewedAt, req.user.id, eventId, payment.id)
+    if (!changed.changes) throw httpError(409, 'This subscription payment has already been reviewed.')
+    db.prepare(`UPDATE restaurants SET subscription_status='active',plan_id=?,is_active=1,
+      subscription_started_at=?,subscription_expires_at=?,subscription_requested_at=NULL,subscription_note=? WHERE id=?`)
+      .run(payment.plan_id, startedAt, end.toISOString(), eventNote, payment.restaurant_id)
+    const referral = db.prepare('SELECT referral_code_id,commission_per_month FROM restaurant_referrals WHERE restaurant_id=?')
+      .get(payment.restaurant_id)
+    if (referral) {
+      const amount = referral.commission_per_month * payment.months
+      if (!Number.isSafeInteger(amount)) throw httpError(400, 'Referral commission amount is invalid.')
+      db.prepare(`INSERT INTO referral_commissions
+        (id,subscription_event_id,restaurant_id,referral_code_id,months,commission_per_month,amount,created_at)
+        VALUES (?,?,?,?,?,?,?,?)`).run(
+        crypto.randomUUID(), eventId, payment.restaurant_id, referral.referral_code_id, payment.months,
+        referral.commission_per_month, amount, reviewedAt,
+      )
+    }
+  })
+  review.immediate()
+  res.json({ payment: db.prepare('SELECT * FROM subscription_payments WHERE id=?').get(payment.id) })
+})
+
 app.get('/api/admin/plans', authenticate, requirePlatformAdmin, (_req, res) => {
   res.json({ plans: db.prepare('SELECT * FROM plans ORDER BY monthly_price, name').all() })
 })
@@ -1540,37 +1734,9 @@ app.patch('/api/admin/restaurants/:id/subscription', authenticate, requirePlatfo
   if (!restaurant) throw httpError(404, 'Restaurant not found.')
   const action = cleanText(req.body.action, 'Subscription action', 20, { required: true })
   const note = cleanText(req.body.note || '', 'Admin note', 300)
-  const planId = req.body.planId || restaurant.plan_id
-  let commissionEntry = null
   let nextStatus = restaurant.subscription_status
-  let startedAt = restaurant.subscription_started_at
   let expiresAt = restaurant.subscription_expires_at
-  if (action === 'approve') {
-    const plan = db.prepare('SELECT id FROM plans WHERE id = ? AND is_active = 1').get(planId)
-    if (!plan) throw httpError(400, 'Select an active subscription plan before approval.')
-    const months = Number(req.body.months)
-    if (!Number.isInteger(months) || months < 1 || months > 12) throw httpError(400, 'Subscription duration must be from 1 to 12 months.')
-    const referral = db.prepare('SELECT referral_code_id,commission_per_month FROM restaurant_referrals WHERE restaurant_id=?').get(restaurant.id)
-    if (referral) {
-      const amount = referral.commission_per_month * months
-      if (!Number.isSafeInteger(amount)) throw httpError(400, 'Referral commission amount is invalid.')
-      commissionEntry = {
-        id: crypto.randomUUID(),
-        referralCodeId: referral.referral_code_id,
-        months,
-        commissionPerMonth: referral.commission_per_month,
-        amount,
-      }
-    }
-    const now = new Date()
-    const currentExpiry = restaurant.subscription_expires_at ? new Date(restaurant.subscription_expires_at) : null
-    const start = currentExpiry && currentExpiry > now ? currentExpiry : now
-    const end = new Date(start)
-    end.setUTCMonth(end.getUTCMonth() + months)
-    startedAt = restaurant.subscription_started_at || now.toISOString()
-    expiresAt = end.toISOString()
-    nextStatus = 'active'
-  } else if (action === 'suspend') {
+  if (action === 'suspend') {
     nextStatus = 'suspended'
   } else if (action === 'reject' || action === 'expire') {
     nextStatus = 'expired'
@@ -1581,28 +1747,25 @@ app.patch('/api/admin/restaurants/:id/subscription', authenticate, requirePlatfo
     }
     nextStatus = 'active'
   } else {
-    throw httpError(400, 'Choose approve, suspend, reject, expire, or restore.')
+    throw httpError(400, 'Choose suspend, reject, expire, or restore. Verify a subscription payment to activate a plan.')
   }
   const eventId = crypto.randomUUID()
   const createdAt = new Date().toISOString()
   const transaction = db.transaction(() => {
     db.prepare(`
-      UPDATE restaurants SET subscription_status = ?, plan_id = ?, subscription_started_at = ?,
-        subscription_expires_at = ?, is_active = ?, subscription_note = ?
+      UPDATE restaurants SET subscription_status = ?, subscription_expires_at = ?,
+        is_active = ?, subscription_note = ?
       WHERE id = ?
-    `).run(nextStatus, planId || null, startedAt, expiresAt, action === 'suspend' ? 0 : 1, note, restaurant.id)
+    `).run(nextStatus, expiresAt, action === 'suspend' ? 0 : 1, note, restaurant.id)
+    if (['suspend', 'reject', 'expire'].includes(action)) {
+      db.prepare(`UPDATE subscription_payments SET status='cancelled',review_note=?,reviewed_at=?,reviewed_by=?
+        WHERE restaurant_id=? AND status='pending'`)
+        .run(note || `Cancelled after subscription ${action}`, createdAt, req.user.id, restaurant.id)
+    }
     db.prepare(`
       INSERT INTO subscription_events (id, restaurant_id, admin_user_id, action, plan_id, note, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(eventId, restaurant.id, req.user.id, action, planId || null, note, createdAt)
-    if (commissionEntry) {
-      db.prepare(`INSERT INTO referral_commissions
-        (id,subscription_event_id,restaurant_id,referral_code_id,months,commission_per_month,amount,created_at)
-        VALUES (?,?,?,?,?,?,?,?)`).run(
-        commissionEntry.id, eventId, restaurant.id, commissionEntry.referralCodeId, commissionEntry.months,
-        commissionEntry.commissionPerMonth, commissionEntry.amount, createdAt,
-      )
-    }
+    `).run(eventId, restaurant.id, req.user.id, action, restaurant.plan_id, note, createdAt)
   })
   transaction()
   res.json({ restaurant: getRestaurant(restaurant.id) })

@@ -33,51 +33,47 @@ export default function StoreQrCard({ restaurant }) {
       }
 
       const canvas = document.createElement('canvas')
-      canvas.width = 540
-      canvas.height = 700
+      canvas.width = 500
+      canvas.height = 640
       const context = canvas.getContext('2d')
       if (!context) throw new Error('Image download is not supported in this browser.')
-      context.fillStyle = '#0c3428'
+      context.fillStyle = '#f1f4f1'
       context.fillRect(0, 0, canvas.width, canvas.height)
-      drawRoundedRect(context, 20, 20, 500, 660, 22, '#f7f6ef')
-      drawRoundedRect(context, 20, 20, 500, 155, 22, '#155b42')
+      drawRoundedRect(context, 20, 20, 460, 600, 22, '#ffffff')
+      drawRoundedRect(context, 20, 20, 460, 142, 22, '#155b42')
       context.fillStyle = '#155b42'
-      context.fillRect(20, 145, 500, 30)
-      context.strokeStyle = '#c9ad6a'
-      context.lineWidth = 2
-      context.strokeRect(38, 38, 464, 624)
-      context.fillStyle = '#d8c28c'
-      context.font = '700 12px Arial, sans-serif'
+      context.fillRect(20, 140, 460, 22)
+      context.fillStyle = '#b8d5c3'
+      context.font = '700 11px Arial, sans-serif'
       context.textAlign = 'center'
-      context.fillText('FOODWELL  ·  YOUR DIGITAL MENU', 270, 70)
+      context.fillText('FOODWELL', 250, 58)
       context.fillStyle = '#ffffff'
-      context.font = '700 26px Arial, sans-serif'
-      context.fillText(restaurant.name.slice(0, 30), 270, 112, 430)
+      context.font = '700 24px Arial, sans-serif'
+      context.fillText(restaurant.name.slice(0, 30), 250, 102, 410)
       context.fillStyle = '#d8e6dc'
       context.font = '12px Arial, sans-serif'
-      context.fillText('GOOD FOOD IS JUST A SCAN AWAY', 270, 140)
+      context.fillText('Scan to view menu and order', 250, 128)
       if (logoImage?.naturalWidth) {
         context.save()
         context.beginPath()
-        context.arc(270, 204, 24, 0, Math.PI * 2)
+        context.arc(250, 191, 20, 0, Math.PI * 2)
         context.clip()
-        context.drawImage(logoImage, 246, 180, 48, 48)
+        context.drawImage(logoImage, 230, 171, 40, 40)
         context.restore()
       }
-      drawRoundedRect(context, 72, 245, 396, 344, 18, '#ffffff')
-      context.drawImage(qrImage, 155, 268, 230, 230)
-      context.fillStyle = '#155b42'
-      context.font = '700 15px Arial, sans-serif'
-      context.fillText('SCAN WITH YOUR PHONE CAMERA', 270, 535)
-      context.fillStyle = '#65736a'
-      context.font = '12px Arial, sans-serif'
-      context.fillText('Browse the menu · Order in seconds', 270, 558)
+      context.drawImage(qrImage, 130, 222, 240, 240)
       context.fillStyle = '#155b42'
       context.font = '700 14px Arial, sans-serif'
-      context.fillText(restaurant.fulfillment_mode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP  ·  DELIVERY', 270, 620)
+      context.fillText('SCAN TO OPEN STORE', 250, 500)
       context.fillStyle = '#65736a'
-      context.font = '11px Arial, sans-serif'
-      context.fillText(storeUrl, 270, 642, 420)
+      context.font = '12px Arial, sans-serif'
+      context.fillText('Browse the menu · Order in seconds', 250, 522)
+      context.fillStyle = '#155b42'
+      context.font = '700 12px Arial, sans-serif'
+      context.fillText(restaurant.fulfillment_mode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP  ·  DELIVERY', 250, 570)
+      context.fillStyle = '#65736a'
+      context.font = '10px Arial, sans-serif'
+      context.fillText(storeUrl, 250, 592, 420)
 
       const png = await new Promise((resolve, reject) => {
         canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('The QR card could not be downloaded.')), 'image/png')
@@ -98,7 +94,7 @@ export default function StoreQrCard({ restaurant }) {
   return (
     <article className="store-qr-card">
       <div className="store-qr-preview">
-        <div className="store-qr-banner"><span>FOODWELL · YOUR DIGITAL MENU</span><strong>GOOD FOOD IS JUST A SCAN AWAY</strong></div>
+        <div className="store-qr-banner"><span>FOODWELL</span><strong>SCAN TO OPEN STORE</strong></div>
         <div className="store-qr-title">
           <span className="store-qr-logo">{restaurant.logo_path ? <img src={restaurant.logo_path} alt="" /> : <QrCode size={22} />}</span>
           <div><strong>{restaurant.name}</strong><small>Browse the menu · Order in seconds</small></div>

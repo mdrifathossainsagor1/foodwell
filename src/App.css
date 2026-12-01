@@ -448,10 +448,10 @@ a { color: inherit; }
 .order-success .order-serial { margin: 3px 0 2px; color: #146743; font-size: clamp(42px,8vw,64px); line-height: 1; }
 .store-qr-section { max-width: 800px; margin-top: 25px; }
 .store-qr-card { width: min(100%,420px); padding: 13px; display: flex; flex-direction: column; align-items: stretch; gap: 10px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
-.store-qr-preview { overflow: hidden; border: 1px solid #c9ad6a; border-radius: 12px; background: linear-gradient(145deg,#f7f6ef,#edf3ec); }
-.store-qr-banner { min-height: 82px; padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; background: linear-gradient(135deg,#0c3428,#155b42); color: #fff; }
-.store-qr-banner span { color: #d8c28c; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
-.store-qr-banner strong { font-size: 10px; letter-spacing: 1px; }
+.store-qr-preview { overflow: hidden; border: 1px solid #e4e9e5; border-radius: 12px; background: #fff; }
+.store-qr-banner { min-height: 70px; padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: #155b42; color: #fff; }
+.store-qr-banner span { color: #b8d5c3; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+.store-qr-banner strong { font-size: 10px; letter-spacing: .4px; }
 .store-qr-title { min-width: 0; padding: 13px 15px 4px; display: flex; align-items: center; gap: 10px; }
 .store-qr-logo { position: relative; width: 43px; height: 43px; flex: 0 0 43px; display: grid; place-items: center; overflow: hidden; border-radius: 9px; background: #eaf6ef; color: #17865b; }
 .store-qr-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -459,7 +459,7 @@ a { color: inherit; }
 .store-qr-title strong,.store-qr-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .store-qr-title strong { font-size: 13px; }
 .store-qr-title small { margin-top: 4px; color: #87918a; font-size: 9px; }
-.store-qr-code { width: max-content; max-width: 100%; margin: 12px auto; padding: 13px; border: 1px solid #edf0eb; border-radius: 11px; background: #fff; box-shadow: 0 4px 16px rgba(21,61,42,.08); }
+.store-qr-code { width: max-content; max-width: 100%; margin: 12px auto; padding: 13px; border: 1px solid #edf0eb; border-radius: 9px; background: #fff; }
 .store-qr-code svg { display: block; max-width: 100%; height: auto; }
 .store-qr-footer { padding: 0 12px 13px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .store-qr-footer strong { color: #155b42; font-size: 9px; letter-spacing: .6px; }
@@ -472,6 +472,64 @@ a { color: inherit; }
 .view-limit-editor small { margin-top: 4px; color: #818d84; font-size: 8px; line-height: 1.45; }
 .view-limit-editor input { width: 100%; min-height: 32px; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font-size: 10px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+.order-status-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.order-status-actions .text-danger { min-height: 30px; padding: 0 8px; }
+.store-payment-account-section,.subscription-payment-history { max-width: 800px; margin-top: 22px; }
+.store-payment-method-list,.provider-method-list,.subscription-review-list { display: flex; flex-direction: column; gap: 9px; }
+.store-payment-method-card,.provider-method-card,.provider-create-form { padding: 13px; display: grid; grid-template-columns: minmax(0,1fr) minmax(180px,1.4fr) auto auto; align-items: end; gap: 10px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.store-payment-method-card>strong { align-self: center; font-size: 12px; }
+.store-payment-method-card label,.provider-method-card label,.provider-create-form label,.subscription-review-actions label { display: flex; min-width: 0; flex-direction: column; gap: 5px; color: #59645c; font-size: 9px; font-weight: 700; }
+.store-payment-method-card input:not([type=checkbox]),.provider-method-card input:not([type=checkbox]),.provider-create-form input,.subscription-review-actions input { width: 100%; min-height: 36px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--ink); font-size: 10px; }
+.store-payment-method-card .checkbox-label,.provider-method-card .checkbox-label { min-height: 36px; white-space: nowrap; }
+.provider-create-form { grid-template-columns: 1fr 1.5fr auto; margin-bottom: 12px; }
+.provider-method-card { grid-template-columns: 1fr 1.5fr auto auto; }
+.payment-management { display: flex; flex-direction: column; gap: 12px; }
+.payment-review-heading { margin-top: 15px; }
+.subscription-review-card { padding: 14px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.subscription-review-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.subscription-review-title>div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.subscription-review-title strong { font-size: 12px; }
+.subscription-review-title span:not(.subscription-chip) { color: #7f8982; font-size: 9px; overflow-wrap: anywhere; }
+.subscription-review-title a { color: var(--green-dark); }
+.subscription-review-details { margin-top: 12px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px 14px; }
+.subscription-review-details>span { min-width: 0; color: #515d55; font-size: 10px; overflow-wrap: anywhere; }
+.subscription-review-details b { display: block; margin-bottom: 3px; color: #8a948d; font-size: 8px; font-weight: 700; text-transform: uppercase; }
+.subscription-review-details code { padding: 2px 4px; border-radius: 4px; background: #f3f5f3; font-size: 10px; }
+.subscription-review-actions { margin-top: 12px; padding-top: 11px; display: flex; align-items: end; flex-wrap: wrap; gap: 8px; border-top: 1px solid #eff1ef; }
+.subscription-review-actions label { min-width: min(230px,100%); flex: 1; }
+.subscription-review-date { display: block; margin-top: 10px; color: #89928c; font-size: 9px; }
+.payment-history-details { margin-top: 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+.payment-history-details summary { padding: 12px; color: #59645c; cursor: pointer; font-size: 10px; font-weight: 750; }
+.payment-history-details .subscription-review-list { padding: 0 10px 10px; }
+.subscription-receiving-account { grid-column: 1 / -1; padding: 11px 12px; display: flex; flex-direction: column; gap: 4px; border: 1px solid #cfe6d7; border-radius: 7px; background: #f2faf4; color: #526a5a; font-size: 10px; }
+.subscription-receiving-account strong { color: #176844; font-size: 17px; letter-spacing: .3px; }
+.subscription-payment-row { padding: 12px; display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.subscription-payment-row>div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.subscription-payment-row strong { font-size: 10px; }
+.subscription-payment-row small { color: #7f8982; font-size: 8px; overflow-wrap: anywhere; }
+.subscription-payment-row>b { font-size: 11px; white-space: nowrap; }
+.customer-ready-alert { padding: 10px; display: flex !important; flex-direction: column; align-items: flex-start !important; gap: 3px; border: 1px solid #a9dcbc; border-radius: 7px; background: #eaf8ee; color: #176844; text-align: left; }
+.customer-ready-alert strong { font-size: 13px; }
+.customer-ready-alert span { font-size: 9px; }
+@media (max-width: 850px) {
+  .store-payment-method-card,.provider-method-card { grid-template-columns: 1fr 1fr; }
+  .store-payment-method-card>strong { grid-column: 1 / -1; }
+  .provider-create-form { grid-template-columns: 1fr 1fr; }
+  .provider-create-form button { grid-column: 1 / -1; justify-self: start; }
+}
+@media (max-width: 650px) {
+  .store-payment-method-card,.provider-method-card,.provider-create-form { grid-template-columns: 1fr; }
+  .store-payment-method-card .checkbox-label,.provider-method-card .checkbox-label { min-height: auto; }
+  .store-payment-method-card>strong,.provider-create-form button { grid-column: auto; }
+  .subscription-review-details { grid-template-columns: 1fr; gap: 8px; }
+  .subscription-review-actions { align-items: stretch; }
+  .subscription-review-actions label { min-width: 100%; }
+  .subscription-review-actions button { flex: 1 1 100%; }
+  .subscription-payment-row { grid-template-columns: minmax(0,1fr) auto; }
+  .subscription-payment-row .subscription-chip { grid-column: 1 / -1; justify-self: start; }
+  .order-status-actions { width: 100%; }
+  .order-status-actions button { flex: 1 1 auto; }
+}
 
 @media (max-width:1150px) {
   .owner-menu-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }

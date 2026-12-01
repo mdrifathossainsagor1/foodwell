@@ -528,9 +528,10 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
   const paymentReference = source === 'store' && restaurant.prepayment_required
     ? cleanText(input.paymentReference, 'Payment transaction reference', 100, { required: true }) : ''
   const paymentSenderNumber = source === 'store' && restaurant.prepayment_required
-    ? cleanText(input.paymentSenderNumber, 'Sender mobile number', 40, { required: true }) : ''
+    ? normalizePhone(input.paymentSenderNumber) : ''
   const paymentReceiverNumber = storePaymentMethod?.receive_number || ''
   const proofPath = source === 'store' && restaurant.prepayment_required ? input.paymentProofPath || '' : ''
+  const requiresPrepayment = source === 'store' && restaurant.prepayment_required ? 1 : 0
   const day = dhakaDate()
   const createdAt = new Date().toISOString()
   const orderNumberSequence = env.DB.prepare(`
@@ -555,14 +556,27 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
     orderId, restaurant.id, source, name, phone, customerId, address, fulfillment, notes,
     'pending', source === 'pos' ? 'paid' : 'unpaid',
     paymentMethod, paymentReference, proofPath, paymentSenderNumber, paymentReceiverNumber,
-    source === 'store' && restaurant.prepayment_required ? 1 : 0,
+    requiresPrepayment,
     day, subtotal, tax, total, createdAt, day, restaurant.id,
   )
   const insertItems = items.map((item) => env.DB.prepare(`
     INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity)
     VALUES (?, ?, ?, ?, ?, ?)
   `).bind(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity))
-  await env.DB.batch([orderNumberSequence, dailySequence, orderInsert, ...insertItems])
+  const statements = [orderNumberSequence, dailySequence, orderInsert, ...insertItems]
+  if (requiresPrepayment) {
+    statements.push(env.DB.prepare(`INSERT INTO store_order_payment_transactions
+      (restaurant_id,transaction_id,order_id,created_at) VALUES (?,?,?,?)`)
+      .bind(restaurant.id, paymentReference, orderId, createdAt))
+  }
+  try {
+    await env.DB.batch(statements)
+  } catch (error) {
+    if (requiresPrepayment && String(error.message).includes('store_order_payment_transactions')) {
+      fail(409, 'This payment transaction ID has already been used for an order at this store.')
+    }
+    throw error
+  }
   const order = await dbFirst(env, 'SELECT * FROM orders WHERE id = ?', orderId)
   return { ...order, items: items.map((item) => ({ item_name: item.name, unit_price: item.price, quantity: item.quantity })) }
 }
@@ -912,7 +926,6 @@ async function handleApi(request, env, ctx) {
       fail(409, 'Your subscription is active. Request a renewal near its expiry.')
     }
     if (restaurant.subscription_status === 'suspended') fail(409, 'Contact the platform administrator before renewing a suspended store.')
-    if (restaurant.subscription_status === 'suspended') fail(409, 'Contact the platform administrator before renewing a suspended store.')
     const pending = await dbFirst(env, "SELECT id FROM subscription_payments WHERE restaurant_id=? AND status='pending' LIMIT 1", user.restaurant_id)
     if (pending) fail(409, 'A subscription payment is already waiting for verification.')
     const months = Number(input.months)
@@ -970,10 +983,23 @@ async function handleApi(request, env, ctx) {
     const user = await ensureOwner()
     const provider = await dbFirst(env, 'SELECT id FROM mfs_providers WHERE id=? AND is_active=1', ownerPaymentMethodRoute.providerId)
     if (!provider) fail(404, 'Payment provider not found or inactive.')
-    const isActive = input.isActive === undefined || input.isActive === true || input.isActive === 'true'
+    if (input.isActive !== undefined && ![true, false, 0, 1, 'true', 'false'].includes(input.isActive)) {
+      fail(400, 'Choose whether this MFS provider is active for your store.')
+    }
+    const isActive = input.isActive === undefined || [true, 1, 'true'].includes(input.isActive)
     const existing = await dbFirst(env, 'SELECT receive_number FROM restaurant_payment_accounts WHERE restaurant_id=? AND provider_id=?',
       user.restaurant_id, provider.id)
-    const receiveNumber = cleanText(input.receiveNumber || existing?.receive_number || '', 'Store receiving number', 40, { required: isActive })
+    const rawReceiveNumber = input.receiveNumber || existing?.receive_number || ''
+    const receiveNumber = isActive || rawReceiveNumber ? normalizePhone(rawReceiveNumber, { required: isActive }) : ''
+    if (!isActive) {
+      const restaurant = await getRestaurant(env, user.restaurant_id)
+      if (restaurant.prepayment_required) {
+        const remaining = await dbFirst(env, `SELECT COUNT(*) AS count FROM restaurant_payment_accounts a
+          JOIN mfs_providers p ON p.id=a.provider_id AND p.is_active=1
+          WHERE a.restaurant_id=? AND a.is_active=1 AND a.provider_id!=?`, user.restaurant_id, provider.id)
+        if (!remaining.count) fail(409, 'Keep at least one active payment account while customer prepayment is enabled.')
+      }
+    }
     const now = new Date().toISOString()
     await dbRun(env, `INSERT INTO restaurant_payment_accounts
       (restaurant_id,provider_id,receive_number,is_active,created_at,updated_at) VALUES (?,?,?,?,?,?)
@@ -1251,7 +1277,7 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/admin/payment-methods' && method === 'POST') {
     await ensureAdmin()
     const name = cleanText(input.name, 'MFS provider name', 40, { required: true })
-    const receiveNumber = cleanText(input.receiveNumber, 'Platform receiving number', 40, { required: true })
+    const receiveNumber = normalizePhone(input.receiveNumber)
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     try {
@@ -1269,11 +1295,20 @@ async function handleApi(request, env, ctx) {
     const existing = await dbFirst(env, 'SELECT * FROM mfs_providers WHERE id=?', adminPaymentMethodRoute.id)
     if (!existing) fail(404, 'MFS provider not found.')
     const name = cleanText(input.name ?? existing.name, 'MFS provider name', 40, { required: true })
-    const receiveNumber = cleanText(input.receiveNumber ?? existing.platform_receive_number, 'Platform receiving number', 40, { required: true })
+    const receiveNumber = normalizePhone(input.receiveNumber ?? existing.platform_receive_number)
     let isActive = existing.is_active
     if (input.isActive !== undefined) {
       if (![true, false, 0, 1, 'true', 'false'].includes(input.isActive)) fail(400, 'Choose whether this MFS provider is active.')
       isActive = [true, 1, 'true'].includes(input.isActive) ? 1 : 0
+    }
+    if (!isActive) {
+      const dependentStore = await dbFirst(env, `SELECT r.name FROM restaurants r
+        JOIN restaurant_payment_accounts a ON a.restaurant_id=r.id AND a.provider_id=? AND a.is_active=1
+        WHERE r.prepayment_required=1 AND NOT EXISTS (
+          SELECT 1 FROM restaurant_payment_accounts other JOIN mfs_providers active ON active.id=other.provider_id AND active.is_active=1
+          WHERE other.restaurant_id=r.id AND other.is_active=1 AND other.provider_id!=?
+        ) LIMIT 1`, existing.id, existing.id)
+      if (dependentStore) fail(409, `Add another active store payment account for ${dependentStore.name} or turn off customer prepayment before disabling this provider.`)
     }
     try {
       await dbRun(env, 'UPDATE mfs_providers SET name=?,platform_receive_number=?,is_active=?,updated_at=? WHERE id=?',
@@ -1308,6 +1343,9 @@ async function handleApi(request, env, ctx) {
     }
     if (action !== 'accept') fail(400, 'Choose accept or cancel.')
     const restaurant = await getRestaurant(env, payment.restaurant_id)
+    if (restaurant.subscription_status === 'suspended' || !restaurant.is_active) {
+      fail(409, 'This store is suspended. Restore eligibility before verifying its subscription payment.')
+    }
     const start = restaurant.subscription_expires_at && new Date(restaurant.subscription_expires_at) > new Date()
       ? new Date(restaurant.subscription_expires_at) : new Date()
     const end = new Date(start)
@@ -1536,6 +1574,12 @@ async function handleApi(request, env, ctx) {
       env.DB.prepare(`INSERT INTO subscription_events (id,restaurant_id,admin_user_id,action,plan_id,note,created_at)
         VALUES (?,?,?,?,?,?,?)`).bind(eventId, restaurant.id, admin.id, action, restaurant.plan_id, note, createdAt),
     ]
+    if (['suspend', 'reject', 'expire'].includes(action)) {
+      statements.push(env.DB.prepare(`UPDATE subscription_payments
+        SET status='cancelled',review_note=?,reviewed_at=?,reviewed_by=?
+        WHERE restaurant_id=? AND status='pending'`)
+        .bind(note || `Cancelled after subscription ${action}`, createdAt, admin.id, restaurant.id))
+    }
     await env.DB.batch(statements)
     return json({ restaurant: await getRestaurant(env, restaurant.id) })
   }
