@@ -3,6 +3,9 @@
   "name": "foodwell",
   "main": "cloudflare/worker.js",
   "compatibility_date": "2025-03-01",
+  "limits": {
+    "cpu_ms": 10
+  },
   "triggers": {
     "crons": ["0 * * * *"]
   },
@@ -16,7 +19,7 @@
     {
       "binding": "DB",
       "database_name": "foodwell-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "3168aa10-767a-41b2-a97d-f9a493010070",
       "migrations_dir": "cloudflare/migrations"
     }
   ],

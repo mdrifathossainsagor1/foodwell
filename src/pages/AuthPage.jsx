@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight, UtensilsCrossed } from 'lucide-react'
+import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
 
-export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, mode }) {
+export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, cloudflareRuntime, mode }) {
   const [signup, setSignup] = useState(mode === 'signup')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -23,6 +24,20 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
     setBusy(true)
     try {
       const path = isAdminSetup ? '/api/auth/admin/bootstrap' : `/api/auth/${signup ? 'signup' : 'login'}`
+      if (cloudflareRuntime) {
+        const password = body.password
+        let credential
+        if (signup || isAdminSetup) {
+          credential = await createPasswordCredential(password)
+        } else {
+          const { salt } = await request(`/api/auth/credential?email=${encodeURIComponent(body.email)}`)
+          credential = { passwordSalt: salt, passwordProof: await derivePasswordProof(password, salt) }
+        }
+        body.passwordLength = password.length
+        body.passwordSalt = credential.passwordSalt
+        body.passwordProof = credential.passwordProof
+        delete body.password
+      }
       const result = await request(path, {
         method: 'POST',
         body,

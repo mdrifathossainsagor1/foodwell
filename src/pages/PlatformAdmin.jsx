@@ -5,11 +5,12 @@ import {
 } from 'lucide-react'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
+import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
 const displayDate = (date) => date ? new Date(date).toLocaleString('en-BD', { dateStyle: 'medium' }) : '—'
 
-export default function PlatformAdmin({ request, user, onLogout }) {
+export default function PlatformAdmin({ request, user, onLogout, cloudflareRuntime }) {
   const [section, setSection] = useState('overview')
   const [overview, setOverview] = useState(null)
   const [restaurants, setRestaurants] = useState([])
@@ -188,13 +189,29 @@ export default function PlatformAdmin({ request, user, onLogout }) {
       setError('The new passwords do not match.')
       return
     }
+    if (newPassword === currentPassword) {
+      setError('Choose a new password that is different from the current password.')
+      return
+    }
     setBusy(true)
     setError('')
     setNotice('')
     try {
+      let body = { currentPassword, newPassword }
+      if (cloudflareRuntime) {
+        const { salt } = await request('/api/auth/credential')
+        const newCredential = await createPasswordCredential(newPassword)
+        body = {
+          currentPasswordSalt: salt,
+          currentPasswordProof: await derivePasswordProof(currentPassword, salt),
+          newPasswordLength: newPassword.length,
+          newPasswordSalt: newCredential.passwordSalt,
+          newPasswordProof: newCredential.passwordProof,
+        }
+      }
       await request('/api/admin/account/password', {
         method: 'PATCH',
-        body: { currentPassword, newPassword },
+        body,
       })
       form.reset()
       setNotice('Password changed. Other platform-admin sessions have been signed out.')

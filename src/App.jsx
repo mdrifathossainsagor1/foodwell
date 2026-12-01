@@ -14,12 +14,15 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [serverError, setServerError] = useState('')
   const [adminExists, setAdminExists] = useState(null)
+  const [cloudflareRuntime, setCloudflareRuntime] = useState(false)
   const request = useCallback((path, options) => apiRequest(path, options, csrfToken), [csrfToken])
 
   useEffect(() => {
     let active = true
     const initialize = async () => {
       try {
+        const health = await apiRequest('/api/health')
+        if (active) setCloudflareRuntime(health.runtime === 'cloudflare-workers')
         const session = await apiRequest('/api/auth/csrf')
         if (!active) return
         setCsrfToken(session.csrfToken)
@@ -65,7 +68,7 @@ function App() {
       <>
         <HashRouter>
           <Routes>
-            <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} />} />
+            <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} cloudflareRuntime={cloudflareRuntime} />} />
             <Route path="/store/:slug" element={<Storefront request={request} />} />
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Routes>
@@ -80,10 +83,10 @@ function App() {
       <>
         <Routes>
           <Route path="/store/:slug" element={<Storefront request={request} />} />
-          <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} mode="login" />} />
-          <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} mode="signup" />} />
+          <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" />} />
+          <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="signup" />} />
           <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
-          <Route path="/" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} mode="login" />} />
+          <Route path="/" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <InstallAppButton />
@@ -107,17 +110,17 @@ function OwnerRoute({ request, user, logout }) {
   return <OwnerApp request={request} user={user} onLogout={() => logout(navigate)} />
 }
 
-function AdminRoute({ request, user, logout }) {
+function AdminRoute({ request, user, logout, cloudflareRuntime }) {
   const navigate = useNavigate()
-  return <PlatformAdmin request={request} user={user} onLogout={() => logout(navigate, '/admin')} />
+  return <PlatformAdmin request={request} user={user} onLogout={() => logout(navigate, '/admin')} cloudflareRuntime={cloudflareRuntime} />
 }
 
-function AdminEntry({ user, adminExists, setAdminExists, request, setUser, setCsrfToken, logout }) {
+function AdminEntry({ user, adminExists, setAdminExists, request, setUser, setCsrfToken, logout, cloudflareRuntime }) {
   const navigate = useNavigate()
   if (!adminExists) {
-    return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} setAdminExists={setAdminExists} mode="admin-setup" />
+    return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} setAdminExists={setAdminExists} cloudflareRuntime={cloudflareRuntime} mode="admin-setup" />
   }
-  if (user?.role === 'platform_admin') return <AdminRoute request={request} user={user} logout={logout} />
+  if (user?.role === 'platform_admin') return <AdminRoute request={request} user={user} logout={logout} cloudflareRuntime={cloudflareRuntime} />
   if (user) {
     return (
       <main className="loading-view">
@@ -127,7 +130,7 @@ function AdminEntry({ user, adminExists, setAdminExists, request, setUser, setCs
       </main>
     )
   }
-  return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} mode="admin" />
+  return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="admin" />
 }
 
 export default App

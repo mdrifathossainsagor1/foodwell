@@ -1,5 +1,3 @@
-import bcrypt from 'bcryptjs'
-
 const COOKIE_NAME = 'restaurant.sid'
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -94,6 +92,69 @@ function base64UrlDecode(value) {
 function randomHex(byteLength) {
   return [...crypto.getRandomValues(new Uint8Array(byteLength))]
     .map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+function validateCredentialSalt(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(value)) fail(400, 'Password credential is invalid.')
+  return value
+}
+
+function validateCredentialProof(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value)) fail(400, 'Password credential is invalid.')
+  return value
+}
+
+function storedCredentialSalt(value, prefix) {
+  const [scheme, salt] = String(value || '').split('$')
+  return scheme === prefix && /^[A-Za-z0-9_-]{22}$/.test(salt || '') ? salt : ''
+}
+
+function constantTimeEqual(left, right) {
+  const leftBytes = new TextEncoder().encode(left)
+  const rightBytes = new TextEncoder().encode(right)
+  if (leftBytes.length !== rightBytes.length) return false
+  let difference = 0
+  for (let index = 0; index < leftBytes.length; index += 1) difference |= leftBytes[index] ^ rightBytes[index]
+  return difference === 0
+}
+
+async function hmacCredential(env, value) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(env.SESSION_SECRET),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(value))
+  return base64UrlEncode(new Uint8Array(signature))
+}
+
+async function passwordHash(env, userId, salt, proof) {
+  const validSalt = validateCredentialSalt(salt)
+  const validProof = validateCredentialProof(proof)
+  return `p2$${validSalt}$${await hmacCredential(env, `password:v1:${userId}:${validSalt}:${validProof}`)}`
+}
+
+async function verifyPassword(env, user, salt, proof) {
+  const expectedSalt = storedCredentialSalt(user.password_hash, 'p2')
+  if (!expectedSalt || salt !== expectedSalt) return false
+  const expectedMac = user.password_hash.split('$')[2]
+  const actualMac = await passwordHash(env, user.id, salt, proof)
+  return constantTimeEqual(actualMac.split('$')[2], expectedMac)
+}
+
+async function customerPinHash(env, customerId, pin) {
+  const salt = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)))
+  const mac = await hmacCredential(env, `customer-pin:v1:${customerId}:${salt}:${pin}`)
+  return `pin1$${salt}$${mac}`
+}
+
+async function verifyCustomerPin(env, customerId, pin, storedHash) {
+  const [scheme, salt, expectedMac] = String(storedHash || '').split('$')
+  if (scheme !== 'pin1' || !/^[A-Za-z0-9_-]{22}$/.test(salt || '') || !expectedMac) return false
+  const actualMac = await hmacCredential(env, `customer-pin:v1:${customerId}:${salt}:${pin}`)
+  return constantTimeEqual(actualMac, expectedMac)
 }
 
 async function signSession(session, secret) {
@@ -539,7 +600,7 @@ async function customerAccount(env, session, restaurant, input, create = false) 
     const pin = cleanText(input.customerPin, 'Customer PIN', 12, { required: true })
     if (!/^\d{6,12}$/.test(pin)) fail(400, 'Set a customer PIN with 6 to 12 digits.')
     const id = crypto.randomUUID()
-    const pinHash = await bcrypt.hash(pin, 12)
+    const pinHash = await customerPinHash(env, id, pin)
     const createdAt = new Date().toISOString()
     try {
       await dbRun(env, 'INSERT INTO customers (id, restaurant_id, full_name, phone, pin_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -562,7 +623,7 @@ async function customerAccount(env, session, restaurant, input, create = false) 
     const sessionId = session.storeCustomers?.[restaurant.id]
     if (sessionId !== customer.id) {
       const pin = cleanText(input.customerPin, 'Customer PIN', 12, { required: true })
-      if (!/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
+      if (!/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
         fail(401, 'Customer name, phone, or PIN is incorrect.')
       }
     }
@@ -639,6 +700,13 @@ async function handleApi(request, env, ctx) {
   }
   if (path.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(method)) assertCsrf(request, ctx.session)
 
+  if (path === '/api/auth/credential' && method === 'GET') {
+    const email = url.searchParams.get('email')
+    const user = email === null
+      ? await dbFirst(env, 'SELECT id,password_hash FROM users WHERE id=?', (await authorize(request, env, ctx.session)).id)
+      : await dbFirst(env, 'SELECT id,password_hash FROM users WHERE email=? COLLATE NOCASE', cleanText(email, 'Email', 254, { required: true }).toLowerCase())
+    return json({ salt: storedCredentialSalt(user?.password_hash, 'p2') || base64UrlEncode(crypto.getRandomValues(new Uint8Array(16))) })
+  }
   if (path === '/api/auth/admin-status' && method === 'GET') {
     const admin = await dbFirst(env, "SELECT id FROM users WHERE role = 'platform_admin' LIMIT 1")
     return json({ adminExists: Boolean(admin) })
@@ -648,13 +716,15 @@ async function handleApi(request, env, ctx) {
     if (adminExists) fail(409, 'The first platform administrator has already been created.')
     const fullName = cleanText(input.fullName, 'Full name', 100, { required: true })
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
-    const password = input.password
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.')
-    if (typeof password !== 'string' || password.length < 16 || password.length > 128) fail(400, 'Administrator password must be between 16 and 128 characters.')
+    const passwordLength = Number(input.passwordLength)
+    if (!Number.isInteger(passwordLength) || passwordLength < 16 || passwordLength > 128) fail(400, 'Administrator password must be between 16 and 128 characters.')
+    const passwordSalt = validateCredentialSalt(input.passwordSalt)
     const id = crypto.randomUUID()
+    const passwordHashValue = await passwordHash(env, id, passwordSalt, input.passwordProof)
     try {
       await dbRun(env, `INSERT INTO users (id, email, full_name, password_hash, role, restaurant_id, created_at)
-        VALUES (?, ?, ?, ?, 'platform_admin', NULL, ?)`, id, email, fullName, await bcrypt.hash(password, 12), new Date().toISOString())
+        VALUES (?, ?, ?, ?, 'platform_admin', NULL, ?)`, id, email, fullName, passwordHashValue, new Date().toISOString())
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'The administrator email is already in use, or the first admin has already been created.')
       throw error
@@ -668,13 +738,14 @@ async function handleApi(request, env, ctx) {
     const fullName = cleanText(input.fullName, 'Full name', 100, { required: true })
     const restaurantName = cleanText(input.restaurantName, 'Restaurant name', 100, { required: true })
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
-    const password = input.password
     const phone = cleanText(input.phone || '', 'Phone number', 40)
     const address = cleanText(input.address || '', 'Address', 500)
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.')
-    if (typeof password !== 'string' || password.length < 12 || password.length > 128) fail(400, 'Password must be between 12 and 128 characters.')
+    const passwordLength = Number(input.passwordLength)
+    if (!Number.isInteger(passwordLength) || passwordLength < 12 || passwordLength > 128) fail(400, 'Password must be between 12 and 128 characters.')
     const userId = crypto.randomUUID()
     const restaurantId = crypto.randomUUID()
+    const passwordHashValue = await passwordHash(env, userId, validateCredentialSalt(input.passwordSalt), input.passwordProof)
     const baseSlug = createSlug(restaurantName) || `restaurant-${randomHex(3)}`
     const slug = await dbFirst(env, 'SELECT id FROM restaurants WHERE slug = ? COLLATE NOCASE', baseSlug)
       ? `${baseSlug.slice(0, 42)}-${randomHex(3)}` : baseSlug
@@ -682,7 +753,7 @@ async function handleApi(request, env, ctx) {
     try {
       await env.DB.batch([
         env.DB.prepare(`INSERT INTO users (id, email, full_name, password_hash, role, restaurant_id, created_at)
-          VALUES (?, ?, ?, ?, 'owner', ?, ?)`).bind(userId, email, fullName, await bcrypt.hash(password, 12), restaurantId, createdAt),
+          VALUES (?, ?, ?, ?, 'owner', ?, ?)`).bind(userId, email, fullName, passwordHashValue, restaurantId, createdAt),
         env.DB.prepare(`INSERT INTO restaurants (id, owner_user_id, name, slug, phone, address, created_at, subscription_requested_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(restaurantId, userId, restaurantName, slug, phone, address, createdAt, createdAt),
       ])
@@ -697,10 +768,8 @@ async function handleApi(request, env, ctx) {
   }
   if (path === '/api/auth/login' && method === 'POST') {
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
-    const password = input.password
-    if (typeof password !== 'string' || password.length > 128) fail(400, 'Invalid email or password.')
     const user = await dbFirst(env, 'SELECT * FROM users WHERE email = ? COLLATE NOCASE', email)
-    if (!user || !(await bcrypt.compare(password, user.password_hash))) fail(401, 'Invalid email or password.')
+    if (!user || !(await verifyPassword(env, user, input.passwordSalt, input.passwordProof))) fail(401, 'Invalid email or password.')
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
     await setSession({ userId: user.id, sessionVersion: user.session_version, csrfToken, storeCustomers: {} })
     return json({ user: publicUser(user), csrfToken })
@@ -988,7 +1057,7 @@ async function handleApi(request, env, ctx) {
     const createdAt = new Date().toISOString()
     try {
       await dbRun(env, 'INSERT INTO customers (id,restaurant_id,full_name,phone,pin_hash,created_at) VALUES (?,?,?,?,?,?)',
-        id, restaurant.id, name, phone, await bcrypt.hash(pin, 12), createdAt)
+        id, restaurant.id, name, phone, await customerPinHash(env, id, pin), createdAt)
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'An account already uses this phone. Sign in with its customer PIN.')
       throw error
@@ -1006,7 +1075,7 @@ async function handleApi(request, env, ctx) {
     const pin = cleanText(input.pin, 'Customer PIN', 12, { required: true })
     const customer = await dbFirst(env, 'SELECT * FROM customers WHERE restaurant_id=? AND phone=?', restaurant.id, phone)
     if (!customer || customer.full_name.trim().toLocaleLowerCase() !== name.trim().toLocaleLowerCase()
-      || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
+      || !/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
       fail(401, 'Customer name, phone, or PIN is incorrect.')
     }
     await setSession({ storeCustomers: { ...(ctx.session.storeCustomers || {}), [restaurant.id]: customer.id } })
@@ -1094,12 +1163,12 @@ async function handleApi(request, env, ctx) {
   }
   if (path === '/api/admin/account/password' && method === 'PATCH') {
     const user = await ensureAdmin()
-    if (typeof input.currentPassword !== 'string' || typeof input.newPassword !== 'string') fail(400, 'Enter your current and new passwords.')
-    if (input.newPassword.length < 16 || input.newPassword.length > 128) fail(400, 'New password must be between 16 and 128 characters.')
+    const newPasswordLength = Number(input.newPasswordLength)
+    if (!Number.isInteger(newPasswordLength) || newPasswordLength < 16 || newPasswordLength > 128) fail(400, 'New password must be between 16 and 128 characters.')
     const account = await dbFirst(env, 'SELECT password_hash FROM users WHERE id=? AND role=?', user.id, 'platform_admin')
-    if (!account || !(await bcrypt.compare(input.currentPassword, account.password_hash))) fail(400, 'Current password is incorrect.')
-    if (await bcrypt.compare(input.newPassword, account.password_hash)) fail(400, 'Choose a new password that is different from the current password.')
-    await dbRun(env, 'UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?', await bcrypt.hash(input.newPassword, 12), user.id)
+    if (!account || !(await verifyPassword(env, { ...account, id: user.id }, input.currentPasswordSalt, input.currentPasswordProof))) fail(400, 'Current password is incorrect.')
+    const newHash = await passwordHash(env, user.id, input.newPasswordSalt, input.newPasswordProof)
+    await dbRun(env, 'UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?', newHash, user.id)
     await setSession({ sessionVersion: user.session_version + 1 })
     return json({ ok: true })
   }
