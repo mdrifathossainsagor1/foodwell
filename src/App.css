@@ -24,7 +24,7 @@ a { color: inherit; }
 .auth-page { min-height: 100vh; display: grid; grid-template-columns: minmax(330px, .92fr) 1.08fr; background: #fff; }
 .auth-hero { position: relative; min-height: 100vh; padding: 38px clamp(28px, 6vw, 82px); display: flex; flex-direction: column; color: white; background: radial-gradient(ellipse at 18% 80%, rgba(80,169,116,.38), transparent 38%), linear-gradient(145deg,#153f31,#0f2e24 70%,#102b24); }
 .auth-brand { display: flex; align-items: center; gap: 11px; font-size: 18px; font-weight: 800; }
-.auth-brand>span { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: #209768; }
+.auth-brand-logo { width: 42px; height: 42px; flex: 0 0 42px; border-radius: 12px; object-fit: cover; }
 .auth-hero-copy { max-width: 470px; margin: auto 0; }
 .auth-hero-copy .eyebrow { color: #91c4a8; }
 .auth-hero-copy h1 { margin: 19px 0 15px; font-size: clamp(36px, 4vw, 58px); line-height: 1.08; letter-spacing: -1.6px; }
@@ -56,8 +56,7 @@ a { color: inherit; }
 .workspace { min-height: 100vh; }
 .workspace-sidebar { position: fixed; inset: 0 auto 0 0; z-index: 5; width: 238px; display: flex; flex-direction: column; background: #fff; border-right: 1px solid var(--line); }
 .workspace-brand { height: 76px; padding: 0 20px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
-.brand-mark,.admin-brand-mark { width: 39px; height: 39px; display: grid; place-items: center; border-radius: 11px; background: var(--green); color: white; }
-.admin-brand-mark { background: #334e78; }
+.brand-mark,.admin-brand-mark { width: 39px; height: 39px; flex: 0 0 39px; border-radius: 11px; object-fit: cover; }
 .workspace-brand strong,.workspace-brand small,.workspace-restaurant strong,.workspace-restaurant small { display: block; }
 .workspace-brand strong { font-size: 15px; }
 .workspace-brand small { margin-top: 3px; color: #929b94; font-size: 8px; letter-spacing: 1px; }
@@ -430,6 +429,9 @@ a { color: inherit; }
 .order-success>span:not(:first-child) { width: auto; height: auto; display: block; margin-top: 9px; border-radius: 0; background: none; color: #637169; font-size: 9px; }
 .order-success .payment-instructions { width: 100%; margin-top: 10px; text-align: left; }
 .store-footer { padding: 14px; border-top: 1px solid var(--line); color: #969f98; background: #fff; text-align: center; font-size: 9px; }
+.store-powered-by { display: inline-flex; align-items: center; gap: 4px; }
+.store-footer-logo { width: 14px; height: 14px; border-radius: 4px; object-fit: cover; }
+.store-unavailable-logo { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
 .store-loading,.store-unavailable { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #768178; text-align: center; }
 .store-unavailable h1 { margin: 0; color: var(--ink); font-size: 22px; }
 .store-unavailable p { max-width: 400px; margin: 0; font-size: 11px; }
@@ -458,7 +460,9 @@ a { color: inherit; }
 .store-qr-card { width: min(100%,420px); padding: 13px; display: flex; flex-direction: column; align-items: stretch; gap: 10px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
 .store-qr-preview { overflow: hidden; border: 1px solid #e4e9e5; border-radius: 12px; background: #fff; }
 .store-qr-banner { min-height: 70px; padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: #155b42; color: #fff; }
-.store-qr-banner span { color: #b8d5c3; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+.store-qr-banner-brand { display: flex; align-items: center; gap: 6px; }
+.store-qr-brand-logo { width: 17px; height: 17px; border-radius: 4px; object-fit: cover; }
+.store-qr-banner-brand span { color: #b8d5c3; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
 .store-qr-banner strong { font-size: 10px; letter-spacing: .4px; }
 .store-qr-title { min-width: 0; padding: 13px 15px 4px; display: flex; align-items: center; gap: 10px; }
 .store-qr-logo { position: relative; width: 43px; height: 43px; flex: 0 0 43px; display: grid; place-items: center; overflow: hidden; border-radius: 9px; background: #eaf6ef; color: #17865b; }

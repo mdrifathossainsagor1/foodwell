@@ -4,6 +4,7 @@ import {
   LogOut, Minus, Plus, Search, ShoppingBag, Store, Users,
   Trash2, UtensilsCrossed, X,
 } from 'lucide-react'
+import BrandLogo from '../components/BrandLogo'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 
@@ -373,7 +374,7 @@ export default function OwnerApp({ request, user, onLogout }) {
   return (
     <div className="workspace">
       <aside className="workspace-sidebar">
-        <div className="workspace-brand"><span className="brand-mark"><UtensilsCrossed size={20} /></span><span><strong>Foodwell</strong><small>RESTAURANT ADMIN</small></span></div>
+        <div className="workspace-brand"><BrandLogo className="brand-mark" /><span><strong>Foodwell</strong><small>RESTAURANT ADMIN</small></span></div>
         <div className="workspace-restaurant"><RestaurantLogo path={restaurant.logo_path} /><span><strong>{restaurant.name}</strong><small>/{restaurant.slug}</small></span></div>
         <nav className="workspace-nav" aria-label="Restaurant admin">
           {ownerSections.map(({ id, label, icon: Icon }) => <button key={id} className={section === id ? 'selected' : ''} aria-label={label} title={label} onClick={() => { setSection(id); setError(''); setNotice('') }}><Icon size={18} /><span>{label}</span></button>)}
@@ -616,7 +617,10 @@ function MenuEditor({ item, onSubmit, onClose, busy }) {
 }
 
 function RestaurantLogo({ path }) {
-  return <span className="workspace-logo-wrap"><Store size={20} />{path && <img className="workspace-logo" src={path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
+  return <span className="workspace-logo-wrap">
+    <BrandLogo className="workspace-logo-fallback-brand" />
+    {path && <img className="workspace-logo" src={path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}
+  </span>
 }
 
 function ImageThumb({ path }) {

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  BarChart3, Building2, Check, CreditCard, ExternalLink, Gift, KeyRound, LayoutDashboard,
+  BarChart3, Check, CreditCard, ExternalLink, Gift, KeyRound, LayoutDashboard,
   LogOut, Plus, Store, Trash2, X,
 } from 'lucide-react'
+import BrandLogo from '../components/BrandLogo'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
@@ -416,8 +417,8 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
   return (
     <div className="workspace">
       <aside className="workspace-sidebar admin-sidebar">
-        <div className="workspace-brand"><span className="admin-brand-mark"><Building2 size={20} /></span><span><strong>Foodwell</strong><small>PLATFORM ADMIN</small></span></div>
-        <div className="workspace-restaurant"><span className="workspace-logo-fallback"><Building2 size={20} /></span><span><strong>All restaurants</strong><small>Platform overview</small></span></div>
+        <div className="workspace-brand"><BrandLogo className="admin-brand-mark" /><span><strong>Foodwell</strong><small>PLATFORM ADMIN</small></span></div>
+        <div className="workspace-restaurant"><BrandLogo className="workspace-logo-fallback" /><span><strong>All restaurants</strong><small>Platform overview</small></span></div>
         <nav className="workspace-nav" aria-label="Platform administration">
           <button className={section === 'overview' ? 'selected' : ''} aria-label="Overview" title="Overview" onClick={() => setSection('overview')}><LayoutDashboard size={18} /><span>Overview</span></button>
           <button className={section === 'restaurants' ? 'selected' : ''} aria-label="Restaurants" title="Restaurants" onClick={() => setSection('restaurants')}><Store size={18} /><span>Restaurants</span>{overview.pendingSubscriptions > 0 && <b className="nav-count">{overview.pendingSubscriptions}</b>}</button>
@@ -606,7 +607,7 @@ function RestaurantTable({ restaurants, review, openOrders, busy, compact = fals
       {restaurants.map((restaurant) => (
         <article className="admin-restaurant-card" key={restaurant.id}>
           <div className="admin-restaurant-heading">
-            <div className="admin-restaurant-title"><span className="admin-restaurant-logo">{restaurant.logo_path ? <img src={restaurant.logo_path} alt="" /> : <Store size={17} />}</span><div><h3>{restaurant.name}</h3><span>{restaurant.owner_name} · <a href={`mailto:${restaurant.owner_email}`}>{restaurant.owner_email}</a></span></div></div>
+            <div className="admin-restaurant-title"><span className="admin-restaurant-logo"><BrandLogo className="admin-restaurant-brand-fallback" />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" />}</span><div><h3>{restaurant.name}</h3><span>{restaurant.owner_name} · <a href={`mailto:${restaurant.owner_email}`}>{restaurant.owner_email}</a></span></div></div>
             <span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span>
           </div>
           <div className="admin-restaurant-details">

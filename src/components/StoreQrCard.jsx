@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
-import { Download, QrCode } from 'lucide-react'
+import { Download } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
+import BrandLogo from './BrandLogo'
 
 export default function StoreQrCard({ restaurant }) {
   const qrRef = useRef(null)
@@ -21,6 +22,12 @@ export default function StoreQrCard({ restaurant }) {
       await new Promise((resolve, reject) => {
         qrImage.onload = resolve
         qrImage.onerror = () => reject(new Error('The QR code image could not be prepared.'))
+      })
+      const brandImage = new Image()
+      await new Promise((resolve) => {
+        brandImage.onload = resolve
+        brandImage.onerror = resolve
+        brandImage.src = new URL('/foodwell-icon.svg?v=2', window.location.origin).href
       })
       let logoImage = null
       if (restaurant.logo_path) {
@@ -43,12 +50,12 @@ export default function StoreQrCard({ restaurant }) {
       drawRoundedRect(context, 20, 20, 460, 130, 22, '#155b42')
       context.fillStyle = '#155b42'
       context.fillRect(20, 128, 460, 24)
-      if (logoImage?.naturalWidth) {
+      if (logoImage?.naturalWidth || brandImage.naturalWidth) {
         context.save()
         context.beginPath()
         context.arc(78, 85, 32, 0, Math.PI * 2)
         context.clip()
-        context.drawImage(logoImage, 46, 53, 64, 64)
+        context.drawImage(logoImage?.naturalWidth ? logoImage : brandImage, 46, 53, 64, 64)
         context.restore()
       } else {
         drawRoundedRect(context, 46, 53, 64, 64, 16, '#28775a')
@@ -60,7 +67,8 @@ export default function StoreQrCard({ restaurant }) {
       context.fillStyle = '#b8d5c3'
       context.font = '700 10px Arial, sans-serif'
       context.textAlign = 'left'
-      context.fillText('FOODWELL', 132, 67)
+      if (brandImage.naturalWidth) context.drawImage(brandImage, 132, 48, 18, 18)
+      context.fillText('FOODWELL', 155, 62)
       context.fillStyle = '#ffffff'
       context.font = '700 25px "Nirmala UI", "Noto Sans Bengali", Arial, sans-serif'
       context.fillText(restaurant.name.slice(0, 30), 132, 104, 325)
@@ -102,9 +110,9 @@ export default function StoreQrCard({ restaurant }) {
   return (
     <article className="store-qr-card">
       <div className="store-qr-preview">
-        <div className="store-qr-banner"><span>FOODWELL</span><strong>SCAN TO OPEN STORE</strong></div>
+        <div className="store-qr-banner"><div className="store-qr-banner-brand"><BrandLogo className="store-qr-brand-logo" /><span>FOODWELL</span></div><strong>SCAN TO OPEN STORE</strong></div>
         <div className="store-qr-title">
-          <span className="store-qr-logo">{restaurant.logo_path ? <img src={restaurant.logo_path} alt="" /> : <QrCode size={22} />}</span>
+          <span className="store-qr-logo"><BrandLogo className="store-qr-logo-brand-fallback" />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" />}</span>
           <div><strong>{restaurant.name}</strong><small>Browse the menu · Order in seconds</small></div>
         </div>
         <div className="store-qr-tagline">লাইনে না দাঁড়িয়ে<br />অর্ডার করুন এখানে</div>

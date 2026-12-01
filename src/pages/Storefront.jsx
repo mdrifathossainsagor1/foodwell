@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { Minus, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
+import BrandLogo from '../components/BrandLogo'
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
 const displayDhakaTime = (date) => date ? new Date(date).toLocaleTimeString('en-BD', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : ''
@@ -216,7 +217,7 @@ export default function Storefront({ request }) {
   }
 
   if (!record && !storeError) return <main className="store-loading">Loading restaurant store…</main>
-  if (storeError && !record) return <main className="store-unavailable"><UtensilsCrossed size={34} /><h1>Store unavailable</h1><p>{unavailableMessage}</p><a href="/">Restaurant platform</a></main>
+  if (storeError && !record) return <main className="store-unavailable"><BrandLogo className="store-unavailable-logo" /><h1>Store unavailable</h1><p>{unavailableMessage}</p><a href="/">Restaurant platform</a></main>
 
   const { restaurant } = record
   const fulfillment = restaurant.fulfillment_mode === 'pickup_only' ? 'pickup' : fulfillmentChoice
@@ -224,7 +225,7 @@ export default function Storefront({ request }) {
     <main className="public-store">
       <header className="store-header">
         <div className="store-brand">
-          <span className="store-logo-wrap"><UtensilsCrossed size={22} />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
+          <span className="store-logo-wrap"><BrandLogo className="store-logo-brand-fallback" />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
           <div><h1>{restaurant.name}</h1><small>{restaurant.address || 'Restaurant · Online ordering'}</small></div>
         </div>
         {restaurant.phone && <a className="store-phone" href={`tel:${restaurant.phone}`}>Call {restaurant.phone}</a>}
@@ -276,7 +277,7 @@ export default function Storefront({ request }) {
           )}
         </aside>
       </section>
-      <footer className="store-footer">{restaurant.name} · Store powered by Foodwell</footer>
+      <footer className="store-footer">{restaurant.name} · <span className="store-powered-by"><BrandLogo className="store-footer-logo" /> Powered by Foodwell</span></footer>
     </main>
   )
 }

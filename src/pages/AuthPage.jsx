@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowRight, UtensilsCrossed } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
+import BrandLogo from '../components/BrandLogo'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
 
 export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, cloudflareRuntime, mode }) {
@@ -56,7 +57,7 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
   return (
     <main className="auth-page">
       <section className="auth-hero">
-        <div className="auth-brand"><span><UtensilsCrossed size={22} /></span><strong>Foodwell</strong></div>
+        <div className="auth-brand"><BrandLogo className="auth-brand-logo" /><strong>Foodwell</strong></div>
         <div className="auth-hero-copy">
           <span className="eyebrow">RESTAURANT COMMERCE PLATFORM</span>
           <h1>Your restaurant.<br />Your own online store.</h1>
