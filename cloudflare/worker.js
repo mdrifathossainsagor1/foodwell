@@ -958,10 +958,13 @@ async function handleApi(request, env, ctx) {
     const plan = await dbFirst(env, 'SELECT id,monthly_price FROM plans WHERE id = ? AND is_active = 1', planId)
     if (!plan) fail(404, 'That subscription plan is unavailable.')
     const restaurant = await getRestaurant(env, user.restaurant_id)
-    if (restaurant.subscription_status === 'active' && restaurant.subscription_expires_at && new Date(restaurant.subscription_expires_at).getTime() > Date.now()) {
-      fail(409, 'Your subscription is active. Request a renewal near its expiry.')
-    }
     if (restaurant.subscription_status === 'suspended') fail(409, 'Contact the platform administrator before renewing a suspended store.')
+    const activeSubscription = restaurant.is_active && restaurant.subscription_status === 'active'
+      && (!restaurant.subscription_expires_at || new Date(restaurant.subscription_expires_at).getTime() > Date.now())
+    const currentMonthlyPrice = Number(restaurant.monthly_price || 0)
+    if (activeSubscription && plan.id !== restaurant.plan_id && plan.monthly_price <= currentMonthlyPrice) {
+      fail(400, 'While your subscription is active, choose your current plan or a higher-priced plan.')
+    }
     const pending = await dbFirst(env, "SELECT id FROM subscription_payments WHERE restaurant_id=? AND status='pending' LIMIT 1", user.restaurant_id)
     if (pending) fail(409, 'A subscription payment is already waiting for verification.')
     const months = Number(input.months)
@@ -972,7 +975,10 @@ async function handleApi(request, env, ctx) {
     const senderNumber = normalizePhone(input.senderNumber)
     const transactionId = cleanText(input.transactionId, 'Transaction ID', 100, { required: true })
     const ownerNote = cleanText(input.note || '', 'Payment note', 300)
-    const amount = plan.monthly_price * months
+    const monthlyAmount = activeSubscription && plan.id !== restaurant.plan_id
+      ? plan.monthly_price - currentMonthlyPrice
+      : plan.monthly_price
+    const amount = monthlyAmount * months
     if (!Number.isSafeInteger(amount)) fail(400, 'Subscription amount is invalid.')
     const id = crypto.randomUUID()
     const createdAt = new Date().toISOString()
@@ -984,8 +990,8 @@ async function handleApi(request, env, ctx) {
           id, user.restaurant_id, planId, provider.id, provider.name, provider.platform_receive_number,
           senderNumber, transactionId, months, amount, ownerNote, createdAt,
         ),
-        env.DB.prepare(`UPDATE restaurants SET plan_id=?,subscription_status='pending',subscription_requested_at=?,subscription_note=?
-          WHERE id=?`).bind(planId, createdAt, ownerNote, user.restaurant_id),
+        env.DB.prepare(`UPDATE restaurants SET subscription_status=?,subscription_requested_at=?,subscription_note=?
+          WHERE id=?`).bind(activeSubscription ? 'active' : 'pending', createdAt, ownerNote, user.restaurant_id),
       ])
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'This transaction ID has already been submitted for this payment method.')

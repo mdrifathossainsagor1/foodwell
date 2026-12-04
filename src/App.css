@@ -261,6 +261,7 @@ a { color: inherit; }
 .plan-request-form { margin-top: 13px; display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
 .plan-request-form label { display: flex; flex-direction: column; gap: 7px; color: #4e5851; font-size: 10px; font-weight: 700; }
 .plan-request-form .primary-button { justify-self: start; }
+.subscription-charge-note { grid-column: 1 / -1; padding: 11px 12px; border: 1px solid #dce9df; border-radius: 7px; background: #f5faf6; color: #53665a; font-size: 11px; line-height: 1.6; }
 .info-card { margin-top: 13px; }
 .info-card strong { font-size: 11px; }
 .info-card p { margin: 7px 0 0; color: #77827a; font-size: 10px; line-height: 1.6; }

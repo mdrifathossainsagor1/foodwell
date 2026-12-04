@@ -1031,11 +1031,12 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
   const plan = db.prepare('SELECT id,monthly_price FROM plans WHERE id = ? AND is_active = 1').get(planId)
   if (!plan) throw httpError(404, 'That subscription plan is unavailable.')
   const restaurant = getRestaurant(req.restaurantId)
-  if (restaurant.subscription_status === 'active' && restaurant.subscription_expires_at
-    && new Date(restaurant.subscription_expires_at).getTime() > Date.now()) {
-    throw httpError(409, 'Your subscription is active. Request a renewal near its expiry.')
-  }
   if (restaurant.subscription_status === 'suspended') throw httpError(409, 'Contact the platform administrator before renewing a suspended store.')
+  const activeSubscription = isSubscriptionActive(restaurant)
+  const currentMonthlyPrice = Number(restaurant.monthly_price || 0)
+  if (activeSubscription && plan.id !== restaurant.plan_id && plan.monthly_price <= currentMonthlyPrice) {
+    throw httpError(400, 'While your subscription is active, choose your current plan or a higher-priced plan.')
+  }
   if (db.prepare("SELECT id FROM subscription_payments WHERE restaurant_id=? AND status='pending'").get(req.restaurantId)) {
     throw httpError(409, 'A subscription payment is already waiting for verification.')
   }
@@ -1047,7 +1048,10 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
   const senderNumber = normalizePhone(req.body.senderNumber)
   const transactionId = cleanText(req.body.transactionId, 'Transaction ID', 100, { required: true })
   const ownerNote = cleanText(req.body.note || '', 'Payment note', 300)
-  const amount = plan.monthly_price * months
+  const monthlyAmount = activeSubscription && plan.id !== restaurant.plan_id
+    ? plan.monthly_price - currentMonthlyPrice
+    : plan.monthly_price
+  const amount = monthlyAmount * months
   if (!Number.isSafeInteger(amount)) throw httpError(400, 'Subscription amount is invalid.')
   const id = crypto.randomUUID()
   const createdAt = new Date().toISOString()
@@ -1058,8 +1062,8 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
       id, req.restaurantId, planId, provider.id, provider.name, provider.platform_receive_number,
       senderNumber, transactionId, months, amount, ownerNote, createdAt,
     )
-    db.prepare(`UPDATE restaurants SET plan_id=?,subscription_status='pending',subscription_requested_at=?,subscription_note=?
-      WHERE id=?`).run(planId, createdAt, ownerNote, req.restaurantId)
+    db.prepare(`UPDATE restaurants SET subscription_status=?,subscription_requested_at=?,subscription_note=?
+      WHERE id=?`).run(activeSubscription ? 'active' : 'pending', createdAt, ownerNote, req.restaurantId)
   })
   try {
     submit.immediate()

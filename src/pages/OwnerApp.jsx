@@ -565,26 +565,37 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
   const [selectedPlanId, setSelectedPlanId] = useState(restaurant.plan_id || '')
   const [selectedMonths, setSelectedMonths] = useState(1)
   const [selectedMethodId, setSelectedMethodId] = useState(paymentMethods[0]?.id || '')
-  const activePlanId = plans.some((plan) => plan.id === selectedPlanId) ? selectedPlanId : plans[0]?.id || ''
+  const isActiveSubscription = restaurant.is_active && restaurant.subscription_status === 'active'
   const activeMethodId = paymentMethods.some((method) => method.id === selectedMethodId) ? selectedMethodId : paymentMethods[0]?.id || ''
   const currentPlan = plans.find((plan) => plan.id === restaurant.plan_id)
+  const availablePlans = isActiveSubscription
+    ? plans.filter((plan) => plan.id === restaurant.plan_id || Number(plan.monthly_price) > Number(restaurant.monthly_price || 0))
+    : plans
+  const activePlanId = availablePlans.some((plan) => plan.id === selectedPlanId)
+    ? selectedPlanId
+    : availablePlans.find((plan) => plan.id === restaurant.plan_id)?.id || availablePlans[0]?.id || ''
   const trialPlans = plans.filter((plan) => plan.trial_days > 0)
-  const selectedPlan = plans.find((plan) => plan.id === activePlanId)
+  const selectedPlan = availablePlans.find((plan) => plan.id === activePlanId)
   const selectedMethod = paymentMethods.find((method) => method.id === activeMethodId)
   const pendingPayment = payments.some((payment) => payment.status === 'pending')
+  const monthlyAmount = isActiveSubscription && selectedPlan && selectedPlan.id !== restaurant.plan_id
+    ? Number(selectedPlan.monthly_price) - Number(restaurant.monthly_price || 0)
+    : Number(selectedPlan?.monthly_price || 0)
+  const amountDue = monthlyAmount * selectedMonths
   const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.daily_view_limit ? `${plan.daily_view_limit.toLocaleString('en-BD')} daily views` : 'Unlimited views'}`
   return (
     <section className="owner-page">
       <div className="section-heading"><div><h2>Monthly subscription</h2><p>Choose a plan. The platform administrator reviews requests and confirms payments manually.</p></div></div>
       <div className="subscription-summary"><span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span><strong>{currentPlan ? `${currentPlan.name} · ${money(currentPlan.monthly_price)}/month` : 'No plan assigned'}</strong><span>{currentPlan ? quotaDescription(currentPlan) : 'Plan quotas are set by the platform administrator.'}</span><span>{restaurant.subscription_expires_at ? `Expires ${displayDate(restaurant.subscription_expires_at)}` : 'No active subscription period'}</span></div>
       {restaurant.trial_started_at ? <div className="info-card trial-status-card"><strong>Free trial already used</strong><p>Started {displayDate(restaurant.trial_started_at)}. A restaurant account can use one free trial.</p></div> : trialPlans.length && restaurant.subscription_status !== 'active' && restaurant.subscription_status !== 'suspended' ? <form className="trial-start-form" onSubmit={onStartTrial}><div><strong>Start your free trial</strong><small>One free trial per restaurant; access starts immediately.</small></div><label>Choose a plan<select name="planId" required defaultValue={trialPlans.find((plan) => plan.id === currentPlan?.id)?.id || trialPlans[0].id}>{trialPlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name} · {plan.trial_days} free days · {quotaDescription(plan)}</option>)}</select></label><button className="primary-button" disabled={busy}><CreditCard size={16} /> {busy ? 'Starting…' : 'Start free trial'}</button></form> : null}
-      {plans.length ? (
+      {availablePlans.length ? (
         <form className="plan-request-form" onSubmit={onSubmit}>
-          <label>Available plan<select name="planId" required value={activePlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="" disabled>Select a plan</option>{plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} — {money(plan.monthly_price)} / month · {quotaDescription(plan)}</option>)}</select></label>
+          <label>Available plan<select name="planId" required value={activePlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="" disabled>Select a plan</option>{availablePlans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name}{isActiveSubscription && plan.id === restaurant.plan_id ? ' · renew current plan' : isActiveSubscription ? ` · upgrade (+${money(Number(plan.monthly_price) - Number(restaurant.monthly_price || 0))}/month)` : ''} — {money(plan.monthly_price)} / month · {quotaDescription(plan)}</option>)}</select></label>
           <label>Subscription period<select name="months" value={selectedMonths} onChange={(event) => setSelectedMonths(Number(event.target.value))}><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months</option></select></label>
           {paymentMethods.length ? <>
             <label>Pay with<select name="paymentMethodId" required value={activeMethodId} onChange={(event) => setSelectedMethodId(event.target.value)}>{paymentMethods.map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}</select></label>
-            {selectedMethod && <div className="subscription-receiving-account"><span>Send ৳{Number((selectedPlan?.monthly_price || 0) * selectedMonths).toLocaleString('en-BD')} to {selectedMethod.name}</span><strong>{selectedMethod.platform_receive_number}</strong></div>}
+            {selectedMethod && <div className="subscription-receiving-account"><span>Send {money(amountDue)} to {selectedMethod.name}</span><strong>{selectedMethod.platform_receive_number}</strong></div>}
+            {isActiveSubscription && <div className="subscription-charge-note">{selectedPlan?.id !== restaurant.plan_id ? `Upgrade charge: (${money(selectedPlan?.monthly_price)} − ${money(restaurant.monthly_price)}) × ${selectedMonths} month${selectedMonths === 1 ? '' : 's'} = ${money(amountDue)}.` : `Renewal charge: ${money(selectedPlan?.monthly_price)}/month × ${selectedMonths} month${selectedMonths === 1 ? '' : 's'} = ${money(amountDue)}.`} Admin verification applies the selected plan and adds the purchased months after your current expiry date.</div>}
             <label>Number you paid from<input name="senderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label>
             <label>Transaction ID<input name="transactionId" required maxLength="100" placeholder="Enter the payment transaction ID" /></label>
             <label>Payment note (optional)<input name="note" maxLength="300" placeholder="Optional note for the administrator" /></label>
@@ -592,7 +603,7 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
             <button className="primary-button" disabled={busy || pendingPayment || !selectedPlan || !selectedMethod}><CreditCard size={16} /> {busy ? 'Sending…' : 'Submit payment for verification'}</button>
           </> : <div className="empty-state">The platform administrator has not configured a payment method yet.</div>}
         </form>
-      ) : <div className="empty-state">The platform administrator has not published a subscription plan yet.</div>}
+      ) : <div className="empty-state">{plans.length ? 'No eligible renewal or upgrade plans are available. Contact the platform administrator.' : 'The platform administrator has not published a subscription plan yet.'}</div>}
       {!!payments.length && <div className="subscription-payment-history"><div className="section-heading"><div><h2>Subscription payment history</h2><p>Payment details and verification status.</p></div></div>{payments.map((payment) => <article className="subscription-payment-row" key={payment.id}><div><strong>{payment.plan_name} · {payment.months} month{payment.months === 1 ? '' : 's'}</strong><small>{payment.provider_name} · transaction {payment.transaction_id}</small><small>From {payment.sender_number} to {payment.receiver_number} · {displayDate(payment.created_at)}</small>{payment.review_note && <small>Admin note: {payment.review_note}</small>}</div><b>{money(payment.amount)}</b><span className={`subscription-chip ${payment.status === 'accepted' ? 'active' : payment.status === 'cancelled' ? 'expired' : ''}`}>{payment.status}</span></article>)}</div>}
     </section>
   )
