@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Download } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import BrandLogo from './BrandLogo'
+import { getSavedLanguage } from '../i18n'
 
 const PRINT_PNG_WIDTH = 3000
 const PRINT_PNG_HEIGHT = 4200
@@ -39,6 +40,7 @@ export default function StoreQrCard({ restaurant }) {
       const cardSvg = createCardSvg({
         width: PRINT_PNG_WIDTH,
         height: PRINT_PNG_HEIGHT,
+        language: getSavedLanguage(),
         restaurantName: restaurant.name,
         fulfillmentMode: restaurant.fulfillment_mode,
         storeUrl,
@@ -115,10 +117,18 @@ async function fetchDataUrl(url) {
   })
 }
 
-function createCardSvg({ width, height, restaurantName, fulfillmentMode, storeUrl, brandLogo, storeLogo, qrMarkup }) {
+function createCardSvg({ width, height, language, restaurantName, fulfillmentMode, storeUrl, brandLogo, storeLogo, qrMarkup }) {
   const name = String(restaurantName).slice(0, 30)
   const url = escapeXml(storeUrl)
-  const fulfillment = fulfillmentMode === 'pickup_only' ? 'PICKUP ORDERS' : 'PICKUP  ·  DELIVERY'
+  const isBangla = language === 'bn'
+  const fulfillment = fulfillmentMode === 'pickup_only'
+    ? (isBangla ? 'শুধু পিকআপ' : 'PICKUP ORDERS')
+    : (isBangla ? 'পিকআপ  ·  ডেলিভারি' : 'PICKUP  ·  DELIVERY')
+  const taglineFirst = isBangla ? 'লাইনে না দাঁড়িয়ে' : 'Order without waiting'
+  const taglineSecond = isBangla ? 'অর্ডার করুন এখানে' : 'Order here'
+  const taglineFontSize = isBangla ? '30' : '24'
+  const scanLabel = isBangla ? 'স্টোর খুলতে স্ক্যান করুন' : 'SCAN TO OPEN STORE'
+  const browseLabel = isBangla ? 'মেনু দেখুন · দ্রুত অর্ডার করুন' : 'Browse the menu · Order in seconds'
   const nameFit = name.length > 23 ? ' textLength="325" lengthAdjust="spacingAndGlyphs"' : ''
   const urlFit = storeUrl.length > 60 ? ' textLength="420" lengthAdjust="spacingAndGlyphs"' : ''
 
@@ -132,11 +142,11 @@ function createCardSvg({ width, height, restaurantName, fulfillmentMode, storeUr
   <image href="${brandLogo}" x="132" y="48" width="18" height="18"/>
   <text x="155" y="62" fill="#b8d5c3" font-family="Arial,sans-serif" font-size="10" font-weight="700" letter-spacing="1">FOODWELL</text>
   <text x="132" y="104" fill="#fff" font-family="Nirmala UI,Noto Sans Bengali,Arial,sans-serif" font-size="25" font-weight="700"${nameFit}>${escapeXml(name)}</text>
-  <text x="250" y="207" fill="#155b42" font-family="Nirmala UI,Noto Sans Bengali,sans-serif" font-size="30" font-weight="700" text-anchor="middle">লাইনে না দাঁড়িয়ে</text>
-  <text x="250" y="247" fill="#155b42" font-family="Nirmala UI,Noto Sans Bengali,sans-serif" font-size="30" font-weight="700" text-anchor="middle">অর্ডার করুন এখানে</text>
+  <text x="250" y="207" fill="#155b42" font-family="Nirmala UI,Noto Sans Bengali,Arial,sans-serif" font-size="${taglineFontSize}" font-weight="700" text-anchor="middle">${escapeXml(taglineFirst)}</text>
+  <text x="250" y="247" fill="#155b42" font-family="Nirmala UI,Noto Sans Bengali,Arial,sans-serif" font-size="${taglineFontSize}" font-weight="700" text-anchor="middle">${escapeXml(taglineSecond)}</text>
   ${qrMarkup}
-  <text x="250" y="558" fill="#155b42" font-family="Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" letter-spacing=".4">SCAN TO OPEN STORE</text>
-  <text x="250" y="580" fill="#65736a" font-family="Arial,sans-serif" font-size="12" text-anchor="middle">Browse the menu · Order in seconds</text>
+  <text x="250" y="558" fill="#155b42" font-family="Nirmala UI,Noto Sans Bengali,Arial,sans-serif" font-size="14" font-weight="700" text-anchor="middle" letter-spacing=".4">${escapeXml(scanLabel)}</text>
+  <text x="250" y="580" fill="#65736a" font-family="Nirmala UI,Noto Sans Bengali,Arial,sans-serif" font-size="12" text-anchor="middle">${escapeXml(browseLabel)}</text>
   <text x="250" y="614" fill="#155b42" font-family="Arial,sans-serif" font-size="12" font-weight="700" text-anchor="middle" letter-spacing=".6">${fulfillment}</text>
   <text x="250" y="638" fill="#65736a" font-family="Arial,sans-serif" font-size="10" text-anchor="middle"${urlFit}>${url}</text>
 </svg>`

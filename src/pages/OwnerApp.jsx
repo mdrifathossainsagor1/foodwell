@@ -7,6 +7,7 @@ import {
 import BrandLogo from '../components/BrandLogo'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
+import { getLocale } from '../i18n'
 
 const ownerSections = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -18,9 +19,9 @@ const ownerSections = [
   { id: 'store', label: 'My store', icon: Store },
   { id: 'subscription', label: 'Subscription', icon: CreditCard },
 ]
-const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
-const displayDate = (date) => date ? new Date(date).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
-const displayDhakaTime = (date) => date ? new Date(date).toLocaleTimeString('en-BD', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : '—'
+const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
+const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+const displayDhakaTime = (date) => date ? new Date(date).toLocaleTimeString(getLocale(), { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : '—'
 const statusLabels = {
   pending: 'New request', confirmed: 'Confirmed', preparing: 'Preparing',
   ready: 'Ready for pickup', completed: 'Completed', cancelled: 'Cancelled',
@@ -424,7 +425,7 @@ export default function OwnerApp({ request, user, onLogout }) {
           : <section className="owner-page"><div className="empty-state">Full restaurant reports are loading…{error && <button className="secondary-button" onClick={() => loadReport()}>Try again</button>}</div></section>)}
         {section === 'menu' && (
           <section className="owner-page">
-            <div className="section-heading"><div><h2>Menu items</h2><p>{menu.length} of {restaurant.plan_max_products ? restaurant.plan_max_products : 'unlimited'} products · Daily view cap: {restaurant.plan_daily_view_limit ? restaurant.plan_daily_view_limit.toLocaleString('en-BD') : 'unlimited'}. Photos are uploaded from your device.</p></div><button className="primary-button" disabled={Boolean(restaurant.plan_max_products && menu.length >= restaurant.plan_max_products)} onClick={() => setMenuDraft({ name: '', category: '', price: '', description: '' })}><Plus size={16} /> Add menu item</button></div>
+            <div className="section-heading"><div><h2>Menu items</h2><p>{menu.length} of {restaurant.plan_max_products ? restaurant.plan_max_products : 'unlimited'} products · Daily view cap: {restaurant.plan_daily_view_limit ? restaurant.plan_daily_view_limit.toLocaleString(getLocale()) : 'unlimited'}. Photos are uploaded from your device.</p></div><button className="primary-button" disabled={Boolean(restaurant.plan_max_products && menu.length >= restaurant.plan_max_products)} onClick={() => setMenuDraft({ name: '', category: '', price: '', description: '' })}><Plus size={16} /> Add menu item</button></div>
             <div className="owner-menu-list">{menu.map((item) => <article className="owner-menu-row" key={item.id}><ImageThumb path={item.image_path} /><span className="menu-row-info"><strong>{item.name}</strong><small>{item.category} · {money(item.price)} · {item.is_available ? 'Available' : 'Hidden'}</small></span><button className="secondary-button small-button" onClick={() => setMenuDraft(item)}>Edit</button><button className="secondary-button small-button" onClick={() => updateAvailability(item)}>{item.is_available ? 'Hide' : 'Show'}</button><button className="icon-danger" aria-label={`Delete ${item.name}`} onClick={() => deleteMenuItem(item)}><Trash2 size={16} /></button></article>)}
               {!menu.length && <div className="empty-state">No menu items yet. Add your first product and upload its photo.</div>}
             </div>
@@ -455,7 +456,7 @@ function OwnerDashboard({ overview, orders, setSection }) {
       <div className="traffic-grid">
         <TrafficStat label="Store views today" value={overview.analytics?.viewsToday || 0} note="Resets at midnight Bangladesh time" />
         <TrafficStat label="Live visitors" value={overview.analytics?.liveVisitors || 0} note="Visitors active in the last minute" />
-        <TrafficStat label="Daily view limit" value={overview.analytics?.dailyViewLimit ? overview.analytics.dailyViewLimit.toLocaleString('en-BD') : 'Unlimited'} note={overview.analytics?.limitReached ? 'Store is currently blocked for new visits' : 'Set by the platform administrator'} limited={overview.analytics?.limitReached} />
+        <TrafficStat label="Daily view limit" value={overview.analytics?.dailyViewLimit ? overview.analytics.dailyViewLimit.toLocaleString(getLocale()) : 'Unlimited'} note={overview.analytics?.limitReached ? 'Store is currently blocked for new visits' : 'Set by the platform administrator'} limited={overview.analytics?.limitReached} />
       </div>
       <div className="section-heading"><div><h2>Latest orders</h2><p>Customer requests and counter sales</p></div><button className="secondary-button" onClick={() => setSection('orders')}>Manage orders</button></div>
       <OwnerOrders orders={orders.slice(0, 5)} compact />
@@ -582,7 +583,7 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
     ? Number(selectedPlan.monthly_price) - Number(restaurant.monthly_price || 0)
     : Number(selectedPlan?.monthly_price || 0)
   const amountDue = monthlyAmount * selectedMonths
-  const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.daily_view_limit ? `${plan.daily_view_limit.toLocaleString('en-BD')} daily views` : 'Unlimited views'}`
+  const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.daily_view_limit ? `${plan.daily_view_limit.toLocaleString(getLocale())} daily views` : 'Unlimited views'}`
   return (
     <section className="owner-page">
       <div className="section-heading"><div><h2>Monthly subscription</h2><p>Choose a plan. The platform administrator reviews requests and confirms payments manually.</p></div></div>

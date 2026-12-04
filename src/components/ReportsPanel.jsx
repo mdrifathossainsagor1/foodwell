@@ -1,8 +1,9 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { getLocale } from '../i18n'
 
-const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
-const displayDate = (date) => date ? new Date(date).toLocaleString('en-BD', { dateStyle: 'medium', timeStyle: 'short' }) : '—'
-const dayLabel = (date) => new Date(`${date}T00:00:00`).toLocaleDateString('en-BD', { day: 'numeric', month: 'short' })
+const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
+const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+const dayLabel = (date) => new Date(`${date}T00:00:00`).toLocaleDateString(getLocale(), { day: 'numeric', month: 'short' })
 const statusLabel = (status) => status.replaceAll('_', ' ')
 const statusClass = (status) => `report-status ${status.replaceAll('_', '-')}`
 

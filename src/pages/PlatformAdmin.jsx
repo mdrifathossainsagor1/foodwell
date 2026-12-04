@@ -7,9 +7,10 @@ import BrandLogo from '../components/BrandLogo'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
+import { getLocale } from '../i18n'
 
-const money = (amount) => `৳${Number(amount || 0).toLocaleString('en-BD')}`
-const displayDate = (date) => date ? new Date(date).toLocaleString('en-BD', { dateStyle: 'medium' }) : '—'
+const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
+const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium' }) : '—'
 
 export default function PlatformAdmin({ request, user, onLogout, cloudflareRuntime }) {
   const [section, setSection] = useState('overview')
@@ -467,7 +468,7 @@ function OrderRetentionManagement({ data, loading, busy, onDelete, onPurge, onRe
         Orders older than 30 days are automatically purged hourly. Deletion permanently removes order records, their items, and attached payment proofs. Customer accounts and all restaurant, subscription, referral, and commission records are retained.
       </div>
       <div className="section-heading order-retention-heading">
-        <div><h2>{Number(data.count).toLocaleString('en-BD')} expired order{Number(data.count) === 1 ? '' : 's'}</h2><p>Eligible for permanent deletion since before {displayDate(data.cutoff)}.</p></div>
+        <div><h2>{Number(data.count).toLocaleString(getLocale())} expired order{Number(data.count) === 1 ? '' : 's'}</h2><p>Eligible for permanent deletion since before {displayDate(data.cutoff)}.</p></div>
         <button className="text-danger" disabled={busy || loading || !data.count} onClick={onPurge}><Trash2 size={14} /> Delete all expired orders</button>
       </div>
       {data.orders.length ? <div className="expired-order-list">
@@ -481,7 +482,7 @@ function OrderRetentionManagement({ data, loading, busy, onDelete, onPurge, onRe
             <button className="text-danger small-button" disabled={busy || loading} onClick={() => onDelete(order)}><Trash2 size={13} /> Delete permanently</button>
           </article>
         ))}
-        {data.hasMore && <p className="expired-order-more">Showing the 100 oldest records. “Delete all expired orders” applies to all {Number(data.count).toLocaleString('en-BD')} eligible records.</p>}
+        {data.hasMore && <p className="expired-order-more">Showing the 100 oldest records. “Delete all expired orders” applies to all {Number(data.count).toLocaleString(getLocale())} eligible records.</p>}
       </div> : <div className="empty-state">No order history is older than 30 days.</div>}
     </section>
   )
@@ -621,7 +622,7 @@ function RestaurantTable({ restaurants, review, openOrders, busy, compact = fals
             <span><b>Free trial</b>{restaurant.trial_started_at ? `Used · ${displayDate(restaurant.trial_started_at)}` : restaurant.plan_trial_days ? `${restaurant.plan_trial_days} days available` : 'Not used'}</span>
             <span><b>Orders / sales</b>{restaurant.order_count} orders · {money(restaurant.revenue)}</span>
             <span><b>Traffic today</b>{restaurant.views_today || 0} views · {restaurant.live_visitors || 0} live</span>
-            <span><b>Plan quotas</b>{restaurant.max_products ? `${restaurant.menu_count}/${restaurant.max_products} products` : `${restaurant.menu_count} products · Unlimited`} · {restaurant.daily_view_limit ? `${restaurant.daily_view_limit.toLocaleString('en-BD')} daily views` : 'Unlimited views'}{restaurant.view_limit_reached ? ' · View cap reached' : ''}</span>
+            <span><b>Plan quotas</b>{restaurant.max_products ? `${restaurant.menu_count}/${restaurant.max_products} products` : `${restaurant.menu_count} products · Unlimited`} · {restaurant.daily_view_limit ? `${restaurant.daily_view_limit.toLocaleString(getLocale())} daily views` : 'Unlimited views'}{restaurant.view_limit_reached ? ' · View cap reached' : ''}</span>
             <span><b>Fulfillment</b>{restaurant.fulfillment_mode === 'pickup_only' ? 'Pickup only' : 'Pickup and delivery'}</span>
             <span><b>Customer prepayment</b>{restaurant.prepayment_required ? 'Required before online order' : 'Not required'}</span>
             <span><b>Tax rate / account</b>{restaurant.tax_rate}% · {restaurant.is_active ? 'Enabled' : 'Disabled'}</span>
