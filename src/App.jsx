@@ -6,6 +6,8 @@ import AuthPage from './pages/AuthPage'
 import OwnerApp from './pages/OwnerApp'
 import PlatformAdmin from './pages/PlatformAdmin'
 import Storefront from './pages/Storefront'
+import LandingPage from './pages/LandingPage'
+import StaffPortal from './pages/StaffPortal'
 import { getSavedLanguage, observeDocumentTranslations, saveLanguage, translateDocument } from './i18n'
 import './App.css'
 
@@ -100,8 +102,9 @@ function App() {
           <Route path="/store/:slug" element={<Storefront request={request} />} />
           <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" />} />
           <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="signup" />} />
+          <Route path="/staff" element={<StaffPortal request={request} setCsrfToken={setCsrfToken} />} />
           <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
-          <Route path="/" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" />} />
+          <Route path="/" element={user ? <HomeRedirect user={user} /> : <LandingPage request={request} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </>

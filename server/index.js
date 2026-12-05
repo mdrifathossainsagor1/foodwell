@@ -160,12 +160,6 @@ function cleanPlanLimit(value, field) {
   return limit
 }
 
-function cleanTrialDays(value) {
-  const days = cleanPlanLimit(value, 'Free trial duration')
-  if (days > 365) throw httpError(400, 'Free trial duration must be from 0 to 365 days.')
-  return days
-}
-
 function normalizePhone(value, { required = true } = {}) {
   const phone = cleanText(value, 'Phone number', 40, { required })
   if (!phone) return ''
@@ -235,11 +229,36 @@ function requirePlatformAdmin(req, res, next) {
   return next()
 }
 
+function authenticateStaff(req, res, next) {
+  const staffId = req.session.staffId
+  if (!staffId) return res.status(401).json({ error: 'Staff sign-in is required.' })
+  const staff = db.prepare(`SELECT id,restaurant_id,branch_id,full_name,phone,role
+    FROM restaurant_staff WHERE id=? AND is_active=1`).get(staffId)
+  if (!staff) {
+    delete req.session.staffId
+    return res.status(401).json({ error: 'This staff account is no longer active.' })
+  }
+  req.staff = staff
+  return next()
+}
+
 async function establishSession(req, user) {
   await new Promise((resolve, reject) => {
     req.session.regenerate((error) => error ? reject(error) : resolve())
   })
   req.session.userId = user.id
+  req.session.csrfToken = crypto.randomBytes(32).toString('hex')
+  await new Promise((resolve, reject) => {
+    req.session.save((error) => error ? reject(error) : resolve())
+  })
+  return req.session.csrfToken
+}
+
+async function establishStaffSession(req, staff) {
+  await new Promise((resolve, reject) => {
+    req.session.regenerate((error) => error ? reject(error) : resolve())
+  })
+  req.session.staffId = staff.id
   req.session.csrfToken = crypto.randomBytes(32).toString('hex')
   await new Promise((resolve, reject) => {
     req.session.save((error) => error ? reject(error) : resolve())
@@ -285,6 +304,33 @@ async function removePaymentProof(imagePath) {
   }
 }
 
+async function removeRestaurantMedia(publicPaths, privatePaths) {
+  const files = [
+    ...publicPaths.filter(Boolean).map((imagePath) => ({
+      imagePath,
+      directory: uploadDirectory,
+      validPath: /^\/uploads\/[\da-f-]{36}\.(?:png|jpg|webp)$/i.test(imagePath),
+    })),
+    ...privatePaths.filter(Boolean).map((imagePath) => ({
+      imagePath,
+      directory: paymentProofDirectory,
+      validPath: /^[\da-f-]{36}\.(?:png|jpg|webp)$/i.test(imagePath),
+    })),
+  ]
+  if (files.some((file) => !file.validPath)) {
+    throw new Error('Restaurant media contains an invalid stored file path.')
+  }
+  for (let index = 0; index < files.length; index += 50) {
+    await Promise.all(files.slice(index, index + 50).map(async ({ imagePath, directory }) => {
+      try {
+        await fs.promises.unlink(path.join(directory, path.basename(imagePath)))
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }))
+  }
+}
+
 async function purgeExpiredOrders(cutoff = getOrderRetentionCutoff()) {
   let deleted = 0
   while (true) {
@@ -305,7 +351,8 @@ function getRestaurant(restaurantId) {
   const restaurant = db.prepare(`
     SELECT r.*, p.name AS plan_name, p.monthly_price, p.currency,
       COALESCE(p.max_products, 0) AS plan_max_products,
-      COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit
+      COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
+      COALESCE(p.monthly_order_limit, 0) AS plan_monthly_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id
     WHERE r.id = ?
   `).get(restaurantId)
@@ -319,7 +366,8 @@ function getRestaurant(restaurantId) {
 function findAvailableStore(slug) {
   return db.prepare(`
     SELECT r.*, COALESCE(p.max_products, 0) AS plan_max_products,
-      COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit
+      COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
+      COALESCE(p.monthly_order_limit, 0) AS plan_monthly_order_limit
     FROM restaurants r
     LEFT JOIN plans p ON p.id = r.plan_id
     WHERE r.slug = ? COLLATE NOCASE AND r.is_active = 1 AND r.subscription_status = 'active'
@@ -338,9 +386,28 @@ function getDhakaDate(date = new Date()) {
   return `${part('year')}-${part('month')}-${part('day')}`
 }
 
+function getDhakaMonth(date = new Date()) {
+  return getDhakaDate(date).slice(0, 7)
+}
+
+function getMonthlyOrderUsage(restaurantId, planMonthlyOrderLimit = 0) {
+  const usageMonth = getDhakaMonth()
+  const cachedUsage = db.prepare(`SELECT order_count FROM restaurant_monthly_order_usage
+    WHERE restaurant_id = ? AND usage_month = ?`).get(restaurantId, usageMonth)
+  const ordersThisMonth = cachedUsage?.order_count ?? db.prepare(`SELECT COUNT(*) AS count FROM orders
+    WHERE restaurant_id = ? AND order_day LIKE ?`).get(restaurantId, `${usageMonth}%`).count
+  const monthlyOrderLimit = Number(planMonthlyOrderLimit) || 0
+  return {
+    usageMonth,
+    ordersThisMonth,
+    monthlyOrderLimit,
+    orderLimitReached: monthlyOrderLimit > 0 && ordersThisMonth >= monthlyOrderLimit,
+  }
+}
+
 function getStoreAnalytics(restaurantId) {
   const restaurant = db.prepare(`
-    SELECT COALESCE(p.daily_view_limit, 0) AS daily_view_limit
+    SELECT COALESCE(p.monthly_order_limit, 0) AS monthly_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id WHERE r.id = ?
   `).get(restaurantId)
   const viewDate = getDhakaDate()
@@ -348,37 +415,41 @@ function getStoreAnalytics(restaurantId) {
     .get(restaurantId, viewDate)?.view_count || 0
   const liveVisitors = db.prepare('SELECT COUNT(*) AS count FROM store_live_visitors WHERE restaurant_id = ? AND last_seen_at >= ?')
     .get(restaurantId, Date.now() - 60 * 1000).count
-  const dailyViewLimit = restaurant?.daily_view_limit || 0
+  const orderUsage = getMonthlyOrderUsage(restaurantId, restaurant?.monthly_order_limit)
   return {
     viewDate,
     viewsToday,
     liveVisitors,
-    dailyViewLimit,
-    limitReached: dailyViewLimit > 0 && viewsToday >= dailyViewLimit,
+    dailyViewLimit: 0,
+    limitReached: false,
+    ...orderUsage,
   }
 }
 
 function getPlatformTraffic() {
   const viewDate = getDhakaDate()
+  const usageMonth = getDhakaMonth()
   const stores = db.prepare(`
-    SELECT r.id, COALESCE(p.daily_view_limit, 0) AS dailyViewLimit,
+    SELECT r.id, COALESCE(p.monthly_order_limit, 0) AS monthlyOrderLimit,
       COALESCE(v.view_count, 0) AS viewsToday,
+      (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id = r.id AND o.order_day LIKE ?) AS ordersThisMonth,
       (SELECT COUNT(*) FROM store_live_visitors lv
         WHERE lv.restaurant_id = r.id AND lv.last_seen_at >= ?) AS liveVisitors
     FROM restaurants r
     LEFT JOIN plans p ON p.id = r.plan_id
     LEFT JOIN store_daily_views v ON v.restaurant_id = r.id AND v.view_date = ?
-  `).all(Date.now() - 60 * 1000, viewDate)
+  `).all(`${usageMonth}%`, Date.now() - 60 * 1000, viewDate)
   return {
     viewsToday: stores.reduce((total, store) => total + store.viewsToday, 0),
     liveVisitors: stores.reduce((total, store) => total + store.liveVisitors, 0),
-    storesAtLimit: stores.filter((store) => store.dailyViewLimit > 0 && store.viewsToday >= store.dailyViewLimit).length,
+    storesAtOrderLimit: stores.filter((store) => store.monthlyOrderLimit > 0 && store.ordersThisMonth >= store.monthlyOrderLimit).length,
     stores: stores.map((store) => ({
       id: store.id,
       viewsToday: store.viewsToday,
       liveVisitors: store.liveVisitors,
-      dailyViewLimit: store.dailyViewLimit,
-      limitReached: store.dailyViewLimit > 0 && store.viewsToday >= store.dailyViewLimit,
+      ordersThisMonth: store.ordersThisMonth,
+      monthlyOrderLimit: store.monthlyOrderLimit,
+      orderLimitReached: store.monthlyOrderLimit > 0 && store.ordersThisMonth >= store.monthlyOrderLimit,
     })),
   }
 }
@@ -406,15 +477,88 @@ function isSubscriptionActive(restaurant) {
     && (!restaurant.subscription_expires_at || restaurant.subscription_expires_at > new Date().toISOString()))
 }
 
-function getOrderList(restaurantId) {
+function getOrderList(restaurantId, branchId = null) {
+  const query = branchId
+    ? `SELECT o.*,b.name AS branch_name,t.table_number AS table_number
+      FROM orders o LEFT JOIN restaurant_branches b ON b.id=o.branch_id
+      LEFT JOIN dining_tables t ON t.id=o.table_id
+      WHERE o.restaurant_id=? AND o.branch_id=? ORDER BY o.created_at DESC LIMIT 300`
+    : `SELECT o.*,b.name AS branch_name,t.table_number AS table_number
+      FROM orders o LEFT JOIN restaurant_branches b ON b.id=o.branch_id
+      LEFT JOIN dining_tables t ON t.id=o.table_id
+      WHERE o.restaurant_id=? ORDER BY o.created_at DESC LIMIT 300`
   const orders = db.prepare(`
-    SELECT * FROM orders WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 300
-  `).all(restaurantId)
-  const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?')
-  return orders.map((order) => ({
-    ...order,
-    items: items.all(order.id),
-  }))
+    ${query}
+  `).all(...(branchId ? [restaurantId, branchId] : [restaurantId]))
+  if (!orders.length) return []
+  const itemRows = db.prepare(`SELECT * FROM order_items
+    WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY item_name`)
+    .all(...orders.map((order) => order.id))
+  const itemsByOrder = new Map()
+  for (const item of itemRows) {
+    const items = itemsByOrder.get(item.order_id) || []
+    items.push(item)
+    itemsByOrder.set(item.order_id, items)
+  }
+  return orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
+}
+
+function getRestaurantReviewReport(restaurantId) {
+  const summary = db.prepare(`SELECT
+    (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=?) AS review_count,
+    (SELECT ROUND(AVG(service_rating),2) FROM store_reviews WHERE restaurant_id=?) AS service_average,
+    (SELECT ROUND(AVG(rating),2) FROM (
+      SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=?
+      UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=?
+    )) AS average_rating,
+    (SELECT COUNT(*) FROM (
+      SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=?
+      UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=?
+    )) AS rating_count`)
+    .get(restaurantId, restaurantId, restaurantId, restaurantId, restaurantId, restaurantId)
+  const products = db.prepare(`SELECT product_id,product_name,ROUND(AVG(rating),2) AS average_rating,
+    COUNT(*) AS rating_count FROM product_reviews WHERE restaurant_id=?
+    GROUP BY product_id,product_name ORDER BY average_rating DESC,product_name`).all(restaurantId)
+  const reviews = db.prepare(`SELECT sr.id,sr.service_rating,sr.note,sr.created_at,
+    c.full_name AS customer_name,c.phone AS customer_phone
+    FROM store_reviews sr JOIN customers c ON c.id=sr.customer_id
+    WHERE sr.restaurant_id=? ORDER BY sr.created_at DESC LIMIT 100`).all(restaurantId)
+  const productReviews = reviews.length
+    ? db.prepare(`SELECT review_id,product_name,rating FROM product_reviews
+      WHERE review_id IN (${reviews.map(() => '?').join(',')}) ORDER BY product_name`)
+      .all(...reviews.map((review) => review.id))
+    : []
+  const productsByReview = new Map()
+  for (const product of productReviews) {
+    const list = productsByReview.get(product.review_id) || []
+    list.push({ name: product.product_name, rating: product.rating })
+    productsByReview.set(product.review_id, list)
+  }
+  return {
+    summary,
+    products,
+    reviews: reviews.map((review) => ({ ...review, products: productsByReview.get(review.id) || [] })),
+  }
+}
+
+function getBranchManagementData(restaurantId) {
+  const monthPattern = `${getDhakaMonth()}%`
+  const branches = db.prepare(`SELECT b.*,
+    (SELECT COUNT(*) FROM orders o WHERE o.branch_id=b.id AND o.order_day LIKE ?) AS orders_this_month,
+    (SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.branch_id=b.id
+      AND o.order_day LIKE ? AND o.payment_status='paid' AND o.status!='cancelled') AS sales_this_month,
+    (SELECT COUNT(*) FROM dining_tables t WHERE t.branch_id=b.id AND t.is_active=1) AS active_tables,
+    (SELECT COUNT(*) FROM restaurant_staff s WHERE s.branch_id=b.id AND s.is_active=1) AS active_staff
+    FROM restaurant_branches b WHERE b.restaurant_id=? ORDER BY b.is_primary DESC,b.name`)
+    .all(monthPattern, monthPattern, restaurantId)
+  const tables = db.prepare(`SELECT t.*,b.name AS branch_name,
+    (SELECT COUNT(*) FROM orders o WHERE o.table_id=t.id AND o.status NOT IN ('completed','cancelled')) AS active_orders
+    FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+    WHERE t.restaurant_id=? ORDER BY b.is_primary DESC,b.name,t.table_number`).all(restaurantId)
+  const staff = db.prepare(`SELECT s.id,s.branch_id,s.full_name,s.phone,s.role,s.is_active,s.created_at,b.name AS branch_name
+    FROM restaurant_staff s JOIN restaurant_branches b ON b.id=s.branch_id
+    WHERE s.restaurant_id=? ORDER BY s.created_at DESC`).all(restaurantId)
+  return { branches, tables, staff }
 }
 
 function getReportRange(query) {
@@ -657,9 +801,24 @@ function createOrder(restaurant, input, source, customerId = null) {
   const phone = cleanText(input.customerPhone || '', 'Phone number', 40, { required: source === 'store' })
   const fulfillment = input.fulfillmentType
   const validFulfillment = source === 'store'
-    ? (restaurant.fulfillment_mode === 'pickup_only' ? ['pickup'].includes(fulfillment) : ['delivery', 'pickup'].includes(fulfillment))
+    ? (restaurant.fulfillment_mode === 'pickup_only' ? fulfillment === 'pickup' : ['delivery', 'pickup', 'dine_in'].includes(fulfillment))
     : ['delivery', 'pickup', 'dine_in'].includes(fulfillment)
   if (!validFulfillment) throw httpError(400, 'Choose a valid order type.')
+  const requestedBranchId = cleanText(input.branchId || '', 'Branch', 80)
+  const branch = requestedBranchId
+    ? db.prepare('SELECT id FROM restaurant_branches WHERE id = ? AND restaurant_id = ? AND is_active = 1')
+      .get(requestedBranchId, restaurant.id)
+    : db.prepare('SELECT id FROM restaurant_branches WHERE restaurant_id = ? AND is_primary = 1 AND is_active = 1')
+      .get(restaurant.id)
+  if (!branch) throw httpError(400, 'Choose an active restaurant branch.')
+  const requestedTableId = cleanText(input.tableId || '', 'Dining table', 80)
+  const table = requestedTableId
+    ? db.prepare('SELECT id FROM dining_tables WHERE id = ? AND restaurant_id = ? AND branch_id = ? AND is_active = 1')
+      .get(requestedTableId, restaurant.id, branch.id)
+    : null
+  if (requestedTableId && !table) throw httpError(400, 'Choose an active table at the selected branch.')
+  if (fulfillment === 'dine_in' && !table) throw httpError(400, 'Choose a dining table for dine-in orders.')
+  if (fulfillment !== 'dine_in' && requestedTableId) throw httpError(400, 'Tables can only be selected for dine-in orders.')
   const address = cleanText(input.deliveryAddress || '', 'Delivery address', 500, {
     required: source === 'store' && fulfillment === 'delivery',
   })
@@ -700,11 +859,11 @@ function createOrder(restaurant, input, source, customerId = null) {
   const insertOrder = db.prepare(`
     INSERT INTO orders (
       id, restaurant_id, order_number, source, customer_name, customer_phone,
-      customer_id, delivery_address, fulfillment_type, notes, status, payment_status, payment_method,
+      customer_id, branch_id, table_id, delivery_address, fulfillment_type, notes, status, payment_status, payment_method,
       preparation_time_minutes, estimated_ready_at,
       payment_reference, payment_proof_path, payment_sender_number, payment_receiver_number, requires_prepayment,
       order_day, daily_serial, subtotal, tax, total, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
   const insertPaymentTransaction = db.prepare(`INSERT INTO store_order_payment_transactions
     (restaurant_id,transaction_id,order_id,created_at) VALUES (?,?,?,?)`)
@@ -721,12 +880,20 @@ function createOrder(restaurant, input, source, customerId = null) {
     VALUES (?, ?, ?, ?, ?, ?)
   `)
   const transaction = db.transaction(() => {
+    const usageMonth = getDhakaMonth(created)
+    const ordersThisMonth = db.prepare(`SELECT order_count FROM restaurant_monthly_order_usage
+      WHERE restaurant_id = ? AND usage_month = ?`).get(restaurant.id, usageMonth)?.order_count
+      ?? db.prepare(`SELECT COUNT(*) AS count FROM orders
+        WHERE restaurant_id = ? AND order_day LIKE ?`).get(restaurant.id, `${usageMonth}%`).count
+    if (restaurant.plan_monthly_order_limit > 0 && ordersThisMonth >= restaurant.plan_monthly_order_limit) {
+      throw httpError(429, 'This store has reached its monthly order limit. Please check back next month or contact the restaurant.')
+    }
     const nextNumber = getNextOrderNumber.get(restaurant.id).next_number
     const previousSerial = getDailySequence.get(restaurant.id, orderDay)?.last_serial
     const dailySerial = previousSerial === undefined ? 0 : previousSerial + 1
     saveDailySequence.run(restaurant.id, orderDay, dailySerial)
     insertOrder.run(
-      orderId, restaurant.id, nextNumber, source, name, phone, customerId, address,
+      orderId, restaurant.id, nextNumber, source, name, phone, customerId, branch.id, table?.id || null, address,
       fulfillment, notes, status, paymentStatus, paymentMethod,
       preparationTimeMinutes, '', paymentReference,
       paymentProofPath,
@@ -738,6 +905,10 @@ function createOrder(restaurant, input, source, customerId = null) {
     for (const item of items) {
       insertItem.run(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity)
     }
+    db.prepare(`INSERT INTO restaurant_monthly_order_usage (restaurant_id,usage_month,order_count)
+      VALUES (?,?,1) ON CONFLICT (restaurant_id,usage_month)
+      DO UPDATE SET order_count=restaurant_monthly_order_usage.order_count+1`)
+      .run(restaurant.id, usageMonth)
     return { nextNumber, dailySerial }
   })
   let orderSequence
@@ -767,6 +938,8 @@ function createOrder(restaurant, input, source, customerId = null) {
     preparation_time_minutes: preparationTimeMinutes,
     estimated_ready_at: '',
     fulfillment_type: fulfillment,
+    branch_id: branch.id,
+    table_id: table?.id || null,
     subtotal,
     tax,
     total,
@@ -778,6 +951,11 @@ function createOrder(restaurant, input, source, customerId = null) {
 }
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }))
+app.get('/api/public/plans', (_req, res) => {
+  const plans = db.prepare(`SELECT id,name,description,monthly_price,max_products,monthly_order_limit
+    FROM plans WHERE is_active=1 ORDER BY monthly_price,name`).all()
+  res.json({ plans })
+})
 
 app.get('/api/auth/csrf', (req, res) => {
   if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(32).toString('hex')
@@ -823,6 +1001,8 @@ app.post('/api/auth/admin/bootstrap', authLimiter, async (req, res) => {
 })
 
 app.post('/api/auth/signup', authLimiter, async (req, res) => {
+  const freePlan = db.prepare("SELECT id FROM plans WHERE id='free' AND is_active=1 AND monthly_price=0").get()
+  if (!freePlan) throw httpError(503, 'Restaurant signup is temporarily unavailable because the Free plan is not published.')
   const fullName = cleanText(req.body.fullName, 'Full name', 100, { required: true })
   const restaurantName = cleanText(req.body.restaurantName, 'Restaurant name', 100, { required: true })
   const email = cleanText(req.body.email, 'Email', 254, { required: true }).toLowerCase()
@@ -853,9 +1033,14 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
       VALUES (?, ?, ?, ?, 'owner', NULL, ?)
     `).run(userId, email, fullName, passwordHash, createdAt)
     db.prepare(`
-      INSERT INTO restaurants (id, owner_user_id, name, slug, phone, address, created_at, subscription_requested_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO restaurants
+        (id, owner_user_id, name, slug, phone, address, plan_id, is_active, subscription_status,
+         subscription_started_at, subscription_expires_at, created_at, subscription_requested_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'free', 1, 'active', ?, NULL, ?, NULL)
     `).run(restaurantId, userId, restaurantName, slug, phone, address, createdAt, createdAt)
+    db.prepare(`INSERT INTO restaurant_branches
+      (id,restaurant_id,name,code,is_primary,is_active,created_at)
+      VALUES (?,?,'Main branch','main',1,1,?)`).run(crypto.randomUUID(), restaurantId, createdAt)
     if (referral) {
       db.prepare(`INSERT INTO restaurant_referrals (restaurant_id, referral_code_id, commission_per_month, created_at)
         VALUES (?, ?, ?, ?)`).run(restaurantId, referral.id, referral.monthly_commission, createdAt)
@@ -895,6 +1080,66 @@ app.post('/api/auth/logout', authenticate, (req, res, next) => {
   })
 })
 
+app.post('/api/staff/login', authLimiter, async (req, res) => {
+  const slug = cleanText(req.body.store, 'Store address', 50, { required: true }).toLowerCase()
+  const phone = normalizePhone(req.body.phone)
+  const pin = cleanText(req.body.pin, 'Staff PIN', 12, { required: true })
+  const staff = db.prepare(`SELECT s.*,r.slug FROM restaurant_staff s
+    JOIN restaurants r ON r.id=s.restaurant_id
+    WHERE r.slug=? COLLATE NOCASE AND s.phone=? AND s.is_active=1`).get(slug, phone)
+  if (!staff || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, staff.pin_hash))) {
+    throw httpError(401, 'Store, phone number, or staff PIN is incorrect.')
+  }
+  const csrfToken = await establishStaffSession(req, staff)
+  res.json({
+    staff: { id: staff.id, name: staff.full_name, phone: staff.phone, role: staff.role, branchId: staff.branch_id },
+    csrfToken,
+  })
+})
+
+app.get('/api/staff/me', authenticateStaff, (req, res) => {
+  res.json({ staff: req.staff })
+})
+
+app.post('/api/staff/logout', authenticateStaff, (req, res, next) => {
+  req.session.destroy((error) => {
+    if (error) return next(error)
+    res.clearCookie('restaurant.sid', { httpOnly: true, sameSite: 'lax', secure: isProduction })
+    res.status(204).end()
+  })
+})
+
+app.get('/api/staff/orders', authenticateStaff, (req, res) => {
+  res.json({ orders: getOrderList(req.staff.restaurant_id, req.staff.branch_id) })
+})
+
+app.post('/api/staff/orders', authenticateStaff, (req, res) => {
+  if (!['manager', 'cashier'].includes(req.staff.role)) throw httpError(403, 'This staff role cannot create counter orders.')
+  const restaurant = getRestaurant(req.staff.restaurant_id)
+  if (!isSubscriptionActive(restaurant)) throw httpError(403, 'An active subscription is required to create orders.')
+  const order = createOrder(restaurant, { ...req.body, branchId: req.staff.branch_id }, 'pos')
+  res.status(201).json({ order })
+})
+
+app.patch('/api/staff/orders/:id', authenticateStaff, (req, res) => {
+  const order = db.prepare('SELECT * FROM orders WHERE id=? AND restaurant_id=? AND branch_id=?')
+    .get(req.params.id, req.staff.restaurant_id, req.staff.branch_id)
+  if (!order) throw httpError(404, 'Order not found.')
+  const nextStatus = cleanText(req.body.status, 'Order status', 20, { required: true })
+  const roleStatuses = req.staff.role === 'kitchen'
+    ? { preparing: ['ready'], ready: ['completed'] }
+    : req.staff.role === 'manager'
+      ? { pending: ['confirmed', 'cancelled'], confirmed: ['preparing', 'cancelled'], preparing: ['ready', 'cancelled'], ready: ['completed', 'cancelled'] }
+      : {}
+  if (!roleStatuses[order.status]?.includes(nextStatus)) throw httpError(403, 'This staff role cannot make that order status change.')
+  const estimatedReadyAt = nextStatus === 'preparing'
+    ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60_000).toISOString()
+    : order.estimated_ready_at
+  db.prepare('UPDATE orders SET status=?,estimated_ready_at=? WHERE id=? AND restaurant_id=? AND branch_id=?')
+    .run(nextStatus, estimatedReadyAt, order.id, req.staff.restaurant_id, req.staff.branch_id)
+  res.json({ order: db.prepare('SELECT * FROM orders WHERE id=?').get(order.id) })
+})
+
 app.get('/api/owner/overview', authenticate, requireOwner, (req, res) => {
   const restaurant = getRestaurant(req.restaurantId)
   const summary = db.prepare(`
@@ -909,6 +1154,7 @@ app.get('/api/owner/overview', authenticate, requireOwner, (req, res) => {
     menuCount: db.prepare('SELECT COUNT(*) AS count FROM menu_items WHERE restaurant_id = ?').get(req.restaurantId).count,
     publicStorePath: `/store/${restaurant.slug}`,
     analytics: getStoreAnalytics(req.restaurantId),
+    orderUsage: getMonthlyOrderUsage(req.restaurantId, restaurant.plan_monthly_order_limit),
   })
 })
 
@@ -928,6 +1174,133 @@ app.get('/api/owner/restaurant', authenticate, requireOwner, (req, res) => {
   res.json({ restaurant: getRestaurant(req.restaurantId) })
 })
 
+app.get('/api/owner/branches', authenticate, requireOwner, (req, res) => {
+  res.json(getBranchManagementData(req.restaurantId))
+})
+
+app.post('/api/owner/branches', authenticate, requireOwner, (req, res) => {
+  const name = cleanText(req.body.name, 'Branch name', 80, { required: true })
+  const codeInput = cleanText(req.body.code, 'Branch code', 32, { required: true }).toLowerCase()
+  const code = createSlug(codeInput)
+  if (!code || code !== codeInput) throw httpError(400, 'Branch code must use lowercase letters, numbers, and hyphens.')
+  const address = cleanText(req.body.address || '', 'Branch address', 500)
+  const phone = cleanText(req.body.phone || '', 'Branch phone', 40)
+  const id = crypto.randomUUID()
+  try {
+    db.prepare(`INSERT INTO restaurant_branches (id,restaurant_id,name,code,address,phone,created_at)
+      VALUES (?,?,?,?,?,?,?)`).run(id, req.restaurantId, name, code, address, phone, new Date().toISOString())
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That branch code is already in use.')
+    throw error
+  }
+  res.status(201).json({ branch: db.prepare('SELECT * FROM restaurant_branches WHERE id=?').get(id) })
+})
+
+app.patch('/api/owner/branches/:id', authenticate, requireOwner, (req, res) => {
+  const branch = db.prepare('SELECT * FROM restaurant_branches WHERE id=? AND restaurant_id=?')
+    .get(req.params.id, req.restaurantId)
+  if (!branch) throw httpError(404, 'Restaurant branch not found.')
+  const name = cleanText(req.body.name, 'Branch name', 80, { required: true })
+  const address = cleanText(req.body.address || '', 'Branch address', 500)
+  const phone = cleanText(req.body.phone || '', 'Branch phone', 40)
+  if (req.body.isActive !== undefined && ![true, false, 0, 1, 'true', 'false'].includes(req.body.isActive)) {
+    throw httpError(400, 'Choose whether this branch is active.')
+  }
+  const isActive = req.body.isActive === undefined || [true, 1, 'true'].includes(req.body.isActive) ? 1 : 0
+  if (branch.is_primary && !isActive) throw httpError(409, 'The main branch must remain active.')
+  db.prepare('UPDATE restaurant_branches SET name=?,address=?,phone=?,is_active=? WHERE id=? AND restaurant_id=?')
+    .run(name, address, phone, isActive, branch.id, req.restaurantId)
+  res.json({ branch: db.prepare('SELECT * FROM restaurant_branches WHERE id=?').get(branch.id) })
+})
+
+app.post('/api/owner/branches/:branchId/tables', authenticate, requireOwner, (req, res) => {
+  const branch = db.prepare('SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1')
+    .get(req.params.branchId, req.restaurantId)
+  if (!branch) throw httpError(404, 'Restaurant branch not found.')
+  const tableNumber = cleanText(req.body.tableNumber, 'Table number', 20, { required: true })
+  const name = cleanText(req.body.name || '', 'Table name', 50)
+  const capacity = Number(req.body.capacity ?? 2)
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100) throw httpError(400, 'Table capacity must be between 1 and 100.')
+  const id = crypto.randomUUID()
+  const qrToken = crypto.randomUUID()
+  try {
+    db.prepare(`INSERT INTO dining_tables
+      (id,restaurant_id,branch_id,table_number,name,capacity,qr_token,created_at)
+      VALUES (?,?,?,?,?,?,?,?)`).run(id, req.restaurantId, branch.id, tableNumber, name, capacity, qrToken, new Date().toISOString())
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That table number already exists at this branch.')
+    throw error
+  }
+  res.status(201).json({ table: db.prepare('SELECT * FROM dining_tables WHERE id=?').get(id) })
+})
+
+app.patch('/api/owner/tables/:id', authenticate, requireOwner, (req, res) => {
+  const table = db.prepare('SELECT * FROM dining_tables WHERE id=? AND restaurant_id=?')
+    .get(req.params.id, req.restaurantId)
+  if (!table) throw httpError(404, 'Dining table not found.')
+  const tableNumber = cleanText(req.body.tableNumber, 'Table number', 20, { required: true })
+  const name = cleanText(req.body.name || '', 'Table name', 50)
+  const capacity = Number(req.body.capacity ?? table.capacity)
+  const isActive = req.body.isActive === false || req.body.isActive === 'false' ? 0 : 1
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100) throw httpError(400, 'Table capacity must be between 1 and 100.')
+  if (!isActive && db.prepare(`SELECT 1 FROM orders WHERE table_id=? AND status NOT IN ('completed','cancelled') LIMIT 1`).get(table.id)) {
+    throw httpError(409, 'Complete or cancel active table orders before disabling this table.')
+  }
+  try {
+    db.prepare('UPDATE dining_tables SET table_number=?,name=?,capacity=?,is_active=? WHERE id=? AND restaurant_id=?')
+      .run(tableNumber, name, capacity, isActive, table.id, req.restaurantId)
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That table number already exists at this branch.')
+    throw error
+  }
+  res.json({ table: db.prepare('SELECT * FROM dining_tables WHERE id=?').get(table.id) })
+})
+
+app.get('/api/owner/staff', authenticate, requireOwner, (req, res) => {
+  res.json({ staff: getBranchManagementData(req.restaurantId).staff })
+})
+
+app.post('/api/owner/staff', authenticate, requireOwner, async (req, res) => {
+  const name = cleanText(req.body.name, 'Staff name', 100, { required: true })
+  const phone = normalizePhone(req.body.phone)
+  const pin = cleanText(req.body.pin, 'Staff PIN', 12, { required: true })
+  if (!/^\d{6,12}$/.test(pin)) throw httpError(400, 'Staff PIN must contain 6 to 12 digits.')
+  const role = cleanText(req.body.role, 'Staff role', 20, { required: true })
+  if (!['manager', 'cashier', 'kitchen'].includes(role)) throw httpError(400, 'Choose a valid staff role.')
+  const branch = db.prepare('SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1')
+    .get(req.body.branchId, req.restaurantId)
+  if (!branch) throw httpError(400, 'Choose an active branch for this staff member.')
+  const id = crypto.randomUUID()
+  const pinHash = await bcrypt.hash(pin, 12)
+  const now = new Date().toISOString()
+  try {
+    db.prepare(`INSERT INTO restaurant_staff
+      (id,restaurant_id,branch_id,full_name,phone,pin_hash,role,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(id, req.restaurantId, branch.id, name, phone, pinHash, role, now, now)
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'A staff account already uses this phone number.')
+    throw error
+  }
+  res.status(201).json({ staff: db.prepare(`SELECT id,branch_id,full_name,phone,role,is_active,created_at
+    FROM restaurant_staff WHERE id=?`).get(id) })
+})
+
+app.patch('/api/owner/staff/:id', authenticate, requireOwner, (req, res) => {
+  const staff = db.prepare('SELECT * FROM restaurant_staff WHERE id=? AND restaurant_id=?')
+    .get(req.params.id, req.restaurantId)
+  if (!staff) throw httpError(404, 'Staff account not found.')
+  const branch = db.prepare('SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1')
+    .get(req.body.branchId || staff.branch_id, req.restaurantId)
+  if (!branch) throw httpError(400, 'Choose an active branch for this staff member.')
+  const role = cleanText(req.body.role || staff.role, 'Staff role', 20, { required: true })
+  if (!['manager', 'cashier', 'kitchen'].includes(role)) throw httpError(400, 'Choose a valid staff role.')
+  const isActive = req.body.isActive === false || req.body.isActive === 'false' ? 0 : 1
+  db.prepare('UPDATE restaurant_staff SET branch_id=?,role=?,is_active=?,updated_at=? WHERE id=? AND restaurant_id=?')
+    .run(branch.id, role, isActive, new Date().toISOString(), staff.id, req.restaurantId)
+  res.json({ staff: db.prepare(`SELECT id,branch_id,full_name,phone,role,is_active,created_at
+    FROM restaurant_staff WHERE id=?`).get(staff.id) })
+})
+
 app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   { name: 'logo', maxCount: 1 },
   { name: 'paymentQr', maxCount: 1 },
@@ -940,6 +1313,7 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   const phone = cleanText(req.body.phone || '', 'Phone number', 40)
   const address = cleanText(req.body.address || '', 'Address', 500)
   const description = cleanText(req.body.description || '', 'Store description', 700)
+  const promotionText = cleanText(req.body.promotionText || '', 'Store promotion', 300)
   const preparationTimeMinutes = req.body.preparationTimeMinutes === undefined
     ? Number(current.preparation_time_minutes) || 20
     : Number(req.body.preparationTimeMinutes)
@@ -966,11 +1340,11 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   const logoPath = logoFile ? await storeImage(logoFile) : current.logo_path
   const paymentQrPath = paymentQrFile ? await storeImage(paymentQrFile) : current.payment_qr_path
   db.prepare(`
-    UPDATE restaurants SET name = ?, slug = ?, phone = ?, address = ?, description = ?, logo_path = ?,
+    UPDATE restaurants SET name = ?, slug = ?, phone = ?, address = ?, description = ?, promotion_text = ?, logo_path = ?,
       fulfillment_mode = ?, preparation_time_minutes = ?, prepayment_required = ?, payment_instructions = ?, payment_qr_path = ?
     WHERE id = ?
   `).run(
-    name, slug, phone, address, description, logoPath, fulfillmentMode,
+    name, slug, phone, address, description, promotionText, logoPath, fulfillmentMode,
     preparationTimeMinutes, prepaymentRequired, paymentInstructions, paymentQrPath, req.restaurantId,
   )
   if (logoFile && current.logo_path) deleteImage(current.logo_path)
@@ -980,7 +1354,7 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
 
 app.get('/api/owner/plans', authenticate, requireOwner, (req, res) => {
   const plans = db.prepare(`
-    SELECT id, name, description, monthly_price, currency, trial_days, max_products, daily_view_limit
+    SELECT id, name, description, monthly_price, currency, max_products, monthly_order_limit
     FROM plans WHERE is_active = 1 ORDER BY monthly_price ASC, name ASC
   `).all()
   const paymentMethods = db.prepare('SELECT id,name,platform_receive_number FROM mfs_providers WHERE is_active=1 ORDER BY name').all()
@@ -1037,6 +1411,14 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
   if (activeSubscription && plan.id !== restaurant.plan_id && plan.monthly_price <= currentMonthlyPrice) {
     throw httpError(400, 'While your subscription is active, choose your current plan or a higher-priced plan.')
   }
+  if (Number(plan.monthly_price) === 0) {
+    if (activeSubscription) throw httpError(400, 'Your current active plan cannot be changed to Free.')
+    db.prepare(`UPDATE restaurants SET plan_id=?,subscription_status='active',is_active=1,
+      subscription_started_at=?,subscription_expires_at=NULL,subscription_requested_at=NULL,
+      subscription_note='Free plan' WHERE id=?`)
+      .run(plan.id, new Date().toISOString(), req.restaurantId)
+    return res.json({ restaurant: getRestaurant(req.restaurantId), freePlanActivated: true })
+  }
   if (db.prepare("SELECT id FROM subscription_payments WHERE restaurant_id=? AND status='pending'").get(req.restaurantId)) {
     throw httpError(409, 'A subscription payment is already waiting for verification.')
   }
@@ -1051,16 +1433,17 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
   const monthlyAmount = activeSubscription && plan.id !== restaurant.plan_id
     ? plan.monthly_price - currentMonthlyPrice
     : plan.monthly_price
-  const amount = monthlyAmount * months
+  const paidMonths = months === 12 ? 10 : months
+  const amount = monthlyAmount * paidMonths
   if (!Number.isSafeInteger(amount)) throw httpError(400, 'Subscription amount is invalid.')
   const id = crypto.randomUUID()
   const createdAt = new Date().toISOString()
   const submit = db.transaction(() => {
     db.prepare(`INSERT INTO subscription_payments
-      (id,restaurant_id,plan_id,provider_id,provider_name,receiver_number,sender_number,transaction_id,months,amount,owner_note,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      (id,restaurant_id,plan_id,provider_id,provider_name,receiver_number,sender_number,transaction_id,months,paid_months,amount,owner_note,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       id, req.restaurantId, planId, provider.id, provider.name, provider.platform_receive_number,
-      senderNumber, transactionId, months, amount, ownerNote, createdAt,
+      senderNumber, transactionId, months, paidMonths, amount, ownerNote, createdAt,
     )
     db.prepare(`UPDATE restaurants SET subscription_status=?,subscription_requested_at=?,subscription_note=?
       WHERE id=?`).run(activeSubscription ? 'active' : 'pending', createdAt, ownerNote, req.restaurantId)
@@ -1077,34 +1460,6 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
   })
 })
 
-app.post('/api/owner/subscription/start-trial', authenticate, requireOwner, (req, res) => {
-  const planId = cleanText(req.body.planId, 'Subscription plan', 80, { required: true })
-  const now = new Date()
-  const result = db.transaction(() => {
-    const restaurant = getRestaurant(req.restaurantId)
-    if (restaurant.trial_started_at) throw httpError(409, 'This restaurant has already used its free trial.')
-    if (restaurant.subscription_status === 'suspended' || !restaurant.is_active) {
-      throw httpError(409, 'Contact the platform administrator before starting a trial on a suspended store.')
-    }
-    if (isSubscriptionActive(restaurant)) {
-      throw httpError(409, 'Your subscription is already active.')
-    }
-    const plan = db.prepare('SELECT id, trial_days FROM plans WHERE id = ? AND is_active = 1').get(planId)
-    if (!plan) throw httpError(404, 'That subscription plan is unavailable.')
-    if (plan.trial_days < 1) throw httpError(400, 'This plan does not include a free trial.')
-    const startedAt = now.toISOString()
-    const expiresAt = new Date(now.getTime() + plan.trial_days * 24 * 60 * 60 * 1000).toISOString()
-    db.prepare(`
-      UPDATE restaurants SET plan_id = ?, subscription_status = 'active', is_active = 1,
-        subscription_started_at = ?, subscription_expires_at = ?, subscription_requested_at = NULL,
-        subscription_note = 'Free trial', trial_started_at = ?
-      WHERE id = ?
-    `).run(plan.id, startedAt, expiresAt, startedAt, req.restaurantId)
-    return { restaurant: getRestaurant(req.restaurantId), trialDays: plan.trial_days }
-  }).immediate()
-  res.json(result)
-})
-
 app.get('/api/owner/menu', authenticate, requireOwner, (req, res) => {
   const menu = db.prepare('SELECT * FROM menu_items WHERE restaurant_id = ? ORDER BY category, name')
     .all(req.restaurantId)
@@ -1115,6 +1470,7 @@ app.post('/api/owner/menu', authenticate, requireOwner, upload.single('image'), 
   const name = cleanText(req.body.name, 'Item name', 100, { required: true })
   const category = cleanText(req.body.category, 'Category', 50, { required: true })
   const description = cleanText(req.body.description || '', 'Item description', 300)
+  const promotionLabel = cleanText(req.body.promotionLabel || '', 'Promotion label', 80)
   const price = Number(req.body.price)
   if (!Number.isSafeInteger(price) || price < 1 || price > 10000000) {
     throw httpError(400, 'Enter a valid price greater than zero.')
@@ -1129,9 +1485,9 @@ app.post('/api/owner/menu', authenticate, requireOwner, upload.single('image'), 
       throw httpError(403, `Your subscription plan allows up to ${maxProducts} menu products. Contact the platform administrator to change your plan.`)
     }
     db.prepare(`
-      INSERT INTO menu_items (id, restaurant_id, name, category, description, price, image_path, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, req.restaurantId, name, category, description, price, imagePath, new Date().toISOString())
+      INSERT INTO menu_items (id, restaurant_id, name, category, description, price, image_path, promotion_label, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, req.restaurantId, name, category, description, price, imagePath, promotionLabel, new Date().toISOString())
     return db.prepare('SELECT * FROM menu_items WHERE id = ? AND restaurant_id = ?').get(id, req.restaurantId)
   })
   try {
@@ -1149,14 +1505,15 @@ app.patch('/api/owner/menu/:id', authenticate, requireOwner, upload.single('imag
   const name = cleanText(req.body.name, 'Item name', 100, { required: true })
   const category = cleanText(req.body.category, 'Category', 50, { required: true })
   const description = cleanText(req.body.description || '', 'Item description', 300)
+  const promotionLabel = cleanText(req.body.promotionLabel || '', 'Promotion label', 80)
   const price = Number(req.body.price)
   if (!Number.isSafeInteger(price) || price < 1 || price > 10000000) throw httpError(400, 'Enter a valid price greater than zero.')
   const imagePath = req.file ? await storeImage(req.file) : current.image_path
   const isAvailable = req.body.isAvailable === 'false' ? 0 : 1
   db.prepare(`
-    UPDATE menu_items SET name = ?, category = ?, description = ?, price = ?, image_path = ?, is_available = ?
+    UPDATE menu_items SET name = ?, category = ?, description = ?, price = ?, image_path = ?, promotion_label = ?, is_available = ?
     WHERE id = ? AND restaurant_id = ?
-  `).run(name, category, description, price, imagePath, isAvailable, req.params.id, req.restaurantId)
+  `).run(name, category, description, price, imagePath, promotionLabel, isAvailable, req.params.id, req.restaurantId)
   if (req.file && current.image_path) deleteImage(current.image_path)
   res.json({ item: db.prepare('SELECT * FROM menu_items WHERE id = ? AND restaurant_id = ?').get(req.params.id, req.restaurantId) })
 })
@@ -1172,6 +1529,10 @@ app.delete('/api/owner/menu/:id', authenticate, requireOwner, (req, res) => {
 
 app.get('/api/owner/orders', authenticate, requireOwner, (req, res) => {
   res.json({ orders: getOrderList(req.restaurantId) })
+})
+
+app.get('/api/owner/reviews', authenticate, requireOwner, (req, res) => {
+  res.json({ report: getRestaurantReviewReport(req.restaurantId) })
 })
 
 app.get('/api/owner/orders/:id/payment-proof', authenticate, requireOwner, async (req, res) => {
@@ -1256,7 +1617,25 @@ app.get('/api/store/:slug', (req, res) => {
   res.set('Cache-Control', 'no-store')
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const dailyViewLimit = restaurant.plan_daily_view_limit
+  const requestedTableToken = cleanText(req.query.table || '', 'Table QR token', 100)
+  const requestedBranchId = cleanText(req.query.branch || '', 'Branch', 80)
+  const qrTable = requestedTableToken
+    ? db.prepare(`SELECT t.id,t.branch_id,t.table_number,t.name,b.name AS branch_name
+      FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+      WHERE t.restaurant_id=? AND t.qr_token=? AND t.is_active=1 AND b.is_active=1`)
+      .get(restaurant.id, requestedTableToken)
+    : null
+  if (requestedTableToken && !qrTable) throw httpError(404, 'This dining table QR code is not available.')
+  if (qrTable && requestedBranchId && requestedBranchId !== qrTable.branch_id) {
+    throw httpError(400, 'The selected branch does not match this table QR code.')
+  }
+  const branchId = qrTable?.branch_id || requestedBranchId
+  const branch = branchId
+    ? db.prepare('SELECT id,name,code FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1')
+      .get(branchId, restaurant.id)
+    : db.prepare('SELECT id,name,code FROM restaurant_branches WHERE restaurant_id=? AND is_primary=1 AND is_active=1')
+      .get(restaurant.id)
+  if (!branch) throw httpError(404, 'Choose an active restaurant branch.')
   const publicRestaurant = {
     id: restaurant.id,
     name: restaurant.name,
@@ -1265,34 +1644,19 @@ app.get('/api/store/:slug', (req, res) => {
     address: restaurant.address,
     description: restaurant.description,
     logo_path: restaurant.logo_path,
+    promotion_text: restaurant.promotion_text,
     tax_rate: restaurant.tax_rate,
     fulfillment_mode: restaurant.fulfillment_mode,
     preparation_time_minutes: restaurant.preparation_time_minutes,
     prepayment_required: restaurant.prepayment_required,
+    monthly_order_limit: restaurant.plan_monthly_order_limit,
   }
   const viewDate = getDhakaDate()
-  const recordView = db.transaction(() => {
-    const currentViews = db.prepare('SELECT view_count FROM store_daily_views WHERE restaurant_id = ? AND view_date = ?')
-      .get(restaurant.id, viewDate)?.view_count || 0
-    const viewLimit = dailyViewLimit || 0
-    if (viewLimit > 0 && currentViews >= viewLimit) return { blocked: true, viewsToday: currentViews }
-    db.prepare(`
-      INSERT INTO store_daily_views (restaurant_id, view_date, view_count)
-      VALUES (?, ?, 1)
-      ON CONFLICT (restaurant_id, view_date)
-      DO UPDATE SET view_count = store_daily_views.view_count + 1
-    `).run(restaurant.id, viewDate)
-    return {
-      blocked: false,
-      viewsToday: currentViews + 1,
-      viewLimit,
-    }
-  }).immediate()
-  if (recordView.blocked) {
-    throw httpError(429, 'This store has reached its daily page-view limit and will reopen tomorrow at midnight Bangladesh time.')
-  }
+  db.prepare(`INSERT INTO store_daily_views (restaurant_id, view_date, view_count)
+    VALUES (?, ?, 1) ON CONFLICT (restaurant_id, view_date)
+    DO UPDATE SET view_count = store_daily_views.view_count + 1`).run(restaurant.id, viewDate)
   const menu = db.prepare(`
-    SELECT id, name, category, description, price, image_path
+    SELECT id, name, category, description, price, image_path, promotion_label
     FROM menu_items WHERE restaurant_id = ? AND is_available = 1 ORDER BY category, name
   `).all(restaurant.id)
   const paymentMethods = restaurant.prepayment_required
@@ -1300,7 +1664,21 @@ app.get('/api/store/:slug', (req, res) => {
       JOIN mfs_providers p ON p.id=a.provider_id WHERE a.restaurant_id=? AND a.is_active=1 AND p.is_active=1 ORDER BY p.name`)
       .all(restaurant.id)
     : []
-  res.json({ restaurant: publicRestaurant, menu, paymentMethods })
+  const branches = db.prepare(`SELECT id,name,code FROM restaurant_branches
+    WHERE restaurant_id=? AND is_active=1 ORDER BY is_primary DESC,name`).all(restaurant.id)
+  const tables = db.prepare(`SELECT id,table_number,name,capacity FROM dining_tables
+    WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`).all(restaurant.id, branch.id)
+  const orderUsage = getMonthlyOrderUsage(restaurant.id, restaurant.plan_monthly_order_limit)
+  res.json({
+    restaurant: publicRestaurant,
+    menu,
+    paymentMethods,
+    branches,
+    selectedBranch: branch,
+    tables,
+    selectedTable: qrTable ? { id: qrTable.id, table_number: qrTable.table_number, name: qrTable.name } : null,
+    orderUsage,
+  })
 })
 
 app.post('/api/store/:slug/presence', presenceLimiter, (req, res) => {
@@ -1361,6 +1739,7 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
       o.payment_status, o.payment_method, o.payment_reference, o.payment_sender_number,
       o.payment_receiver_number, o.fulfillment_type, o.preparation_time_minutes,
       o.estimated_ready_at, o.total, o.created_at,
+      EXISTS (SELECT 1 FROM store_reviews sr WHERE sr.order_id=o.id AND sr.customer_id=o.customer_id) AS has_review,
       (SELECT COUNT(*) FROM orders prior
         WHERE prior.restaurant_id = o.restaurant_id AND prior.order_day = o.order_day
           AND prior.daily_serial < o.daily_serial AND prior.status NOT IN ('completed', 'cancelled')) AS active_orders_ahead
@@ -1369,18 +1748,69 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
     ORDER BY o.created_at DESC LIMIT 100
   `).all(restaurant.id, customer.id)
   const itemRows = orders.length
-    ? db.prepare(`SELECT order_id, item_name, quantity FROM order_items WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY item_name`)
+    ? db.prepare(`SELECT order_id, menu_item_id, item_name, quantity FROM order_items WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY item_name`)
       .all(...orders.map((order) => order.id))
     : []
   const itemsByOrder = new Map()
   for (const item of itemRows) {
     const items = itemsByOrder.get(item.order_id) || []
-    items.push({ name: item.item_name, quantity: item.quantity })
+    items.push({ id: item.menu_item_id, name: item.item_name, quantity: item.quantity })
     itemsByOrder.set(item.order_id, items)
   }
   res.json({
     orders: orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] })),
   })
+})
+
+app.post('/api/store/:slug/customer/orders/:orderId/review', (req, res) => {
+  const restaurant = findAvailableStore(req.params.slug)
+  if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
+  const customer = getStoreCustomer(req, restaurant.id)
+  if (!customer) throw httpError(401, 'Sign in with your phone number and PIN to leave feedback.')
+  const order = db.prepare(`SELECT id FROM orders WHERE id=? AND restaurant_id=? AND customer_id=?
+    AND source='store' AND status='completed'`).get(req.params.orderId, restaurant.id, customer.id)
+  if (!order) throw httpError(409, 'Feedback is available after this customer order is completed.')
+  if (db.prepare('SELECT id FROM store_reviews WHERE order_id=?').get(order.id)) {
+    throw httpError(409, 'Feedback has already been submitted for this order.')
+  }
+  const serviceRating = Number(req.body.serviceRating)
+  if (!Number.isInteger(serviceRating) || serviceRating < 1 || serviceRating > 5) {
+    throw httpError(400, 'Rate the restaurant service from 1 to 5.')
+  }
+  const note = cleanText(req.body.note || '', 'Feedback note', 1000)
+  const purchasedProducts = db.prepare(`SELECT menu_item_id,MAX(item_name) AS item_name
+    FROM order_items WHERE order_id=? AND menu_item_id IS NOT NULL GROUP BY menu_item_id`).all(order.id)
+  const productRatings = req.body.productRatings
+  if (!Array.isArray(productRatings) || productRatings.length !== purchasedProducts.length) {
+    throw httpError(400, 'Rate each food item included in this order.')
+  }
+  const ratingsByProduct = new Map()
+  for (const productRating of productRatings) {
+    if (!productRating || typeof productRating.productId !== 'string' || ratingsByProduct.has(productRating.productId)) {
+      throw httpError(400, 'Product ratings are invalid.')
+    }
+    const rating = Number(productRating.rating)
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw httpError(400, 'Rate each food item from 1 to 5.')
+    ratingsByProduct.set(productRating.productId, rating)
+  }
+  if (purchasedProducts.some((product) => !ratingsByProduct.has(product.menu_item_id))) {
+    throw httpError(400, 'Rate each food item included in this order.')
+  }
+  const reviewId = crypto.randomUUID()
+  const createdAt = new Date().toISOString()
+  const saveReview = db.transaction(() => {
+    db.prepare(`INSERT INTO store_reviews
+      (id,restaurant_id,customer_id,order_id,service_rating,note,created_at) VALUES (?,?,?,?,?,?,?)`)
+      .run(reviewId, restaurant.id, customer.id, order.id, serviceRating, note, createdAt)
+    const insertProductReview = db.prepare(`INSERT INTO product_reviews
+      (id,restaurant_id,review_id,product_id,product_name,rating,created_at) VALUES (?,?,?,?,?,?,?)`)
+    for (const product of purchasedProducts) {
+      insertProductReview.run(crypto.randomUUID(), restaurant.id, reviewId, product.menu_item_id,
+        product.item_name, ratingsByProduct.get(product.menu_item_id), createdAt)
+    }
+  })
+  saveReview()
+  res.status(201).json({ ok: true })
 })
 
 app.post('/api/store/:slug/customer/logout', (req, res) => {
@@ -1404,7 +1834,7 @@ app.post('/api/store/:slug/orders', async (req, res) => {
   }
   const validFulfillment = restaurant.fulfillment_mode === 'pickup_only'
     ? req.body.fulfillmentType === 'pickup'
-    : ['delivery', 'pickup'].includes(req.body.fulfillmentType)
+    : ['delivery', 'pickup', 'dine_in'].includes(req.body.fulfillmentType)
   if (!validFulfillment) throw httpError(400, 'Choose a valid order type.')
   cleanText(req.body.deliveryAddress || '', 'Delivery address', 500, {
     required: req.body.fulfillmentType === 'delivery',
@@ -1458,7 +1888,7 @@ app.get('/api/admin/overview', authenticate, requirePlatformAdmin, (_req, res) =
     revenue: db.prepare("SELECT COALESCE(SUM(total), 0) AS amount FROM orders WHERE payment_status = 'paid' AND status != 'cancelled'").get().amount,
     viewsToday: traffic.viewsToday,
     liveVisitors: traffic.liveVisitors,
-    storesAtLimit: traffic.storesAtLimit,
+    storesAtOrderLimit: traffic.storesAtOrderLimit,
   }
   res.json({ overview })
 })
@@ -1536,17 +1966,24 @@ app.get('/api/admin/restaurants', authenticate, requirePlatformAdmin, (_req, res
     SELECT r.id, r.name, r.slug, r.phone, r.address, r.description, r.logo_path,
       r.fulfillment_mode, r.tax_rate, r.prepayment_required, r.payment_instructions, r.payment_qr_path, r.is_active,
       COALESCE(p.max_products, 0) AS max_products,
-      COALESCE(p.daily_view_limit, 0) AS daily_view_limit,
+      COALESCE(p.monthly_order_limit, 0) AS monthly_order_limit,
       (SELECT COUNT(*) FROM menu_items mi WHERE mi.restaurant_id = r.id) AS menu_count,
+      (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day LIKE ?) AS orders_this_month,
       COALESCE(v.view_count, 0) AS views_today,
       (SELECT COUNT(*) FROM store_live_visitors lv WHERE lv.restaurant_id = r.id AND lv.last_seen_at >= ?) AS live_visitors,
-      CASE WHEN COALESCE(p.daily_view_limit, 0) > 0
-        AND COALESCE(v.view_count, 0) >= p.daily_view_limit THEN 1 ELSE 0 END AS view_limit_reached,
+      CASE WHEN COALESCE(p.monthly_order_limit, 0) > 0
+        AND (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day LIKE ?) >= p.monthly_order_limit
+        THEN 1 ELSE 0 END AS order_limit_reached,
       CASE WHEN r.subscription_status = 'active' AND r.subscription_expires_at IS NOT NULL
         AND r.subscription_expires_at <= ? THEN 'expired' ELSE r.subscription_status END AS subscription_status,
-      r.subscription_requested_at, r.subscription_started_at, r.subscription_expires_at, r.trial_started_at,
+      r.subscription_requested_at, r.subscription_started_at, r.subscription_expires_at,
       r.subscription_note, r.created_at, u.email AS owner_email, u.full_name AS owner_name,
-      p.id AS plan_id, p.name AS plan_name, p.monthly_price, p.trial_days AS plan_trial_days, p.currency,
+      p.id AS plan_id, p.name AS plan_name, p.monthly_price, p.currency,
+      (SELECT ROUND(AVG(rating),2) FROM (
+        SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=r.id
+        UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=r.id
+      )) AS average_rating,
+      (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=r.id) AS review_count,
       rc.code AS referral_code, rc.referrer_name, rr.commission_per_month AS referral_commission_per_month,
       COUNT(DISTINCT o.id) AS order_count,
       COALESCE(SUM(CASE WHEN o.payment_status = 'paid' AND o.status != 'cancelled' THEN o.total ELSE 0 END), 0) AS revenue
@@ -1559,8 +1996,24 @@ app.get('/api/admin/restaurants', authenticate, requirePlatformAdmin, (_req, res
     LEFT JOIN orders o ON o.restaurant_id = r.id
     GROUP BY r.id
     ORDER BY r.created_at DESC
-  `).all(Date.now() - 60 * 1000, new Date().toISOString(), viewDate)
+  `).all(`${getDhakaMonth()}%`, Date.now() - 60 * 1000, `${getDhakaMonth()}%`, new Date().toISOString(), viewDate)
   res.json({ restaurants })
+})
+
+app.get('/api/admin/reviews', authenticate, requirePlatformAdmin, (_req, res) => {
+  const stores = db.prepare(`SELECT r.id,r.name,r.slug,u.full_name AS owner_name,
+    (SELECT ROUND(AVG(rating),2) FROM (
+      SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=r.id
+      UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=r.id
+    )) AS average_rating,
+    (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=r.id) AS review_count
+    FROM restaurants r JOIN users u ON u.id=r.owner_user_id
+    ORDER BY average_rating DESC,r.name`).all()
+  const reviews = db.prepare(`SELECT sr.id,sr.restaurant_id,r.name AS restaurant_name,sr.service_rating,
+    sr.note,sr.created_at,c.full_name AS customer_name
+    FROM store_reviews sr JOIN restaurants r ON r.id=sr.restaurant_id
+    JOIN customers c ON c.id=sr.customer_id ORDER BY sr.created_at DESC LIMIT 200`).all()
+  res.json({ stores, reviews })
 })
 
 app.get('/api/admin/referrals', authenticate, requirePlatformAdmin, (_req, res) => {
@@ -1748,18 +2201,70 @@ app.patch('/api/admin/subscription-payments/:id', authenticate, requirePlatformA
     const referral = db.prepare('SELECT referral_code_id,commission_per_month FROM restaurant_referrals WHERE restaurant_id=?')
       .get(payment.restaurant_id)
     if (referral) {
-      const amount = referral.commission_per_month * payment.months
+      const paidMonths = payment.paid_months || payment.months
+      const amount = referral.commission_per_month * paidMonths
       if (!Number.isSafeInteger(amount)) throw httpError(400, 'Referral commission amount is invalid.')
       db.prepare(`INSERT INTO referral_commissions
         (id,subscription_event_id,restaurant_id,referral_code_id,months,commission_per_month,amount,created_at)
         VALUES (?,?,?,?,?,?,?,?)`).run(
-        crypto.randomUUID(), eventId, payment.restaurant_id, referral.referral_code_id, payment.months,
+        crypto.randomUUID(), eventId, payment.restaurant_id, referral.referral_code_id, paidMonths,
         referral.commission_per_month, amount, reviewedAt,
       )
     }
   })
   review.immediate()
   res.json({ payment: db.prepare('SELECT * FROM subscription_payments WHERE id=?').get(payment.id) })
+})
+
+app.delete('/api/admin/restaurants/:id', authenticate, requirePlatformAdmin, async (req, res) => {
+  const restaurant = db.prepare('SELECT id,owner_user_id,logo_path,payment_qr_path FROM restaurants WHERE id=?')
+    .get(req.params.id)
+  if (!restaurant) throw httpError(404, 'Restaurant not found.')
+  const menuImages = db.prepare('SELECT image_path FROM menu_items WHERE restaurant_id=?').all(restaurant.id)
+  const paymentProofs = db.prepare('SELECT payment_proof_path FROM orders WHERE restaurant_id=?').all(restaurant.id)
+  const publicMedia = [
+    restaurant.logo_path,
+    restaurant.payment_qr_path,
+    ...menuImages.map((item) => item.image_path),
+  ]
+  const privateMedia = paymentProofs.map((order) => order.payment_proof_path)
+  const staffIds = new Set(db.prepare('SELECT id FROM restaurant_staff WHERE restaurant_id=?')
+    .all(restaurant.id).map((staff) => staff.id))
+  const sessionsToDelete = []
+  const sessionsToUpdate = []
+  for (const session of db.prepare('SELECT sid,data FROM sessions').all()) {
+    const data = JSON.parse(session.data)
+    if (data.userId === restaurant.owner_user_id || staffIds.has(data.staffId)) {
+      sessionsToDelete.push(session.sid)
+    } else if (data.storeCustomers && Object.prototype.hasOwnProperty.call(data.storeCustomers, restaurant.id)) {
+      delete data.storeCustomers[restaurant.id]
+      sessionsToUpdate.push({ sid: session.sid, data: JSON.stringify(data) })
+    }
+  }
+
+  const deleteRestaurant = db.transaction(() => {
+    for (const sid of sessionsToDelete) db.prepare('DELETE FROM sessions WHERE sid=?').run(sid)
+    for (const session of sessionsToUpdate) {
+      db.prepare('UPDATE sessions SET data=? WHERE sid=?').run(session.data, session.sid)
+    }
+    db.prepare('DELETE FROM referral_commissions WHERE restaurant_id=?').run(restaurant.id)
+    db.prepare('DELETE FROM subscription_payments WHERE restaurant_id=?').run(restaurant.id)
+    db.prepare('DELETE FROM subscription_events WHERE restaurant_id=?').run(restaurant.id)
+    const result = db.prepare('DELETE FROM restaurants WHERE id=?').run(restaurant.id)
+    if (!result.changes) throw httpError(404, 'Restaurant not found.')
+    db.prepare(`DELETE FROM users WHERE id=? AND role='owner'
+      AND NOT EXISTS (SELECT 1 FROM restaurants WHERE owner_user_id=?)`)
+      .run(restaurant.owner_user_id, restaurant.owner_user_id)
+  })
+  deleteRestaurant()
+
+  try {
+    await removeRestaurantMedia(publicMedia, privateMedia)
+  } catch (error) {
+    console.error(`Restaurant ${restaurant.id} was deleted, but media cleanup failed:`, error)
+    throw httpError(500, 'Restaurant data was deleted, but uploaded files could not all be removed.')
+  }
+  res.json({ deleted: true })
 })
 
 app.get('/api/admin/plans', authenticate, requirePlatformAdmin, (_req, res) => {
@@ -1774,13 +2279,12 @@ app.post('/api/admin/plans', authenticate, requirePlatformAdmin, (req, res) => {
     throw httpError(400, 'Enter a valid monthly price in BDT.')
   }
   const maxProducts = cleanPlanLimit(req.body.maxProducts ?? 0, 'Maximum products')
-  const dailyViewLimit = cleanPlanLimit(req.body.dailyViewLimit ?? 0, 'Daily store-view limit')
-  const trialDays = cleanTrialDays(req.body.trialDays ?? 14)
+  const monthlyOrderLimit = cleanPlanLimit(req.body.monthlyOrderLimit ?? 0, 'Monthly order limit')
   const id = crypto.randomUUID()
   db.prepare(`
-    INSERT INTO plans (id, name, description, monthly_price, trial_days, max_products, daily_view_limit, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, name, description, monthlyPrice, trialDays, maxProducts, dailyViewLimit, new Date().toISOString())
+    INSERT INTO plans (id, name, description, monthly_price, trial_days, max_products, daily_view_limit, monthly_order_limit, created_at)
+    VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
+  `).run(id, name, description, monthlyPrice, maxProducts, monthlyOrderLimit, new Date().toISOString())
   res.status(201).json({ plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(id) })
 })
 
@@ -1794,15 +2298,13 @@ app.patch('/api/admin/plans/:id', authenticate, requirePlatformAdmin, (req, res)
   const maxProducts = req.body.maxProducts === undefined
     ? existing.max_products
     : cleanPlanLimit(req.body.maxProducts, 'Maximum products')
-  const dailyViewLimit = req.body.dailyViewLimit === undefined
-    ? existing.daily_view_limit
-    : cleanPlanLimit(req.body.dailyViewLimit, 'Daily store-view limit')
-  const trialDays = req.body.trialDays === undefined
-    ? existing.trial_days
-    : cleanTrialDays(req.body.trialDays)
+  const monthlyOrderLimit = req.body.monthlyOrderLimit === undefined
+    ? existing.monthly_order_limit
+    : cleanPlanLimit(req.body.monthlyOrderLimit, 'Monthly order limit')
   const isActive = req.body.isActive === false ? 0 : 1
-  db.prepare('UPDATE plans SET name = ?, description = ?, monthly_price = ?, trial_days = ?, max_products = ?, daily_view_limit = ?, is_active = ? WHERE id = ?')
-    .run(name, description, monthlyPrice, trialDays, maxProducts, dailyViewLimit, isActive, req.params.id)
+  if (existing.id === 'free' && monthlyPrice !== 0) throw httpError(400, 'The Free plan price must remain zero.')
+  db.prepare('UPDATE plans SET name = ?, description = ?, monthly_price = ?, trial_days = 0, max_products = ?, daily_view_limit = 0, monthly_order_limit = ?, is_active = ? WHERE id = ?')
+    .run(name, description, monthlyPrice, maxProducts, monthlyOrderLimit, isActive, req.params.id)
   res.json({ plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(req.params.id) })
 })
 

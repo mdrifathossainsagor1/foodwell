@@ -1,3 +1,5 @@
+import bcrypt from 'bcryptjs'
+
 const COOKIE_NAME = 'restaurant.sid'
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -313,7 +315,8 @@ async function getRestaurant(env, restaurantId) {
   const restaurant = await dbFirst(env, `
     SELECT r.*, p.name AS plan_name, p.monthly_price, p.currency,
       COALESCE(p.max_products, 0) AS plan_max_products,
-      COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit
+      COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
+      COALESCE(p.monthly_order_limit, 0) AS plan_monthly_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id WHERE r.id = ?
   `, restaurantId)
   if (restaurant?.subscription_status === 'active' && restaurant.subscription_expires_at
@@ -326,43 +329,62 @@ async function getRestaurant(env, restaurantId) {
 async function findAvailableStore(env, slug) {
   return dbFirst(env, `
     SELECT r.*, COALESCE(p.max_products, 0) AS plan_max_products,
-      COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit
+      COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
+      COALESCE(p.monthly_order_limit, 0) AS plan_monthly_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id
     WHERE r.slug = ? COLLATE NOCASE AND r.is_active = 1 AND r.subscription_status = 'active'
       AND (r.subscription_expires_at IS NULL OR r.subscription_expires_at > ?)
   `, slug, new Date().toISOString())
 }
 
+async function getMonthlyOrderUsage(env, restaurantId, monthlyOrderLimit = 0) {
+  const usageMonth = dhakaDate().slice(0, 7)
+  const cached = await dbFirst(env, `SELECT order_count FROM restaurant_monthly_order_usage
+    WHERE restaurant_id=? AND usage_month=?`, restaurantId, usageMonth)
+  const count = cached?.order_count ?? (await dbFirst(env, `SELECT COUNT(*) AS count FROM orders
+    WHERE restaurant_id=? AND order_day LIKE ?`, restaurantId, `${usageMonth}%`))?.count ?? 0
+  const limit = Number(monthlyOrderLimit) || 0
+  return {
+    usageMonth,
+    ordersThisMonth: count,
+    monthlyOrderLimit: limit,
+    orderLimitReached: limit > 0 && count >= limit,
+  }
+}
+
 async function getAnalytics(env, restaurantId) {
   const plan = await dbFirst(env, `
-    SELECT COALESCE(p.daily_view_limit, 0) AS daily_view_limit
+    SELECT COALESCE(p.daily_view_limit, 0) AS daily_view_limit,
+      COALESCE(p.monthly_order_limit, 0) AS monthly_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id WHERE r.id = ?
   `, restaurantId)
   const viewDate = dhakaDate()
   const views = await dbFirst(env, 'SELECT view_count FROM store_daily_views WHERE restaurant_id = ? AND view_date = ?', restaurantId, viewDate)
   const live = await dbFirst(env, 'SELECT COUNT(*) AS count FROM store_live_visitors WHERE restaurant_id = ? AND last_seen_at >= ?', restaurantId, Date.now() - 60000)
-  const dailyViewLimit = plan?.daily_view_limit || 0
   const viewsToday = views?.view_count || 0
-  return { viewDate, viewsToday, liveVisitors: live?.count || 0, dailyViewLimit, limitReached: dailyViewLimit > 0 && viewsToday >= dailyViewLimit }
+  const orderUsage = await getMonthlyOrderUsage(env, restaurantId, plan?.monthly_order_limit)
+  return { viewDate, viewsToday, liveVisitors: live?.count || 0, ...orderUsage }
 }
 
 async function getPlatformTraffic(env) {
   const viewDate = dhakaDate()
   const stores = await dbAll(env, `
-    SELECT r.id, COALESCE(p.daily_view_limit, 0) AS dailyViewLimit,
+    SELECT r.id, COALESCE(p.monthly_order_limit, 0) AS monthlyOrderLimit,
       COALESCE(v.view_count, 0) AS viewsToday,
-      (SELECT COUNT(*) FROM store_live_visitors lv WHERE lv.restaurant_id = r.id AND lv.last_seen_at >= ?) AS liveVisitors
+      (SELECT COUNT(*) FROM store_live_visitors lv WHERE lv.restaurant_id = r.id AND lv.last_seen_at >= ?) AS liveVisitors,
+      (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id=r.id AND o.order_day LIKE ?) AS ordersThisMonth
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id
     LEFT JOIN store_daily_views v ON v.restaurant_id = r.id AND v.view_date = ?
-  `, Date.now() - 60000, viewDate)
+  `, Date.now() - 60000, `${viewDate.slice(0, 7)}%`, viewDate)
   return {
     viewsToday: stores.reduce((sum, store) => sum + store.viewsToday, 0),
     liveVisitors: stores.reduce((sum, store) => sum + store.liveVisitors, 0),
-    storesAtLimit: stores.filter((store) => store.dailyViewLimit > 0 && store.viewsToday >= store.dailyViewLimit).length,
+    storesAtOrderLimit: stores.filter((store) => store.monthlyOrderLimit > 0 && store.ordersThisMonth >= store.monthlyOrderLimit).length,
     stores: stores.map((store) => ({
       id: store.id, viewsToday: store.viewsToday, liveVisitors: store.liveVisitors,
-      dailyViewLimit: store.dailyViewLimit,
-      limitReached: store.dailyViewLimit > 0 && store.viewsToday >= store.dailyViewLimit,
+      monthlyOrderLimit: store.monthlyOrderLimit,
+      ordersThisMonth: store.ordersThisMonth,
+      orderLimitReached: store.monthlyOrderLimit > 0 && store.ordersThisMonth >= store.monthlyOrderLimit,
     })),
   }
 }
@@ -469,8 +491,15 @@ async function getReportData(env, { restaurantId = null, range, page }) {
   }
 }
 
-async function getOrderList(env, restaurantId) {
-  const orders = await dbAll(env, 'SELECT * FROM orders WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 300', restaurantId)
+async function getOrderList(env, restaurantId, branchId = null) {
+  const query = branchId
+    ? `SELECT o.*,b.name AS branch_name,t.table_number AS table_number FROM orders o
+      LEFT JOIN restaurant_branches b ON b.id=o.branch_id LEFT JOIN dining_tables t ON t.id=o.table_id
+      WHERE o.restaurant_id=? AND o.branch_id=? ORDER BY o.created_at DESC LIMIT 300`
+    : `SELECT o.*,b.name AS branch_name,t.table_number AS table_number FROM orders o
+      LEFT JOIN restaurant_branches b ON b.id=o.branch_id LEFT JOIN dining_tables t ON t.id=o.table_id
+      WHERE o.restaurant_id=? ORDER BY o.created_at DESC LIMIT 300`
+  const orders = await dbAll(env, query, ...(branchId ? [restaurantId, branchId] : [restaurantId]))
   if (!orders.length) return []
   const itemRows = await dbAll(env, `SELECT * FROM order_items WHERE order_id IN (${orders.map(() => '?').join(',')})`, ...orders.map((order) => order.id))
   const itemsByOrder = new Map()
@@ -482,9 +511,42 @@ async function getOrderList(env, restaurantId) {
   return orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
 }
 
+async function getBranchManagementData(env, restaurantId) {
+  const monthPattern = `${dhakaDate().slice(0, 7)}%`
+  const [branches, tables, staff] = await Promise.all([
+    dbAll(env, `SELECT b.*,
+      (SELECT COUNT(*) FROM orders o WHERE o.branch_id=b.id AND o.order_day LIKE ?) AS orders_this_month,
+      (SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.branch_id=b.id AND o.order_day LIKE ?
+        AND o.payment_status='paid' AND o.status!='cancelled') AS sales_this_month,
+      (SELECT COUNT(*) FROM dining_tables t WHERE t.branch_id=b.id AND t.is_active=1) AS active_tables,
+      (SELECT COUNT(*) FROM restaurant_staff s WHERE s.branch_id=b.id AND s.is_active=1) AS active_staff
+      FROM restaurant_branches b WHERE b.restaurant_id=? ORDER BY b.is_primary DESC,b.name`,
+    monthPattern, monthPattern, restaurantId),
+    dbAll(env, `SELECT t.*,b.name AS branch_name,
+      (SELECT COUNT(*) FROM orders o WHERE o.table_id=t.id AND o.status NOT IN ('completed','cancelled')) AS active_orders
+      FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+      WHERE t.restaurant_id=? ORDER BY b.is_primary DESC,b.name,t.table_number`, restaurantId),
+    dbAll(env, `SELECT s.id,s.branch_id,s.full_name,s.phone,s.role,s.is_active,s.created_at,b.name AS branch_name
+      FROM restaurant_staff s JOIN restaurant_branches b ON b.id=s.branch_id
+      WHERE s.restaurant_id=? ORDER BY s.created_at DESC`, restaurantId),
+  ])
+  return { branches, tables, staff }
+}
+
 async function storeCustomer(env, session, restaurantId) {
   const id = session.storeCustomers?.[restaurantId]
   return id ? dbFirst(env, 'SELECT id, restaurant_id, full_name, phone FROM customers WHERE id = ? AND restaurant_id = ?', id, restaurantId) : null
+}
+
+async function authorizeStaff(env, session) {
+  if (!session.staffId) fail(401, 'Please sign in with your staff account.')
+  const staff = await dbFirst(env, `SELECT s.id,s.restaurant_id,s.branch_id,s.full_name,s.phone,s.role,
+    r.slug AS store_slug,b.name AS branch_name
+    FROM restaurant_staff s JOIN restaurants r ON r.id=s.restaurant_id
+    JOIN restaurant_branches b ON b.id=s.branch_id
+    WHERE s.id=? AND s.is_active=1 AND b.is_active=1`, session.staffId)
+  if (!staff) fail(401, 'Your staff access is no longer active. Please contact the restaurant owner.')
+  return staff
 }
 
 async function authorize(request, env, session, role) {
@@ -531,11 +593,22 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
   const phone = source === 'store' ? normalizePhone(input.customerPhone) : cleanText(input.customerPhone || '', 'Phone number', 40)
   const fulfillment = input.fulfillmentType
   const validFulfillment = source === 'store'
-    ? (restaurant.fulfillment_mode === 'pickup_only' ? fulfillment === 'pickup' : ['delivery', 'pickup'].includes(fulfillment))
+    ? (restaurant.fulfillment_mode === 'pickup_only' ? fulfillment === 'pickup' : ['delivery', 'pickup', 'dine_in'].includes(fulfillment))
     : ['delivery', 'pickup', 'dine_in'].includes(fulfillment)
   if (!validFulfillment) fail(400, 'Choose a valid order type.')
   const address = cleanText(input.deliveryAddress || '', 'Delivery address', 500, { required: source === 'store' && fulfillment === 'delivery' })
   const notes = cleanText(input.notes || '', 'Order note', 500)
+  const requestedBranchId = cleanText(input.branchId || '', 'Branch', 80)
+  const branch = requestedBranchId
+    ? await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1', requestedBranchId, restaurant.id)
+    : await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE restaurant_id=? AND is_primary=1 AND is_active=1', restaurant.id)
+  if (!branch) fail(400, 'Choose an active restaurant branch.')
+  const requestedTableId = cleanText(input.tableId || '', 'Dining table', 80)
+  const table = requestedTableId
+    ? await dbFirst(env, 'SELECT id FROM dining_tables WHERE id=? AND restaurant_id=? AND branch_id=? AND is_active=1', requestedTableId, restaurant.id, branch.id)
+    : null
+  if (requestedTableId && !table) fail(400, 'Choose an active table at the selected branch.')
+  if (fulfillment === 'dine_in' && !table) fail(400, 'Choose a dining table for dine-in orders.')
   const items = await validateOrderItems(env, restaurant.id, input.items)
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
   const tax = Math.round(subtotal * restaurant.tax_rate / 100)
@@ -559,7 +632,15 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
   const proofPath = source === 'store' && restaurant.prepayment_required ? input.paymentProofPath || '' : ''
   const requiresPrepayment = source === 'store' && restaurant.prepayment_required ? 1 : 0
   const day = dhakaDate()
+  const usageMonth = day.slice(0, 7)
+  const monthlyOrderLimit = Number(restaurant.plan_monthly_order_limit) || 0
   const createdAt = new Date().toISOString()
+  const reserveMonthlyOrder = env.DB.prepare(`INSERT INTO restaurant_monthly_order_usage
+    (restaurant_id,usage_month,order_count,reservation_id) VALUES (?,?,1,?)
+    ON CONFLICT (restaurant_id,usage_month) DO UPDATE SET
+      order_count=restaurant_monthly_order_usage.order_count+1,reservation_id=excluded.reservation_id
+    WHERE ?=0 OR restaurant_monthly_order_usage.order_count<?`)
+    .bind(restaurant.id, usageMonth, orderId, monthlyOrderLimit, monthlyOrderLimit)
   const orderNumberSequence = env.DB.prepare(`
     INSERT INTO order_number_sequences (restaurant_id, next_number)
       SELECT ?, COALESCE(MAX(order_number), 1000) + 1 FROM orders WHERE restaurant_id = ?
@@ -571,7 +652,7 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
     ON CONFLICT (restaurant_id, order_day) DO UPDATE SET last_serial = order_daily_sequences.last_serial + 1
   `).bind(restaurant.id, day, restaurant.id, day)
   const orderInsert = env.DB.prepare(`
-    INSERT INTO orders (id, restaurant_id, order_number, source, customer_name, customer_phone, customer_id,
+    INSERT INTO orders (id, restaurant_id, order_number, source, customer_name, customer_phone, customer_id,branch_id,table_id,
       delivery_address, fulfillment_type, notes, status, payment_status, payment_method, payment_reference,
       preparation_time_minutes, estimated_ready_at, payment_proof_path, payment_sender_number,
       payment_receiver_number, requires_prepayment, order_day, daily_serial, subtotal, tax, total, created_at)
@@ -581,25 +662,31 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
       seq.last_serial, ?, ?, ?, ?
     FROM order_number_sequences nums JOIN order_daily_sequences seq ON seq.restaurant_id = nums.restaurant_id
       AND seq.order_day = ? WHERE nums.restaurant_id = ?
+      AND EXISTS (SELECT 1 FROM restaurant_monthly_order_usage usage
+        WHERE usage.restaurant_id=? AND usage.usage_month=? AND usage.reservation_id=?)
   `).bind(
-    orderId, restaurant.id, source, name, phone, customerId, address, fulfillment, notes,
+    orderId, restaurant.id, source, name, phone, customerId, branch.id, table?.id || null, address, fulfillment, notes,
     'pending', source === 'pos' ? 'paid' : 'unpaid',
     paymentMethod, paymentReference, preparationTimeMinutes, '', proofPath, paymentSenderNumber, paymentReceiverNumber,
     requiresPrepayment,
-    day, subtotal, tax, total, createdAt, day, restaurant.id,
+    day, subtotal, tax, total, createdAt, day, restaurant.id, restaurant.id, usageMonth, orderId,
   )
   const insertItems = items.map((item) => env.DB.prepare(`
     INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).bind(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity))
-  const statements = [orderNumberSequence, dailySequence, orderInsert, ...insertItems]
+    SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM orders WHERE id=?)
+  `).bind(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity, orderId))
+  const statements = [reserveMonthlyOrder, orderNumberSequence, dailySequence, orderInsert, ...insertItems]
   if (requiresPrepayment) {
     statements.push(env.DB.prepare(`INSERT INTO store_order_payment_transactions
-      (restaurant_id,transaction_id,order_id,created_at) VALUES (?,?,?,?)`)
-      .bind(restaurant.id, paymentReference, orderId, createdAt))
+      (restaurant_id,transaction_id,order_id,created_at)
+      SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM orders WHERE id=?)`)
+      .bind(restaurant.id, paymentReference, orderId, createdAt, orderId))
   }
   try {
-    await env.DB.batch(statements)
+    const results = await env.DB.batch(statements)
+    if (!results[3]?.meta?.changes) {
+      fail(409, 'This restaurant has reached its monthly order limit. Please contact the restaurant or try again next month.')
+    }
   } catch (error) {
     if (requiresPrepayment && String(error.message).includes('store_order_payment_transactions')) {
       fail(409, 'This payment transaction ID has already been used for an order at this store.')
@@ -615,6 +702,7 @@ async function readCustomerOrders(env, restaurant, customer) {
     SELECT o.id, o.order_number, o.daily_serial, o.order_day, o.status, o.payment_status,
       o.payment_reference, o.fulfillment_type, o.preparation_time_minutes, o.estimated_ready_at,
       o.total, o.created_at,
+      EXISTS (SELECT 1 FROM store_reviews sr WHERE sr.order_id=o.id AND sr.customer_id=o.customer_id) AS has_review,
       (SELECT COUNT(*) FROM orders prior WHERE prior.restaurant_id = o.restaurant_id
         AND prior.order_day = o.order_day AND prior.daily_serial < o.daily_serial
         AND prior.status NOT IN ('completed', 'cancelled')) AS active_orders_ahead
@@ -622,12 +710,12 @@ async function readCustomerOrders(env, restaurant, customer) {
     ORDER BY o.created_at DESC LIMIT 100
   `, restaurant.id, customer.id)
   if (!orders.length) return []
-  const itemRows = await dbAll(env, `SELECT order_id, item_name AS name, quantity FROM order_items
+  const itemRows = await dbAll(env, `SELECT order_id, menu_item_id, item_name AS name, quantity FROM order_items
     WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY item_name`, ...orders.map((order) => order.id))
   const itemsByOrder = new Map()
   for (const item of itemRows) {
     const items = itemsByOrder.get(item.order_id) || []
-    items.push({ name: item.name, quantity: item.quantity })
+    items.push({ id: item.menu_item_id, name: item.name, quantity: item.quantity })
     itemsByOrder.set(item.order_id, items)
   }
   return orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
@@ -722,8 +810,9 @@ async function handleApi(request, env, ctx) {
   const url = new URL(request.url)
   const method = request.method.toUpperCase()
   const path = url.pathname
+  const route = (pattern) => matchPath(path, pattern)
   const authLimited = method === 'POST' && (
-    ['/api/auth/admin/bootstrap', '/api/auth/signup', '/api/auth/login'].includes(path)
+    ['/api/auth/admin/bootstrap', '/api/auth/signup', '/api/auth/login', '/api/staff/login'].includes(path)
     || /^\/api\/store\/[^/]+\/customer\/(?:register|login)$/.test(path)
   )
   if (authLimited) {
@@ -747,6 +836,10 @@ async function handleApi(request, env, ctx) {
   const ensureAdmin = () => authorize(request, env, ctx.session, 'platform_admin')
 
   if (path === '/api/health' && method === 'GET') return json({ ok: true, runtime: 'cloudflare-workers' })
+  if (path === '/api/public/plans' && method === 'GET') {
+    return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,monthly_order_limit
+      FROM plans WHERE is_active=1 ORDER BY monthly_price,name`) })
+  }
   if (path === '/api/auth/csrf' && method === 'GET') {
     if (!ctx.session.csrfToken) {
       const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
@@ -791,6 +884,8 @@ async function handleApi(request, env, ctx) {
     return json({ user: publicUser(user), csrfToken }, 201)
   }
   if (path === '/api/auth/signup' && method === 'POST') {
+    const freePlan = await dbFirst(env, "SELECT id FROM plans WHERE id='free' AND is_active=1 AND monthly_price=0")
+    if (!freePlan) fail(503, 'Restaurant signup is temporarily unavailable because the Free plan is not published.')
     const fullName = cleanText(input.fullName, 'Full name', 100, { required: true })
     const restaurantName = cleanText(input.restaurantName, 'Restaurant name', 100, { required: true })
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
@@ -806,6 +901,7 @@ async function handleApi(request, env, ctx) {
     if (referralCode && !referral) fail(400, 'That referral code is invalid or inactive.')
     const userId = crypto.randomUUID()
     const restaurantId = crypto.randomUUID()
+    const mainBranchId = crypto.randomUUID()
     const passwordHashValue = await passwordHash(env, userId, validateCredentialSalt(input.passwordSalt), input.passwordProof)
     const baseSlug = createSlug(restaurantName) || `restaurant-${randomHex(3)}`
     const slug = await dbFirst(env, 'SELECT id FROM restaurants WHERE slug = ? COLLATE NOCASE', baseSlug)
@@ -815,8 +911,12 @@ async function handleApi(request, env, ctx) {
       const signupStatements = [
         env.DB.prepare(`INSERT INTO users (id, email, full_name, password_hash, role, restaurant_id, created_at)
           VALUES (?, ?, ?, ?, 'owner', ?, ?)`).bind(userId, email, fullName, passwordHashValue, restaurantId, createdAt),
-        env.DB.prepare(`INSERT INTO restaurants (id, owner_user_id, name, slug, phone, address, created_at, subscription_requested_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).bind(restaurantId, userId, restaurantName, slug, phone, address, createdAt, createdAt),
+        env.DB.prepare(`INSERT INTO restaurants
+          (id,owner_user_id,name,slug,phone,address,plan_id,subscription_status,is_active,subscription_started_at,created_at)
+          VALUES (?,?,?,?,?,?,'free','active',1,?,?)`).bind(restaurantId, userId, restaurantName, slug, phone, address, createdAt, createdAt),
+        env.DB.prepare(`INSERT INTO restaurant_branches
+          (id,restaurant_id,name,code,is_primary,is_active,created_at) VALUES (?,?,'Main branch','main',1,1,?)`)
+          .bind(mainBranchId, restaurantId, createdAt),
       ]
       if (referral) {
         signupStatements.push(env.DB.prepare(`INSERT INTO restaurant_referrals
@@ -854,6 +954,68 @@ async function handleApi(request, env, ctx) {
     return new Response(null, { status: 204 })
   }
 
+  if (path === '/api/staff/login' && method === 'POST') {
+    const slug = cleanText(input.store, 'Store address', 50, { required: true }).toLowerCase()
+    const phone = normalizePhone(input.phone)
+    const pin = cleanText(input.pin, 'Staff PIN', 12, { required: true })
+    const staff = await dbFirst(env, `SELECT s.*,r.slug FROM restaurant_staff s
+      JOIN restaurants r ON r.id=s.restaurant_id
+      WHERE r.slug=? COLLATE NOCASE AND s.phone=? AND s.is_active=1`, slug, phone)
+    if (!staff || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, staff.pin_hash))) {
+      fail(401, 'Store, phone number, or staff PIN is incorrect.')
+    }
+    const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+    await setSession({ userId: null, sessionVersion: 0, staffId: staff.id, csrfToken, storeCustomers: {} })
+    return json({
+      staff: { id: staff.id, name: staff.full_name, phone: staff.phone, role: staff.role, branchId: staff.branch_id },
+      csrfToken,
+    })
+  }
+  if (path === '/api/staff/me' && method === 'GET') {
+    const staff = await authorizeStaff(env, ctx.session)
+    return json({ staff: { id: staff.id, name: staff.full_name, phone: staff.phone, role: staff.role, branchId: staff.branch_id } })
+  }
+  if (path === '/api/staff/logout' && method === 'POST') {
+    await authorizeStaff(env, ctx.session)
+    ctx.session = {}
+    ctx.cookieToken = ''
+    ctx.sessionChanged = true
+    ctx.expireCookie = true
+    return new Response(null, { status: 204 })
+  }
+  if (path === '/api/staff/orders' && method === 'GET') {
+    const staff = await authorizeStaff(env, ctx.session)
+    return json({ orders: await getOrderList(env, staff.restaurant_id, staff.branch_id) })
+  }
+  if (path === '/api/staff/orders' && method === 'POST') {
+    const staff = await authorizeStaff(env, ctx.session)
+    if (!['manager', 'cashier'].includes(staff.role)) fail(403, 'This staff role cannot create counter orders.')
+    const restaurant = await getRestaurant(env, staff.restaurant_id)
+    if (!restaurant.is_active || restaurant.subscription_status !== 'active') fail(403, 'An active subscription is required to create orders.')
+    const order = await createOrder(env, restaurant, { ...input, branchId: staff.branch_id }, 'pos')
+    return json({ order }, 201)
+  }
+  const staffOrderRoute = route('/api/staff/orders/:id')
+  if (staffOrderRoute && method === 'PATCH') {
+    const staff = await authorizeStaff(env, ctx.session)
+    const order = await dbFirst(env, 'SELECT * FROM orders WHERE id=? AND restaurant_id=? AND branch_id=?',
+      staffOrderRoute.id, staff.restaurant_id, staff.branch_id)
+    if (!order) fail(404, 'Order not found.')
+    const nextStatus = cleanText(input.status, 'Order status', 20, { required: true })
+    const roleStatuses = staff.role === 'kitchen'
+      ? { preparing: ['ready'], ready: ['completed'] }
+      : staff.role === 'manager'
+        ? { pending: ['confirmed', 'cancelled'], confirmed: ['preparing', 'cancelled'], preparing: ['ready', 'cancelled'], ready: ['completed', 'cancelled'] }
+        : {}
+    if (!roleStatuses[order.status]?.includes(nextStatus)) fail(403, 'This staff role cannot make that order status change.')
+    const estimatedReadyAt = nextStatus === 'preparing'
+      ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60000).toISOString()
+      : order.estimated_ready_at
+    await dbRun(env, 'UPDATE orders SET status=?,estimated_ready_at=? WHERE id=? AND restaurant_id=? AND branch_id=?',
+      nextStatus, estimatedReadyAt, order.id, staff.restaurant_id, staff.branch_id)
+    return json({ order: await dbFirst(env, 'SELECT * FROM orders WHERE id=?', order.id) })
+  }
+
   const ownerOverview = path === '/api/owner/overview' && method === 'GET'
   if (ownerOverview) {
     const user = await ensureOwner()
@@ -869,6 +1031,7 @@ async function handleApi(request, env, ctx) {
       menuCount: menuCount.count,
       publicStorePath: `/store/${restaurant.slug}`,
       analytics: await getAnalytics(env, user.restaurant_id),
+      orderUsage: await getMonthlyOrderUsage(env, user.restaurant_id, restaurant.plan_monthly_order_limit),
     })
   }
   if (path === '/api/owner/analytics' && method === 'GET') {
@@ -883,6 +1046,131 @@ async function handleApi(request, env, ctx) {
     const user = await ensureOwner()
     return json({ restaurant: await getRestaurant(env, user.restaurant_id) })
   }
+  if (path === '/api/owner/branches' && method === 'GET') {
+    const user = await ensureOwner()
+    return json(await getBranchManagementData(env, user.restaurant_id))
+  }
+  if (path === '/api/owner/branches' && method === 'POST') {
+    const user = await ensureOwner()
+    const name = cleanText(input.name, 'Branch name', 80, { required: true })
+    const codeInput = cleanText(input.code, 'Branch code', 32, { required: true }).toLowerCase()
+    const code = createSlug(codeInput)
+    if (!code || code !== codeInput) fail(400, 'Branch code must use lowercase letters, numbers, and hyphens.')
+    const address = cleanText(input.address || '', 'Branch address', 500)
+    const phone = cleanText(input.phone || '', 'Branch phone', 40)
+    try {
+      await dbRun(env, `INSERT INTO restaurant_branches
+        (id,restaurant_id,name,code,address,phone,created_at) VALUES (?,?,?,?,?,?,?)`,
+      crypto.randomUUID(), user.restaurant_id, name, code, address, phone, new Date().toISOString())
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE')) fail(409, 'That branch code is already in use.')
+      throw error
+    }
+    return json(await getBranchManagementData(env, user.restaurant_id), 201)
+  }
+  const ownerBranchRoute = route('/api/owner/branches/:id')
+  if (ownerBranchRoute && method === 'PATCH') {
+    const user = await ensureOwner()
+    const branch = await dbFirst(env, 'SELECT * FROM restaurant_branches WHERE id=? AND restaurant_id=?', ownerBranchRoute.id, user.restaurant_id)
+    if (!branch) fail(404, 'Restaurant branch not found.')
+    const name = cleanText(input.name, 'Branch name', 80, { required: true })
+    const address = cleanText(input.address || '', 'Branch address', 500)
+    const phone = cleanText(input.phone || '', 'Branch phone', 40)
+    if (input.isActive !== undefined && ![true, false, 0, 1, 'true', 'false'].includes(input.isActive)) fail(400, 'Choose whether this branch is active.')
+    const isActive = input.isActive === undefined || [true, 1, 'true'].includes(input.isActive) ? 1 : 0
+    if (branch.is_primary && !isActive) fail(409, 'The main branch must remain active.')
+    await dbRun(env, 'UPDATE restaurant_branches SET name=?,address=?,phone=?,is_active=? WHERE id=? AND restaurant_id=?',
+      name, address, phone, isActive, branch.id, user.restaurant_id)
+    return json({ branch: await dbFirst(env, 'SELECT * FROM restaurant_branches WHERE id=?', branch.id) })
+  }
+  const branchTablesRoute = route('/api/owner/branches/:branchId/tables')
+  if (branchTablesRoute && method === 'POST') {
+    const user = await ensureOwner()
+    const branch = await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1',
+      branchTablesRoute.branchId, user.restaurant_id)
+    if (!branch) fail(404, 'Restaurant branch not found.')
+    const tableNumber = cleanText(input.tableNumber, 'Table number', 20, { required: true })
+    const name = cleanText(input.name || '', 'Table name', 50)
+    const capacity = cleanLimit(input.capacity ?? 2, 'Table capacity', 100)
+    if (capacity < 1) fail(400, 'Table capacity must be between 1 and 100.')
+    try {
+      const id = crypto.randomUUID()
+      await dbRun(env, `INSERT INTO dining_tables
+        (id,restaurant_id,branch_id,table_number,name,capacity,qr_token,created_at)
+        VALUES (?,?,?,?,?,?,?,?)`, id, user.restaurant_id, branch.id, tableNumber, name, capacity, crypto.randomUUID(), new Date().toISOString())
+      return json({ table: await dbFirst(env, 'SELECT * FROM dining_tables WHERE id=?', id) }, 201)
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE')) fail(409, 'That table number already exists at this branch.')
+      throw error
+    }
+  }
+  const ownerTableRoute = route('/api/owner/tables/:id')
+  if (ownerTableRoute && method === 'PATCH') {
+    const user = await ensureOwner()
+    const table = await dbFirst(env, 'SELECT * FROM dining_tables WHERE id=? AND restaurant_id=?', ownerTableRoute.id, user.restaurant_id)
+    if (!table) fail(404, 'Dining table not found.')
+    const tableNumber = cleanText(input.tableNumber, 'Table number', 20, { required: true })
+    const name = cleanText(input.name || '', 'Table name', 50)
+    const capacity = cleanLimit(input.capacity ?? table.capacity, 'Table capacity', 100)
+    if (capacity < 1) fail(400, 'Table capacity must be between 1 and 100.')
+    const isActive = input.isActive === false || input.isActive === 'false' ? 0 : 1
+    if (!isActive && await dbFirst(env, `SELECT 1 AS active FROM orders
+      WHERE table_id=? AND status NOT IN ('completed','cancelled') LIMIT 1`, table.id)) {
+      fail(409, 'Complete or cancel active table orders before disabling this table.')
+    }
+    try {
+      await dbRun(env, 'UPDATE dining_tables SET table_number=?,name=?,capacity=?,is_active=? WHERE id=? AND restaurant_id=?',
+        tableNumber, name, capacity, isActive, table.id, user.restaurant_id)
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE')) fail(409, 'That table number already exists at this branch.')
+      throw error
+    }
+    return json({ table: await dbFirst(env, 'SELECT * FROM dining_tables WHERE id=?', table.id) })
+  }
+  if (path === '/api/owner/staff' && method === 'GET') {
+    const user = await ensureOwner()
+    return json({ staff: (await getBranchManagementData(env, user.restaurant_id)).staff })
+  }
+  if (path === '/api/owner/staff' && method === 'POST') {
+    const user = await ensureOwner()
+    const name = cleanText(input.name, 'Staff name', 100, { required: true })
+    const phone = normalizePhone(input.phone)
+    const pin = cleanText(input.pin, 'Staff PIN', 12, { required: true })
+    if (!/^\d{6,12}$/.test(pin)) fail(400, 'Staff PIN must contain 6 to 12 digits.')
+    const role = cleanText(input.role, 'Staff role', 20, { required: true })
+    if (!['manager','cashier','kitchen'].includes(role)) fail(400, 'Choose a valid staff role.')
+    const branch = await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1',
+      input.branchId, user.restaurant_id)
+    if (!branch) fail(400, 'Choose an active branch for this staff member.')
+    const id = crypto.randomUUID()
+    const now = new Date().toISOString()
+    try {
+      await dbRun(env, `INSERT INTO restaurant_staff
+        (id,restaurant_id,branch_id,full_name,phone,pin_hash,role,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, branch.id, name, phone, await bcrypt.hash(pin, 12), role, now, now)
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE')) fail(409, 'A staff account already uses this phone number.')
+      throw error
+    }
+    return json({ staff: await dbFirst(env, `SELECT id,branch_id,full_name,phone,role,is_active,created_at
+      FROM restaurant_staff WHERE id=?`, id) }, 201)
+  }
+  const ownerStaffRoute = route('/api/owner/staff/:id')
+  if (ownerStaffRoute && method === 'PATCH') {
+    const user = await ensureOwner()
+    const staff = await dbFirst(env, 'SELECT * FROM restaurant_staff WHERE id=? AND restaurant_id=?', ownerStaffRoute.id, user.restaurant_id)
+    if (!staff) fail(404, 'Staff account not found.')
+    const branch = await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1',
+      input.branchId || staff.branch_id, user.restaurant_id)
+    if (!branch) fail(400, 'Choose an active branch for this staff member.')
+    const role = cleanText(input.role || staff.role, 'Staff role', 20, { required: true })
+    if (!['manager','cashier','kitchen'].includes(role)) fail(400, 'Choose a valid staff role.')
+    const isActive = input.isActive === false || input.isActive === 'false' ? 0 : 1
+    await dbRun(env, 'UPDATE restaurant_staff SET branch_id=?,role=?,is_active=?,updated_at=? WHERE id=? AND restaurant_id=?',
+      branch.id, role, isActive, new Date().toISOString(), staff.id, user.restaurant_id)
+    return json({ staff: await dbFirst(env, `SELECT id,branch_id,full_name,phone,role,is_active,created_at
+      FROM restaurant_staff WHERE id=?`, staff.id) })
+  }
   if (path === '/api/owner/restaurant' && method === 'PATCH') {
     const user = await ensureOwner()
     const current = await getRestaurant(env, user.restaurant_id)
@@ -893,6 +1181,7 @@ async function handleApi(request, env, ctx) {
     const phone = cleanText(input.phone || '', 'Phone number', 40)
     const address = cleanText(input.address || '', 'Address', 500)
     const description = cleanText(input.description || '', 'Store description', 700)
+    const promotionText = cleanText(input.promotionText || '', 'Store promotion', 300)
     const preparationTimeMinutes = input.preparationTimeMinutes === undefined
       ? Number(current.preparation_time_minutes) || 20
       : Number(input.preparationTimeMinutes)
@@ -915,9 +1204,9 @@ async function handleApi(request, env, ctx) {
     let paymentQr = current.payment_qr_path
     try {
       paymentQr = input.paymentQr instanceof File && input.paymentQr.size ? await uploadImage(env, input.paymentQr) : current.payment_qr_path
-      await dbRun(env, `UPDATE restaurants SET name=?,slug=?,phone=?,address=?,description=?,logo_path=?,
+      await dbRun(env, `UPDATE restaurants SET name=?,slug=?,phone=?,address=?,description=?,promotion_text=?,logo_path=?,
         fulfillment_mode=?,preparation_time_minutes=?,prepayment_required=?,payment_instructions=?,payment_qr_path=? WHERE id=?`,
-      name, slug, phone, address, description, logo, fulfillmentMode, preparationTimeMinutes, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
+      name, slug, phone, address, description, promotionText, logo, fulfillmentMode, preparationTimeMinutes, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
     } catch (error) {
       if (logo !== current.logo_path) await deleteImage(env, logo)
       if (paymentQr !== current.payment_qr_path) await deleteImage(env, paymentQr)
@@ -938,12 +1227,12 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/owner/plans' && method === 'GET') {
     const user = await ensureOwner()
     const [plans, paymentMethods, payments, storePaymentMethods] = await Promise.all([
-      dbAll(env, `SELECT id,name,description,monthly_price,currency,trial_days,max_products,daily_view_limit
+      dbAll(env, `SELECT id,name,description,monthly_price,currency,trial_days,max_products,daily_view_limit,monthly_order_limit
         FROM plans WHERE is_active=1 ORDER BY monthly_price ASC,name ASC`),
       dbAll(env, `SELECT id,name,platform_receive_number FROM mfs_providers
         WHERE is_active=1 ORDER BY name`),
       dbAll(env, `SELECT sp.id,sp.provider_name,sp.receiver_number,sp.sender_number,sp.transaction_id,sp.months,
-        sp.amount,sp.status,sp.owner_note,sp.review_note,sp.created_at,sp.reviewed_at,p.name AS plan_name
+        sp.paid_months,sp.amount,sp.status,sp.owner_note,sp.review_note,sp.created_at,sp.reviewed_at,p.name AS plan_name
         FROM subscription_payments sp JOIN plans p ON p.id=sp.plan_id
         WHERE sp.restaurant_id=? ORDER BY sp.created_at DESC LIMIT 10`, user.restaurant_id),
       dbAll(env, `SELECT p.id,p.name,a.receive_number AS store_receive_number,COALESCE(a.is_active,0) AS store_is_active
@@ -965,6 +1254,14 @@ async function handleApi(request, env, ctx) {
     if (activeSubscription && plan.id !== restaurant.plan_id && plan.monthly_price <= currentMonthlyPrice) {
       fail(400, 'While your subscription is active, choose your current plan or a higher-priced plan.')
     }
+    if (Number(plan.monthly_price) === 0) {
+      if (activeSubscription && plan.id !== restaurant.plan_id) fail(400, 'Your active paid plan cannot be changed to Free.')
+      await dbRun(env, `UPDATE restaurants SET plan_id=?,subscription_status='active',is_active=1,
+        subscription_started_at=COALESCE(subscription_started_at,?),subscription_expires_at=NULL,
+        subscription_requested_at=NULL,subscription_note='Free plan' WHERE id=?`,
+      planId, new Date().toISOString(), user.restaurant_id)
+      return json({ restaurant: await getRestaurant(env, user.restaurant_id), freePlanActivated: true })
+    }
     const pending = await dbFirst(env, "SELECT id FROM subscription_payments WHERE restaurant_id=? AND status='pending' LIMIT 1", user.restaurant_id)
     if (pending) fail(409, 'A subscription payment is already waiting for verification.')
     const months = Number(input.months)
@@ -978,17 +1275,18 @@ async function handleApi(request, env, ctx) {
     const monthlyAmount = activeSubscription && plan.id !== restaurant.plan_id
       ? plan.monthly_price - currentMonthlyPrice
       : plan.monthly_price
-    const amount = monthlyAmount * months
+    const paidMonths = months === 12 ? 10 : months
+    const amount = monthlyAmount * paidMonths
     if (!Number.isSafeInteger(amount)) fail(400, 'Subscription amount is invalid.')
     const id = crypto.randomUUID()
     const createdAt = new Date().toISOString()
     try {
       await env.DB.batch([
         env.DB.prepare(`INSERT INTO subscription_payments
-          (id,restaurant_id,plan_id,provider_id,provider_name,receiver_number,sender_number,transaction_id,months,amount,owner_note,created_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+          (id,restaurant_id,plan_id,provider_id,provider_name,receiver_number,sender_number,transaction_id,months,paid_months,amount,owner_note,created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
           id, user.restaurant_id, planId, provider.id, provider.name, provider.platform_receive_number,
-          senderNumber, transactionId, months, amount, ownerNote, createdAt,
+          senderNumber, transactionId, months, paidMonths, amount, ownerNote, createdAt,
         ),
         env.DB.prepare(`UPDATE restaurants SET subscription_status=?,subscription_requested_at=?,subscription_note=?
           WHERE id=?`).bind(activeSubscription ? 'active' : 'pending', createdAt, ownerNote, user.restaurant_id),
@@ -999,27 +1297,6 @@ async function handleApi(request, env, ctx) {
     }
     return json({ restaurant: await getRestaurant(env, user.restaurant_id), payment: await dbFirst(env, 'SELECT * FROM subscription_payments WHERE id=?', id) }, 201)
   }
-  if (path === '/api/owner/subscription/start-trial' && method === 'POST') {
-    const user = await ensureOwner()
-    const restaurant = await getRestaurant(env, user.restaurant_id)
-    if (restaurant.trial_started_at) fail(409, 'This restaurant has already used its free trial.')
-    if (restaurant.subscription_status === 'suspended' || !restaurant.is_active) fail(409, 'Contact the platform administrator before starting a trial on a suspended store.')
-    if (restaurant.subscription_status === 'active' && (!restaurant.subscription_expires_at || restaurant.subscription_expires_at > new Date().toISOString())) fail(409, 'Your subscription is already active.')
-    const planId = cleanText(input.planId, 'Subscription plan', 80, { required: true })
-    const plan = await dbFirst(env, 'SELECT id,trial_days FROM plans WHERE id=? AND is_active=1', planId)
-    if (!plan) fail(404, 'That subscription plan is unavailable.')
-    if (!plan.trial_days) fail(400, 'This plan does not include a free trial.')
-    const startedAt = new Date().toISOString()
-    const expiresAt = new Date(Date.now() + plan.trial_days * 86400000).toISOString()
-    const result = await dbRun(env, `UPDATE restaurants SET plan_id=?,subscription_status='active',is_active=1,
-      subscription_started_at=?,subscription_expires_at=?,subscription_requested_at=NULL,
-      subscription_note='Free trial',trial_started_at=? WHERE id=? AND trial_started_at IS NULL`,
-    planId, startedAt, expiresAt, startedAt, user.restaurant_id)
-    if (!result.meta.changes) fail(409, 'This restaurant has already used its free trial.')
-    return json({ restaurant: await getRestaurant(env, user.restaurant_id), trialDays: plan.trial_days })
-  }
-
-  const route = (pattern) => matchPath(path, pattern)
   const ownerPaymentMethodRoute = route('/api/owner/payment-methods/:providerId')
   if (ownerPaymentMethodRoute && method === 'PUT') {
     const user = await ensureOwner()
@@ -1062,6 +1339,7 @@ async function handleApi(request, env, ctx) {
     const name = cleanText(input.name, 'Item name', 100, { required: true })
     const category = cleanText(input.category, 'Category', 50, { required: true })
     const description = cleanText(input.description || '', 'Item description', 300)
+    const promotionLabel = cleanText(input.promotionLabel || '', 'Promotion label', 80)
     const price = Number(input.price)
     if (!Number.isSafeInteger(price) || price < 1 || price > 10000000) fail(400, 'Enter a valid price greater than zero.')
     const restaurant = await getRestaurant(env, user.restaurant_id)
@@ -1070,8 +1348,8 @@ async function handleApi(request, env, ctx) {
     try {
       const count = await dbFirst(env, 'SELECT COUNT(*) AS count FROM menu_items WHERE restaurant_id=?', user.restaurant_id)
       if (restaurant.plan_max_products > 0 && count.count >= restaurant.plan_max_products) fail(403, `Your subscription plan allows up to ${restaurant.plan_max_products} menu products. Contact the platform administrator to change your plan.`)
-      await dbRun(env, `INSERT INTO menu_items (id,restaurant_id,name,category,description,price,image_path,created_at)
-        VALUES (?,?,?,?,?,?,?,?)`, id, user.restaurant_id, name, category, description, price, imagePath, new Date().toISOString())
+      await dbRun(env, `INSERT INTO menu_items (id,restaurant_id,name,category,description,price,image_path,promotion_label,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, name, category, description, price, imagePath, promotionLabel, new Date().toISOString())
       return json({ item: await dbFirst(env, 'SELECT * FROM menu_items WHERE id=? AND restaurant_id=?', id, user.restaurant_id) }, 201)
     } catch (error) {
       await deleteImage(env, imagePath)
@@ -1086,12 +1364,13 @@ async function handleApi(request, env, ctx) {
     const name = cleanText(input.name, 'Item name', 100, { required: true })
     const category = cleanText(input.category, 'Category', 50, { required: true })
     const description = cleanText(input.description || '', 'Item description', 300)
+    const promotionLabel = cleanText(input.promotionLabel || '', 'Promotion label', 80)
     const price = Number(input.price)
     if (!Number.isSafeInteger(price) || price < 1 || price > 10000000) fail(400, 'Enter a valid price greater than zero.')
     const imagePath = input.image instanceof File && input.image.size ? await uploadImage(env, input.image) : current.image_path
     const isAvailable = input.isAvailable === 'false' ? 0 : 1
-    await dbRun(env, `UPDATE menu_items SET name=?,category=?,description=?,price=?,image_path=?,is_available=?
-      WHERE id=? AND restaurant_id=?`, name, category, description, price, imagePath, isAvailable, menuItemRoute.id, user.restaurant_id)
+    await dbRun(env, `UPDATE menu_items SET name=?,category=?,description=?,price=?,image_path=?,promotion_label=?,is_available=?
+      WHERE id=? AND restaurant_id=?`, name, category, description, price, imagePath, promotionLabel, isAvailable, menuItemRoute.id, user.restaurant_id)
     if (imagePath !== current.image_path) await deleteImage(env, current.image_path)
     return json({ item: await dbFirst(env, 'SELECT * FROM menu_items WHERE id=? AND restaurant_id=?', menuItemRoute.id, user.restaurant_id) })
   }
@@ -1107,6 +1386,47 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/owner/orders' && method === 'GET') {
     const user = await ensureOwner()
     return json({ orders: await getOrderList(env, user.restaurant_id) })
+  }
+  if (path === '/api/owner/reviews' && method === 'GET') {
+    const user = await ensureOwner()
+    const restaurantId = user.restaurant_id
+    const summary = await dbFirst(env, `SELECT
+      (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=?) AS review_count,
+      (SELECT ROUND(AVG(service_rating),2) FROM store_reviews WHERE restaurant_id=?) AS service_average,
+      (SELECT ROUND(AVG(rating),2) FROM (
+        SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=?
+        UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=?
+      )) AS average_rating,
+      (SELECT COUNT(*) FROM (
+        SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=?
+        UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=?
+      )) AS rating_count`,
+    restaurantId, restaurantId, restaurantId, restaurantId, restaurantId, restaurantId)
+    const products = await dbAll(env, `SELECT product_id,product_name,ROUND(AVG(rating),2) AS average_rating,
+      COUNT(*) AS rating_count FROM product_reviews WHERE restaurant_id=?
+      GROUP BY product_id,product_name ORDER BY average_rating DESC,product_name`, restaurantId)
+    const reviews = await dbAll(env, `SELECT sr.id,sr.service_rating,sr.note,sr.created_at,
+      c.full_name AS customer_name,c.phone AS customer_phone FROM store_reviews sr
+      JOIN customers c ON c.id=sr.customer_id WHERE sr.restaurant_id=? ORDER BY sr.created_at DESC LIMIT 100`,
+    restaurantId)
+    const productReviews = reviews.length
+      ? await dbAll(env, `SELECT review_id,product_name,rating FROM product_reviews
+        WHERE review_id IN (${reviews.map(() => '?').join(',')}) ORDER BY product_name`,
+      ...reviews.map((review) => review.id))
+      : []
+    const productsByReview = new Map()
+    for (const product of productReviews) {
+      const list = productsByReview.get(product.review_id) || []
+      list.push({ name: product.product_name, rating: product.rating })
+      productsByReview.set(product.review_id, list)
+    }
+    return json({
+      report: {
+        summary,
+        products,
+        reviews: reviews.map((review) => ({ ...review, products: productsByReview.get(review.id) || [] })),
+      },
+    })
   }
   const ownerProofRoute = route('/api/owner/orders/:id/payment-proof')
   if (ownerProofRoute && method === 'GET') {
@@ -1174,13 +1494,29 @@ async function handleApi(request, env, ctx) {
   if (storeRoute && method === 'GET') {
     const restaurant = await findAvailableStore(env, storeRoute.slug)
     if (!restaurant) fail(404, 'This restaurant store is not available.')
+    const requestedTableToken = cleanText(url.searchParams.get('table') || '', 'Table QR token', 100)
+    const requestedBranchId = cleanText(url.searchParams.get('branch') || '', 'Branch', 80)
+    const qrTable = requestedTableToken
+      ? await dbFirst(env, `SELECT t.id,t.branch_id,t.table_number,t.name,b.name AS branch_name
+        FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+        WHERE t.restaurant_id=? AND t.qr_token=? AND t.is_active=1 AND b.is_active=1`, restaurant.id, requestedTableToken)
+      : null
+    if (requestedTableToken && !qrTable) fail(404, 'This dining table QR code is not available.')
+    if (qrTable && requestedBranchId && requestedBranchId !== qrTable.branch_id) fail(400, 'The selected branch does not match this table QR code.')
+    const selectedBranchId = qrTable?.branch_id || requestedBranchId
+    const selectedBranch = selectedBranchId
+      ? await dbFirst(env, 'SELECT id,name,code FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1', selectedBranchId, restaurant.id)
+      : await dbFirst(env, 'SELECT id,name,code FROM restaurant_branches WHERE restaurant_id=? AND is_primary=1 AND is_active=1', restaurant.id)
+    if (!selectedBranch) fail(404, 'Choose an active restaurant branch.')
+    const branches = await dbAll(env, `SELECT id,name,code FROM restaurant_branches
+      WHERE restaurant_id=? AND is_active=1 ORDER BY is_primary DESC,name`, restaurant.id)
+    const tables = await dbAll(env, `SELECT id,table_number,name,capacity FROM dining_tables
+      WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`, restaurant.id, selectedBranch.id)
     const date = dhakaDate()
-    const view = await dbFirst(env, `INSERT INTO store_daily_views (restaurant_id,view_date,view_count)
+    await dbRun(env, `INSERT INTO store_daily_views (restaurant_id,view_date,view_count)
       VALUES (?,?,1) ON CONFLICT (restaurant_id,view_date) DO UPDATE SET view_count=view_count+1
-      WHERE ?=0 OR store_daily_views.view_count < ? RETURNING view_count`,
-    restaurant.id, date, restaurant.plan_daily_view_limit || 0, restaurant.plan_daily_view_limit || 0)
-    if (!view) fail(429, 'This store has reached its daily page-view limit and will reopen tomorrow at midnight Bangladesh time.')
-    const menu = await dbAll(env, `SELECT id,name,category,description,price,image_path FROM menu_items
+      `, restaurant.id, date)
+    const menu = await dbAll(env, `SELECT id,name,category,description,price,image_path,promotion_label FROM menu_items
       WHERE restaurant_id=? AND is_available=1 ORDER BY category,name`, restaurant.id)
     const paymentMethods = restaurant.prepayment_required
       ? await dbAll(env, `SELECT p.id,p.name,a.receive_number FROM restaurant_payment_accounts a
@@ -1190,13 +1526,20 @@ async function handleApi(request, env, ctx) {
       restaurant: {
         id: restaurant.id, name: restaurant.name, slug: restaurant.slug, phone: restaurant.phone,
         address: restaurant.address, description: restaurant.description, logo_path: restaurant.logo_path,
+        promotion_text: restaurant.promotion_text,
         tax_rate: restaurant.tax_rate, fulfillment_mode: restaurant.fulfillment_mode,
         preparation_time_minutes: restaurant.preparation_time_minutes,
         prepayment_required: restaurant.prepayment_required, payment_instructions: restaurant.payment_instructions,
         payment_qr_path: restaurant.payment_qr_path,
+        monthly_order_limit: restaurant.plan_monthly_order_limit,
       },
       menu,
       paymentMethods,
+      branches,
+      selectedBranch,
+      tables,
+      selectedTable: qrTable ? { id: qrTable.id, table_number: qrTable.table_number, name: qrTable.name } : null,
+      orderUsage: await getMonthlyOrderUsage(env, restaurant.id, restaurant.plan_monthly_order_limit),
     }, 200, { 'cache-control': 'no-store' })
   }
   const storePresenceRoute = route('/api/store/:slug/presence')
@@ -1259,6 +1602,53 @@ async function handleApi(request, env, ctx) {
     if (!customer) fail(401, 'Sign in with your phone number and PIN to view orders.')
     return json({ orders: await readCustomerOrders(env, restaurant, customer) })
   }
+  const customerReviewRoute = route('/api/store/:slug/customer/orders/:orderId/review')
+  if (customerReviewRoute && method === 'POST') {
+    const restaurant = await findAvailableStore(env, customerReviewRoute.slug)
+    if (!restaurant) fail(404, 'This restaurant store is not available.')
+    const customer = await storeCustomer(env, ctx.session, restaurant.id)
+    if (!customer) fail(401, 'Sign in with your phone number and PIN to leave feedback.')
+    const order = await dbFirst(env, `SELECT id FROM orders WHERE id=? AND restaurant_id=? AND customer_id=?
+      AND source='store' AND status='completed'`, customerReviewRoute.orderId, restaurant.id, customer.id)
+    if (!order) fail(409, 'Feedback is available after this customer order is completed.')
+    if (await dbFirst(env, 'SELECT id FROM store_reviews WHERE order_id=?', order.id)) {
+      fail(409, 'Feedback has already been submitted for this order.')
+    }
+    const serviceRating = Number(input.serviceRating)
+    if (!Number.isInteger(serviceRating) || serviceRating < 1 || serviceRating > 5) fail(400, 'Rate the restaurant service from 1 to 5.')
+    const note = cleanText(input.note || '', 'Feedback note', 1000)
+    const purchasedProducts = await dbAll(env, `SELECT menu_item_id,MAX(item_name) AS item_name
+      FROM order_items WHERE order_id=? AND menu_item_id IS NOT NULL GROUP BY menu_item_id`, order.id)
+    const productRatings = input.productRatings
+    if (!Array.isArray(productRatings) || productRatings.length !== purchasedProducts.length) {
+      fail(400, 'Rate each food item included in this order.')
+    }
+    const ratingsByProduct = new Map()
+    for (const productRating of productRatings) {
+      if (!productRating || typeof productRating.productId !== 'string' || ratingsByProduct.has(productRating.productId)) {
+        fail(400, 'Product ratings are invalid.')
+      }
+      const rating = Number(productRating.rating)
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) fail(400, 'Rate each food item from 1 to 5.')
+      ratingsByProduct.set(productRating.productId, rating)
+    }
+    if (purchasedProducts.some((product) => !ratingsByProduct.has(product.menu_item_id))) {
+      fail(400, 'Rate each food item included in this order.')
+    }
+    const reviewId = crypto.randomUUID()
+    const createdAt = new Date().toISOString()
+    const statements = [
+      env.DB.prepare(`INSERT INTO store_reviews
+        (id,restaurant_id,customer_id,order_id,service_rating,note,created_at) VALUES (?,?,?,?,?,?,?)`)
+        .bind(reviewId, restaurant.id, customer.id, order.id, serviceRating, note, createdAt),
+      ...purchasedProducts.map((product) => env.DB.prepare(`INSERT INTO product_reviews
+        (id,restaurant_id,review_id,product_id,product_name,rating,created_at) VALUES (?,?,?,?,?,?,?)`)
+        .bind(crypto.randomUUID(), restaurant.id, reviewId, product.menu_item_id, product.item_name,
+          ratingsByProduct.get(product.menu_item_id), createdAt)),
+    ]
+    await env.DB.batch(statements)
+    return json({ ok: true }, 201)
+  }
   const customerLogoutRoute = route('/api/store/:slug/customer/logout')
   if (customerLogoutRoute && method === 'POST') {
     const restaurant = await findAvailableStore(env, customerLogoutRoute.slug)
@@ -1276,7 +1666,7 @@ async function handleApi(request, env, ctx) {
       try { input.items = JSON.parse(input.items) } catch { fail(400, 'Order items are invalid.') }
     }
     const validFulfillment = restaurant.fulfillment_mode === 'pickup_only'
-      ? input.fulfillmentType === 'pickup' : ['delivery', 'pickup'].includes(input.fulfillmentType)
+      ? input.fulfillmentType === 'pickup' : ['delivery', 'pickup', 'dine_in'].includes(input.fulfillmentType)
     if (!validFulfillment) fail(400, 'Choose a valid order type.')
     cleanText(input.deliveryAddress || '', 'Delivery address', 500, { required: input.fulfillmentType === 'delivery' })
     cleanText(input.notes || '', 'Order note', 500)
@@ -1401,7 +1791,8 @@ async function handleApi(request, env, ctx) {
     const eventId = crypto.randomUUID()
     const eventNote = `Verified ${payment.provider_name} transaction ${payment.transaction_id}${reviewNote ? ` · ${reviewNote}` : ''}`
     const referral = await dbFirst(env, 'SELECT referral_code_id,commission_per_month FROM restaurant_referrals WHERE restaurant_id=?', payment.restaurant_id)
-    const commissionAmount = referral ? referral.commission_per_month * payment.months : 0
+    const paidMonths = Number(payment.paid_months) || payment.months
+    const commissionAmount = referral ? referral.commission_per_month * paidMonths : 0
     if (referral && !Number.isSafeInteger(commissionAmount)) fail(400, 'Referral commission amount is invalid.')
     const statements = [
       env.DB.prepare(`INSERT INTO subscription_events (id,restaurant_id,admin_user_id,action,plan_id,note,created_at)
@@ -1420,7 +1811,7 @@ async function handleApi(request, env, ctx) {
         (id,subscription_event_id,restaurant_id,referral_code_id,months,commission_per_month,amount,created_at)
         SELECT ?,?,?,?,?,?,?,? WHERE EXISTS
           (SELECT 1 FROM subscription_payments WHERE id=? AND status='accepted' AND subscription_event_id=?)`)
-        .bind(crypto.randomUUID(), eventId, payment.restaurant_id, referral.referral_code_id, payment.months,
+        .bind(crypto.randomUUID(), eventId, payment.restaurant_id, referral.referral_code_id, paidMonths,
           referral.commission_per_month, commissionAmount, reviewedAt, payment.id, eventId))
     }
     const results = await env.DB.batch(statements)
@@ -1438,7 +1829,7 @@ async function handleApi(request, env, ctx) {
       dbFirst(env, 'SELECT COUNT(*) AS count FROM orders'),
       dbFirst(env, "SELECT COALESCE(SUM(total),0) AS amount FROM orders WHERE payment_status='paid' AND status!='cancelled'"),
     ])
-    return json({ overview: { restaurants: restaurants.count, activeRestaurants: activeRestaurants.count, pendingSubscriptions: pendingSubscriptions.count, orders: orders.count, revenue: revenue.amount, viewsToday: traffic.viewsToday, liveVisitors: traffic.liveVisitors, storesAtLimit: traffic.storesAtLimit } })
+    return json({ overview: { restaurants: restaurants.count, activeRestaurants: activeRestaurants.count, pendingSubscriptions: pendingSubscriptions.count, orders: orders.count, revenue: revenue.amount, viewsToday: traffic.viewsToday, liveVisitors: traffic.liveVisitors, storesAtOrderLimit: traffic.storesAtOrderLimit } })
   }
   if (path === '/api/admin/traffic' && method === 'GET') {
     await ensureAdmin()
@@ -1492,23 +1883,85 @@ async function handleApi(request, env, ctx) {
     const viewDate = dhakaDate()
     const restaurants = await dbAll(env, `SELECT r.id,r.name,r.slug,r.phone,r.address,r.description,r.logo_path,
       r.fulfillment_mode,r.tax_rate,r.prepayment_required,r.payment_instructions,r.payment_qr_path,r.is_active,
-      COALESCE(p.max_products,0) AS max_products,COALESCE(p.daily_view_limit,0) AS daily_view_limit,
+      COALESCE(p.max_products,0) AS max_products,COALESCE(p.monthly_order_limit,0) AS monthly_order_limit,
+      (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day LIKE ?) AS orders_this_month,
+      CASE WHEN COALESCE(p.monthly_order_limit,0)>0 AND
+        (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day LIKE ?)>=p.monthly_order_limit THEN 1 ELSE 0 END AS order_limit_reached,
       (SELECT COUNT(*) FROM menu_items mi WHERE mi.restaurant_id=r.id) AS menu_count,
       COALESCE(v.view_count,0) AS views_today,
       (SELECT COUNT(*) FROM store_live_visitors lv WHERE lv.restaurant_id=r.id AND lv.last_seen_at>=?) AS live_visitors,
-      CASE WHEN COALESCE(p.daily_view_limit,0)>0 AND COALESCE(v.view_count,0)>=p.daily_view_limit THEN 1 ELSE 0 END AS view_limit_reached,
       CASE WHEN r.subscription_status='active' AND r.subscription_expires_at IS NOT NULL AND r.subscription_expires_at<=? THEN 'expired' ELSE r.subscription_status END AS subscription_status,
       r.subscription_requested_at,r.subscription_started_at,r.subscription_expires_at,r.trial_started_at,r.subscription_note,r.created_at,
       u.email AS owner_email,u.full_name AS owner_name,p.id AS plan_id,p.name AS plan_name,p.monthly_price,
-      p.trial_days AS plan_trial_days,p.currency,rc.code AS referral_code,rc.referrer_name,
+      p.currency,rc.code AS referral_code,rc.referrer_name,
       rr.commission_per_month AS referral_commission_per_month,COUNT(DISTINCT o.id) AS order_count,
+      (SELECT ROUND(AVG(rating),2) FROM (
+        SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=r.id
+        UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=r.id
+      )) AS average_rating,
+      (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=r.id) AS review_count,
       COALESCE(SUM(CASE WHEN o.payment_status='paid' AND o.status!='cancelled' THEN o.total ELSE 0 END),0) AS revenue
       FROM restaurants r JOIN users u ON u.id=r.owner_user_id LEFT JOIN plans p ON p.id=r.plan_id
       LEFT JOIN restaurant_referrals rr ON rr.restaurant_id=r.id LEFT JOIN referral_codes rc ON rc.id=rr.referral_code_id
       LEFT JOIN store_daily_views v ON v.restaurant_id=r.id AND v.view_date=?
       LEFT JOIN orders o ON o.restaurant_id=r.id GROUP BY r.id ORDER BY r.created_at DESC`,
-    Date.now() - 60000, new Date().toISOString(), viewDate)
+    `${viewDate.slice(0, 7)}%`, `${viewDate.slice(0, 7)}%`, Date.now() - 60000, new Date().toISOString(), viewDate)
     return json({ restaurants })
+  }
+  if (path === '/api/admin/reviews' && method === 'GET') {
+    await ensureAdmin()
+    const stores = await dbAll(env, `SELECT r.id,r.name,r.slug,u.full_name AS owner_name,
+      (SELECT ROUND(AVG(rating),2) FROM (
+        SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=r.id
+        UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=r.id
+      )) AS average_rating,
+      (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=r.id) AS review_count
+      FROM restaurants r JOIN users u ON u.id=r.owner_user_id ORDER BY average_rating DESC,r.name`)
+    const reviews = await dbAll(env, `SELECT sr.id,sr.restaurant_id,r.name AS restaurant_name,
+      sr.service_rating,sr.note,sr.created_at,c.full_name AS customer_name
+      FROM store_reviews sr JOIN restaurants r ON r.id=sr.restaurant_id
+      JOIN customers c ON c.id=sr.customer_id ORDER BY sr.created_at DESC LIMIT 200`)
+    return json({ stores, reviews })
+  }
+  const deleteRestaurantRoute = route('/api/admin/restaurants/:id')
+  if (deleteRestaurantRoute && method === 'DELETE') {
+    await ensureAdmin()
+    const restaurant = await dbFirst(env, 'SELECT id,owner_user_id,logo_path,payment_qr_path FROM restaurants WHERE id=?', deleteRestaurantRoute.id)
+    if (!restaurant) fail(404, 'Restaurant not found.')
+    const menuImages = await dbAll(env, 'SELECT image_path FROM menu_items WHERE restaurant_id=?', restaurant.id)
+    const paymentProofs = await dbAll(env, 'SELECT payment_proof_path FROM orders WHERE restaurant_id=?', restaurant.id)
+    const publicPaths = [restaurant.logo_path, restaurant.payment_qr_path, ...menuImages.map((item) => item.image_path)].filter(Boolean)
+    const privatePaths = paymentProofs.map((order) => order.payment_proof_path).filter(Boolean)
+    const publicKeys = publicPaths.map((imagePath) => {
+      const match = imagePath.match(/^\/uploads\/([\da-f-]{36}\.(?:png|jpg|webp))$/i)
+      if (!match) fail(500, 'Restaurant media contains an invalid stored file path.')
+      return `store-media/${match[1]}`
+    })
+    const privateKeys = privatePaths.map((imagePath) => {
+      if (!/^[\da-f-]{36}\.(?:png|jpg|webp)$/i.test(imagePath)) {
+        fail(500, 'Restaurant payment proofs contain an invalid stored file path.')
+      }
+      return `payment-proofs/${imagePath}`
+    })
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM referral_commissions WHERE restaurant_id=?').bind(restaurant.id),
+      env.DB.prepare('DELETE FROM subscription_payments WHERE restaurant_id=?').bind(restaurant.id),
+      env.DB.prepare('DELETE FROM subscription_events WHERE restaurant_id=?').bind(restaurant.id),
+      env.DB.prepare('DELETE FROM restaurants WHERE id=?').bind(restaurant.id),
+      env.DB.prepare(`DELETE FROM users WHERE id=? AND role='owner'
+        AND NOT EXISTS (SELECT 1 FROM restaurants WHERE owner_user_id=?)`)
+        .bind(restaurant.owner_user_id, restaurant.owner_user_id),
+    ])
+    try {
+      const mediaKeys = [...new Set([...publicKeys, ...privateKeys])]
+      for (let index = 0; index < mediaKeys.length; index += 1000) {
+        await env.MEDIA.delete(mediaKeys.slice(index, index + 1000))
+      }
+    } catch (error) {
+      console.error(`Restaurant ${restaurant.id} was deleted, but media cleanup failed:`, error)
+      fail(500, 'Restaurant data was deleted, but uploaded files could not all be removed.')
+    }
+    return json({ deleted: true })
   }
   if (path === '/api/admin/plans' && method === 'GET') {
     await ensureAdmin()
@@ -1521,11 +1974,10 @@ async function handleApi(request, env, ctx) {
     const monthlyPrice = Number(input.monthlyPrice)
     if (!Number.isSafeInteger(monthlyPrice) || monthlyPrice < 0 || monthlyPrice > 10000000) fail(400, 'Enter a valid monthly price in BDT.')
     const maxProducts = cleanLimit(input.maxProducts ?? 0, 'Maximum products')
-    const dailyViewLimit = cleanLimit(input.dailyViewLimit ?? 0, 'Daily store-view limit')
-    const trialDays = cleanLimit(input.trialDays ?? 14, 'Trial duration', 365)
+    const monthlyOrderLimit = cleanLimit(input.monthlyOrderLimit ?? 0, 'Monthly order limit')
     const id = crypto.randomUUID()
-    await dbRun(env, `INSERT INTO plans (id,name,description,monthly_price,trial_days,max_products,daily_view_limit,created_at)
-      VALUES (?,?,?,?,?,?,?,?)`, id, name, description, monthlyPrice, trialDays, maxProducts, dailyViewLimit, new Date().toISOString())
+    await dbRun(env, `INSERT INTO plans (id,name,description,monthly_price,trial_days,max_products,daily_view_limit,monthly_order_limit,created_at)
+      VALUES (?,?,?, ?,0,?,0,?,?)`, id, name, description, monthlyPrice, maxProducts, monthlyOrderLimit, new Date().toISOString())
     return json({ plan: await dbFirst(env, 'SELECT * FROM plans WHERE id=?', id) }, 201)
   }
   const planRoute = route('/api/admin/plans/:id')
@@ -1538,11 +1990,11 @@ async function handleApi(request, env, ctx) {
     const monthlyPrice = Number(input.monthlyPrice)
     if (!Number.isSafeInteger(monthlyPrice) || monthlyPrice < 0 || monthlyPrice > 10000000) fail(400, 'Enter a valid monthly price in BDT.')
     const maxProducts = input.maxProducts === undefined ? existing.max_products : cleanLimit(input.maxProducts, 'Maximum products')
-    const dailyViewLimit = input.dailyViewLimit === undefined ? existing.daily_view_limit : cleanLimit(input.dailyViewLimit, 'Daily store-view limit')
-    const trialDays = input.trialDays === undefined ? existing.trial_days : cleanLimit(input.trialDays, 'Trial duration', 365)
+    const monthlyOrderLimit = input.monthlyOrderLimit === undefined ? existing.monthly_order_limit : cleanLimit(input.monthlyOrderLimit, 'Monthly order limit')
     const isActive = input.isActive === false || input.isActive === 'false' ? 0 : 1
-    await dbRun(env, 'UPDATE plans SET name=?,description=?,monthly_price=?,trial_days=?,max_products=?,daily_view_limit=?,is_active=? WHERE id=?',
-      name, description, monthlyPrice, trialDays, maxProducts, dailyViewLimit, isActive, planRoute.id)
+    if (existing.id === 'free' && monthlyPrice !== 0) fail(400, 'The Free plan price must remain zero.')
+    await dbRun(env, 'UPDATE plans SET name=?,description=?,monthly_price=?,trial_days=0,max_products=?,daily_view_limit=0,monthly_order_limit=?,is_active=? WHERE id=?',
+      name, description, monthlyPrice, maxProducts, monthlyOrderLimit, isActive, planRoute.id)
     return json({ plan: await dbFirst(env, 'SELECT * FROM plans WHERE id=?', planRoute.id) })
   }
   if (path === '/api/admin/referrals' && method === 'GET') {
