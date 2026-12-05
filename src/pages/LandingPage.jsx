@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import {
   ArrowDown, ArrowRight, BarChart3, Building2, Check, ChevronRight,
   ClipboardList, QrCode, ShieldCheck, ShoppingBag, Users,
@@ -6,7 +6,193 @@ import {
 import BrandLogo from '../components/BrandLogo'
 import { getLocale } from '../i18n'
 
+const css = `
+.fw {
+  --ink: #0b1712;
+  --deep: #08130f;
+  --green: #12392b;
+  --gold: #e4bd75;
+  --gold-dark: #85601f;
+  --cream: #f8f5ee;
+  --muted: #5d6963;
+  --line: rgba(11, 23, 18, .1);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif Bengali", serif;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Bengali", sans-serif;
+  line-height: 1.6;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+.fw *, .fw *::before, .fw *::after { box-sizing: border-box; }
+.fw h1, .fw h2, .fw h3, .fw p, .fw ul { margin: 0; padding: 0; }
+.fw a { color: inherit; text-decoration: none; }
+.fw a:focus-visible, .fw select:focus-visible, .fw input:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.fw-wrap { width: min(1160px, 100% - 40px); margin-inline: auto; }
+/* Type */
+.fw h1, .fw h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -.025em; text-wrap: balance; }
+.fw h1 { font-size: clamp(2.6rem, 5.6vw, 4.6rem); line-height: 1.04; margin: 20px 0 24px; color: #fff; }
+.fw h1 em { color: var(--gold); }
+.fw h2 { font-size: clamp(2rem, 3.8vw, 3.1rem); line-height: 1.12; margin: 14px 0 16px; }
+.fw h3 { font-size: 1.12rem; line-height: 1.35; margin-bottom: 10px; }
+.fw-kicker { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .18em; color: var(--gold-dark); }
+/* Buttons */
+.fw .fw-btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 52px; padding: 0 24px; border: 1px solid transparent; border-radius: 999px; font-weight: 650; font-size: .94rem; transition: transform .18s, background-color .18s; }
+.fw .fw-btn:hover { transform: translateY(-2px); }
+.fw .fw-btn-sm { min-height: 42px; padding: 0 18px; font-size: .85rem; }
+.fw .fw-btn-gold { background: linear-gradient(135deg, #f3d89f, #d9ab5a); color: #1d1404; box-shadow: 0 8px 24px rgba(217, 171, 90, .24); }
+.fw .fw-btn-ghost { color: #fff; border-color: rgba(255, 255, 255, .2); }
+.fw .fw-btn-ghost:hover { background: rgba(255, 255, 255, .07); }
+.fw .fw-btn-outline { border-color: currentColor; }
+/* Nav */
+.fw-nav { position: sticky; top: 0; z-index: 20; background: rgba(8, 19, 15, .96); color: #fff; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.fw-nav-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 74px; }
+.fw-brand { display: inline-flex; align-items: center; gap: 10px; font-family: var(--serif); font-size: 1.35rem; }
+.fw-brand > :first-child { width: 34px; height: 34px; }
+.fw-nav-links { display: flex; gap: 32px; font-size: .9rem; }
+.fw .fw-nav-links a, .fw .fw-login { color: rgba(255, 255, 255, .72); }
+.fw .fw-nav-links a:hover, .fw .fw-login:hover { color: #fff; }
+.fw-nav-actions { display: flex; align-items: center; gap: 20px; font-size: .9rem; }
+/* Hero */
+.fw-hero { background: radial-gradient(ellipse at 82% 25%, rgba(54, 128, 94, .38), transparent 52%), radial-gradient(ellipse at 5% 100%, rgba(228, 189, 117, .13), transparent 45%), var(--deep); color: #fff; padding: 88px 0 28px; }
+.fw-hero .fw-kicker, .fw-dark .fw-kicker, .fw-cta .fw-kicker { color: var(--gold); }
+.fw-hero-grid { display: grid; grid-template-columns: 1.05fr .95fr; align-items: center; gap: 64px; }
+.fw-lead { max-width: 520px; font-size: 1.1rem; color: rgba(255, 255, 255, .72); }
+.fw-hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 34px 0 26px; }
+.fw-proof { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: .84rem; color: rgba(255, 255, 255, .66); }
+.fw-proof svg { color: var(--gold); }
+.fw-proof i { width: 4px; height: 4px; border-radius: 50%; background: var(--gold); }
+.fw .fw-hero-foot { margin: 76px auto 0; padding-top: 24px; border-top: 1px solid rgba(255, 255, 255, .09); text-align: center; font-family: var(--serif); font-style: italic; color: rgba(255, 255, 255, .6); }
+/* Dashboard art */
+.fw-art { position: relative; padding: 24px 0; min-width: 0; }
+.fw-art b, .fw-art small { display: block; }
+.fw-art small { font-size: .7rem; color: #738078; }
+.fw-window { background: #fdfcf9; color: var(--ink); border-radius: 22px; overflow: hidden; box-shadow: 0 0 0 8px rgba(255, 255, 255, .07), 0 40px 80px rgba(0, 0, 0, .45); }
+.fw-window-top { display: flex; align-items: center; gap: 11px; padding: 14px 20px; border-bottom: 1px solid var(--line); font-size: .85rem; line-height: 1.35; }
+.fw-window-logo > * { display: block; width: 32px; height: 32px; }
+.fw-live { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: .74rem; font-weight: 650; color: #19714a; }
+.fw-live i, .fw-order i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #2fb477; }
+.fw-window-body { display: grid; gap: 14px; padding: 20px; }
+.fw-window-title, .fw-chart-head, .fw-chart-foot, .fw-order { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.fw-chip { font-size: .72rem; padding: 4px 11px; border: 1px solid var(--line); border-radius: 99px; }
+.fw-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fw-stats > div { padding: 15px; border-radius: 14px; background: #f1eee6; }
+.fw-stats > div:first-child { background: var(--green); color: #fff; }
+.fw-stats > div:first-child small, .fw-stats > div:first-child span { color: #bfd1c8; }
+.fw-stats b { font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+.fw-stats span { font-size: .7rem; color: #738078; }
+.fw-chart { border: 1px solid var(--line); border-radius: 14px; padding: 15px; font-size: .8rem; }
+.fw-bars { display: flex; align-items: flex-end; gap: 7px; height: 118px; margin: 16px 0 8px; }
+.fw-bars i { flex: 1; border-radius: 5px 5px 2px 2px; background: linear-gradient(#3c8768, #c9ded2); }
+.fw-bars i:last-child { background: linear-gradient(#d9a84f, #f1dcae); }
+.fw-chart-foot { font-size: .66rem; color: #8a948e; }
+.fw-order { padding: 13px 15px; border-radius: 14px; background: #f8efd9; font-size: .8rem; }
+.fw-order span, .fw-order b { display: flex; align-items: center; gap: 7px; }
+.fw-float { position: absolute; display: flex; align-items: center; gap: 11px; padding: 12px 16px; border-radius: 15px; background: #fff; color: var(--ink); font-size: .8rem; line-height: 1.35; box-shadow: 0 18px 40px rgba(0, 0, 0, .28); }
+.fw-float > span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--green); color: var(--gold); }
+.fw-float-table { top: -22px; right: -14px; }
+.fw-float-branch { bottom: -26px; left: -30px; }
+/* Sections and cards */
+.fw-section { padding: 108px 0; scroll-margin-top: 74px; }
+.fw-defer { content-visibility: auto; contain-intrinsic-size: auto 760px; }
+.fw-heading { max-width: 700px; margin: 0 auto 56px; text-align: center; }
+.fw-heading p { color: var(--muted); font-size: 1.03rem; }
+.fw-heading-left { margin: 0; text-align: left; }
+.fw-grid { display: grid; gap: 18px; }
+.fw-grid-3 { grid-template-columns: repeat(3, 1fr); }
+.fw-grid-4 { grid-template-columns: repeat(4, 1fr); }
+.fw-card { position: relative; padding: 32px 28px; border-radius: 22px; background: #fff; border: 1px solid var(--line); transition: transform .2s, border-color .2s; }
+.fw-card:hover { transform: translateY(-5px); border-color: var(--gold); }
+.fw-icon { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 28px; border-radius: 14px; background: var(--green); color: var(--gold); }
+.fw-card small { display: block; margin-bottom: 8px; font-size: .68rem; font-weight: 700; letter-spacing: .15em; color: var(--gold-dark); }
+.fw-card p { font-size: .92rem; color: var(--muted); }
+.fw-dark { background: var(--deep); color: #fff; }
+.fw-dark .fw-heading p, .fw-dark .fw-card p { color: rgba(255, 255, 255, .64); }
+.fw-dark .fw-card { background: rgba(255, 255, 255, .04); border-color: rgba(255, 255, 255, .09); }
+.fw-dark .fw-card:hover { border-color: rgba(228, 189, 117, .55); }
+.fw-dark .fw-icon { background: rgba(228, 189, 117, .12); }
+.fw-number { position: absolute; top: 24px; right: 26px; font-family: var(--serif); font-size: 1.5rem; color: rgba(228, 189, 117, .55); }
+.fw-flow { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 14px; margin-top: 52px; color: var(--gold); }
+.fw-flow span { padding: 9px 20px; border: 1px solid rgba(228, 189, 117, .3); border-radius: 99px; font-size: .72rem; font-weight: 700; letter-spacing: .16em; }
+/* Calculator */
+.fw-calc { display: grid; grid-template-columns: .9fr 1.1fr; gap: 72px; align-items: center; }
+.fw-note { display: flex; gap: 10px; align-items: flex-start; margin-top: 28px; padding: 16px 18px; border-radius: 14px; background: #e9f0e9; color: var(--green); font-size: .9rem; font-weight: 600; }
+.fw-note svg { flex: none; margin-top: 4px; }
+.fw-calc-card { display: grid; gap: 22px; min-width: 0; padding: 36px; border-radius: 26px; background: #fff; border: 1px solid var(--line); box-shadow: 0 28px 70px rgba(18, 57, 43, .12); }
+.fw-field { display: grid; gap: 9px; font-size: .85rem; font-weight: 650; }
+.fw .fw-field select { width: 100%; height: 52px; padding: 0 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--cream); color: var(--ink); font: inherit; font-size: .95rem; }
+.fw-row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-size: .88rem; color: var(--muted); }
+.fw-row b, .fw-row strong { color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+.fw-row strong { font-family: var(--serif); font-size: 1.7rem; }
+.fw .fw-range { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; margin: 16px 0 10px; padding: 0; border: 0; border-radius: 9px; background: linear-gradient(90deg, var(--green) var(--fill), #e5e2da var(--fill)); cursor: pointer; }
+.fw-range::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; border-radius: 50%; background: var(--gold); border: 4px solid #fff; box-shadow: 0 2px 9px rgba(0, 0, 0, .3); }
+.fw-range::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--gold); border: 4px solid #fff; box-shadow: 0 2px 9px rgba(0, 0, 0, .3); }
+.fw-range-labels { display: flex; justify-content: space-between; font-size: .72rem; color: var(--muted); }
+.fw-results { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.fw-results > div { padding: 18px; border-radius: 17px; background: var(--cream); }
+.fw-results > .fw-annual { background: var(--green); color: #fff; }
+.fw-results span { display: block; font-size: .74rem; font-weight: 650; }
+.fw-results strong { display: block; margin: 6px 0; font-family: var(--serif); font-size: 2.2rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.fw-annual strong { color: var(--gold); }
+.fw-results p { font-size: .72rem; opacity: .75; }
+.fw-disclaimer { font-size: .72rem; color: var(--muted); }
+/* Plans */
+.fw-plans { background: #efeade; }
+.fw-plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 18px; }
+.fw-plan { display: flex; flex-direction: column; gap: 22px; padding: 30px; border-radius: 22px; background: #fff; border: 1px solid var(--line); }
+.fw-plan.is-selected { background: var(--green); color: #fff; border-color: var(--gold); box-shadow: 0 24px 50px rgba(18, 57, 43, .28); }
+.fw-plan-name { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.fw-plan-name span { padding: 3px 10px; border-radius: 99px; background: var(--gold); color: #1d1404; font-size: .62rem; font-weight: 800; letter-spacing: .12em; }
+.fw-price { font-family: var(--serif); font-size: 2.5rem; line-height: 1.15; }
+.fw-price small { font-family: ui-sans-serif, system-ui, sans-serif; font-size: .8rem; opacity: .7; }
+.fw .fw-plan ul { display: grid; gap: 11px; list-style: none; flex: 1; align-content: start; font-size: .9rem; }
+.fw-plan li { display: flex; align-items: center; gap: 10px; }
+.fw-plan li svg { flex: none; color: var(--gold-dark); }
+.fw-plan.is-selected li svg { color: var(--gold); }
+.fw .fw-plan.is-selected .fw-btn { background: var(--gold); border-color: var(--gold); color: #1d1404; }
+.fw-skeleton { min-height: 290px; animation: fw-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes fw-pulse { to { opacity: .45; } }
+.fw .fw-error { margin-top: 20px; text-align: center; color: #a12d22; }
+/* Closing */
+.fw-cta-wrap { padding: 96px 0; }
+.fw-cta { display: flex; justify-content: space-between; align-items: center; gap: 36px; padding: 60px; border-radius: 30px; color: #fff; background: radial-gradient(ellipse at 90% 0, rgba(228, 189, 117, .28), transparent 55%), var(--green); }
+.fw-cta p { color: rgba(255, 255, 255, .7); }
+.fw-cta > div { max-width: 640px; }
+.fw .fw-cta .fw-btn { flex: none; }
+.fw-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 18px; padding: 30px 0 38px; border-top: 1px solid var(--line); font-size: .85rem; color: var(--muted); }
+.fw-footer .fw-brand { color: var(--ink); }
+.fw-footer div { display: flex; gap: 22px; }
+/* Responsive */
+@media (max-width: 960px) {
+  .fw-nav-links { display: none; }
+  .fw-hero-grid, .fw-calc { grid-template-columns: minmax(0, 1fr); gap: 52px; }
+  .fw-grid-3 { grid-template-columns: 1fr; }
+  .fw-grid-4 { grid-template-columns: 1fr 1fr; }
+  .fw-cta { flex-direction: column; align-items: flex-start; }
+}
+@media (max-width: 600px) {
+  .fw-login { display: none; }
+  .fw-brand { font-size: 1.15rem; }
+  .fw .fw-btn-sm { padding: 0 13px; font-size: .78rem; }
+  .fw-hero { padding-top: 56px; }
+  .fw-hero-actions .fw-btn { width: 100%; }
+  .fw-section { padding: 72px 0; }
+  .fw-grid-4, .fw-results { grid-template-columns: 1fr; }
+  .fw-calc-card { padding: 22px; }
+  .fw-float { position: static; margin-top: 14px; }
+  .fw-cta-wrap { padding: 56px 0; }
+  .fw-cta { padding: 32px 24px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.fw) { scroll-behavior: smooth; }
+  .fw-float { animation: fw-float 5s ease-in-out infinite alternate; }
+  .fw-float-branch { animation-delay: -2.5s; }
+}
+@keyframes fw-float { to { transform: translateY(-8px); } }
+`
+
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
+const count = (value) => Number(value).toLocaleString(getLocale())
 
 const benefits = [
   { icon: ShoppingBag, title: 'One workspace for every sale', copy: 'Run counter POS and online orders together. Your menu, order queue, payment records and reports stay in sync.' },
@@ -15,10 +201,222 @@ const benefits = [
   { icon: ShieldCheck, title: 'Keep control in your hands', copy: 'You manage your menu, team and customer requests. Subscription payments are reviewed transparently.' },
 ]
 
+const audiences = [
+  { icon: Users, label: 'FOR CUSTOMERS', title: 'Order without the friction', copy: 'Browse a polished menu, choose pickup, delivery or a table, and follow order progress from a phone.' },
+  { icon: ClipboardList, label: 'FOR YOUR TEAM', title: 'Keep every request moving', copy: 'Handle counter and online orders in one queue, with branch access and clear staff responsibilities.' },
+  { icon: BarChart3, label: 'FOR OWNERS', title: 'See the whole business', copy: 'Manage products, branches and subscriptions while tracking orders, sales and team activity.' },
+]
+
+const bars = [31, 47, 39, 67, 55, 79, 62, 92, 72, 83, 61, 100]
+
+const Brand = () => (
+  <a className="fw-brand" href="/" aria-label="Foodwell home"><BrandLogo /><span>Foodwell</span></a>
+)
+
+const Nav = memo(function Nav() {
+  return (
+    <header className="fw-nav">
+      <div className="fw-wrap fw-nav-inner">
+        <Brand />
+        <nav className="fw-nav-links" aria-label="Main navigation">
+          <a href="#solutions">Solutions</a>
+          <a href="#how-it-works">How it works</a>
+          <a href="#pricing">Plans</a>
+        </nav>
+        <div className="fw-nav-actions">
+          <a className="fw-login" href="/login">Sign in</a>
+          <a className="fw-btn fw-btn-gold fw-btn-sm" href="/signup">Create your store <ArrowRight size={15} /></a>
+        </div>
+      </div>
+    </header>
+  )
+})
+
+const Hero = memo(function Hero() {
+  return (
+    <section className="fw-hero">
+      <div className="fw-wrap fw-hero-grid">
+        <div>
+          <span className="fw-kicker">RESTAURANT OPERATIONS, MADE CLEAR</span>
+          <h1>Everything your restaurant needs to <em>serve better.</em></h1>
+          <p className="fw-lead">Foodwell brings your counter, online store, branches, tables, staff and sales reports into one dependable workspace.</p>
+          <div className="fw-hero-actions">
+            <a className="fw-btn fw-btn-gold" href="/signup">Start with the Free plan <ArrowRight size={17} /></a>
+            <a className="fw-btn fw-btn-ghost" href="#solutions">See what Foodwell does <ArrowDown size={16} /></a>
+          </div>
+          <div className="fw-proof"><ShieldCheck size={17} /><span>No trial countdown</span><i /><span>Start free, upgrade when you grow</span></div>
+        </div>
+
+        <div className="fw-art" role="img" aria-label="Illustration of the Foodwell restaurant dashboard">
+          <div className="fw-window">
+            <div className="fw-window-top">
+              <span className="fw-window-logo"><BrandLogo /></span>
+              <span><b>Foodwell</b><small>Restaurant workspace</small></span>
+              <span className="fw-live"><i /> Live</span>
+            </div>
+            <div className="fw-window-body">
+              <div className="fw-window-title"><span><small>BUSINESS OVERVIEW</small><b>Your day, at a glance</b></span><span className="fw-chip">This month</span></div>
+              <div className="fw-stats">
+                <div><small>Sales</small><b>৳ 1,28,450</b><span>Across your branches</span></div>
+                <div><small>Orders</small><b>286</b><span>POS + online</span></div>
+              </div>
+              <div className="fw-chart">
+                <div className="fw-chart-head"><b>Sales performance</b><small>Monthly overview</small></div>
+                <div className="fw-bars">{bars.map((height, index) => <i key={index} style={{ height: `${height}%` }} />)}</div>
+                <div className="fw-chart-foot"><span>Week 1</span><span>Week 2</span><span>Week 3</span><span>Week 4</span></div>
+              </div>
+              <div className="fw-order"><span><ClipboardList size={15} /> New order</span><b>Preparing <i /></b></div>
+            </div>
+          </div>
+          <div className="fw-float fw-float-table"><span><QrCode size={17} /></span><div><b>Table QR ordering</b><small>At every branch</small></div></div>
+          <div className="fw-float fw-float-branch"><span><Building2 size={17} /></span><div><b>Branch-ready</b><small>One connected business</small></div></div>
+        </div>
+      </div>
+      <p className="fw-wrap fw-hero-foot">A clear view of your restaurant — from first order to daily close.</p>
+    </section>
+  )
+})
+
+const Story = memo(function Story() {
+  return (
+    <>
+      <section className="fw-section fw-defer" id="solutions">
+        <div className="fw-wrap">
+          <div className="fw-heading">
+            <span className="fw-kicker">MADE FOR THE WAY YOU SERVE</span>
+            <h2>One platform. Every part of the restaurant.</h2>
+            <p>Give customers an easy way to order, and give your team the tools to keep service moving.</p>
+          </div>
+          <div className="fw-grid fw-grid-3">
+            {audiences.map(({ icon: Icon, label, title, copy }) => (
+              <article className="fw-card" key={label}><span className="fw-icon"><Icon size={20} /></span><small>{label}</small><h3>{title}</h3><p>{copy}</p></article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="fw-section fw-dark fw-defer" id="how-it-works">
+        <div className="fw-wrap">
+          <div className="fw-heading">
+            <span className="fw-kicker">ONE CONNECTED WORKFLOW</span>
+            <h2>From the menu to the numbers, everything has a place.</h2>
+            <p>Foodwell is built to make daily restaurant work simpler—not add another disconnected tool.</p>
+          </div>
+          <div className="fw-grid fw-grid-4">
+            {benefits.map(({ icon: Icon, title, copy }, index) => (
+              <article className="fw-card" key={title}><span className="fw-number">0{index + 1}</span><span className="fw-icon"><Icon size={20} /></span><h3>{title}</h3><p>{copy}</p></article>
+            ))}
+          </div>
+          <div className="fw-flow"><span>MENU</span><ChevronRight size={16} /><span>ORDER</span><ChevronRight size={16} /><span>PREPARE</span><ChevronRight size={16} /><span>REPORT</span></div>
+        </div>
+      </section>
+    </>
+  )
+})
+
+// Slider state lives here, so dragging it re-renders only the calculator.
+function Calculator({ plans, loading, selectedPlanId, onSelect }) {
+  const [dailySales, setDailySales] = useState(500)
+  const selectedPlan = plans.find((plan) => plan.id === selectedPlanId)
+  const monthlyFee = Number(selectedPlan?.monthly_price || 0)
+  const monthlySales = dailySales * 30
+  const monthlyPercent = (monthlyFee / monthlySales) * 100
+  const annualPercent = ((monthlyFee * 10) / 12 / monthlySales) * 100
+  const fill = ((dailySales - 500) / (100000 - 500)) * 100
+
+  return (
+    <section className="fw-section" id="pricing">
+      <div className="fw-wrap fw-calc">
+        <div className="fw-heading fw-heading-left">
+          <span className="fw-kicker">STRAIGHTFORWARD SUBSCRIPTIONS</span>
+          <h2>Know what your plan costs against your sales.</h2>
+          <p>Choose your estimated daily sales and a plan. The calculator shows the subscription as a share of sales—no hidden percentage on each order.</p>
+          <div className="fw-note"><Check size={16} /> Your subscription is a fixed fee, not a commission on each sale.</div>
+        </div>
+
+        <div className="fw-calc-card">
+          <label className="fw-field">Choose a monthly plan
+            <select value={selectedPlanId} disabled={loading || !plans.length} onChange={(event) => onSelect(event.target.value)}>
+              {!plans.length && <option value="">{loading ? 'Loading plans…' : 'No plans available'}</option>}
+              {plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} · {Number(plan.monthly_price) === 0 ? 'Free' : `${money(plan.monthly_price)} / month`}</option>)}
+            </select>
+          </label>
+          <div>
+            <div className="fw-row"><span>Estimated daily sales</span><strong>{money(dailySales)}</strong></div>
+            <input className="fw-range" type="range" min="500" max="100000" step="500" value={dailySales} style={{ '--fill': `${fill}%` }} onChange={(event) => setDailySales(Number(event.target.value))} aria-label="Estimated daily sales" />
+            <div className="fw-range-labels"><span>{money(500)}</span><span>{money(100000)}</span></div>
+          </div>
+          <div className="fw-row"><span>Estimated monthly sales · 30 days</span><b>{money(monthlySales)}</b></div>
+          <div className="fw-row"><span>Selected plan fee</span><b>{selectedPlan ? `${money(monthlyFee)} / month` : '—'}</b></div>
+          <div className="fw-results">
+            <div><span>Monthly plan · share of sales</span><strong>{selectedPlan ? `${monthlyPercent.toFixed(2)}%` : '—'}</strong><p>{money(monthlyFee)} ÷ {money(monthlySales)} monthly sales</p></div>
+            <div className="fw-annual"><span>12 months · 2 months free</span><strong>{selectedPlan ? `${annualPercent.toFixed(2)}%` : '—'}</strong><p>{money(monthlyFee * 10)} total for a full year</p></div>
+          </div>
+          <small className="fw-disclaimer">Illustration only; your actual sales may vary. Monthly order quotas depend on the plan selected.</small>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function Plans({ plans, loading, error, selectedPlanId }) {
+  return (
+    <section className="fw-section fw-plans">
+      <div className="fw-wrap">
+        <div className="fw-heading">
+          <span className="fw-kicker">GROW AT YOUR PACE</span>
+          <h2>Start free. Upgrade when you need more.</h2>
+          <p>Choose the order capacity and tools that fit your business today. Every paid plan includes two free months on a 12-month subscription.</p>
+        </div>
+        <div className="fw-plan-grid" aria-busy={loading}>
+          {loading && [1, 2, 3].map((key) => <div className="fw-plan fw-skeleton" key={key} aria-hidden="true" />)}
+          {plans.map((plan) => {
+            const price = Number(plan.monthly_price)
+            return (
+              <article className={`fw-plan${plan.id === selectedPlanId ? ' is-selected' : ''}`} key={plan.id}>
+                <div className="fw-plan-name"><strong>{plan.name}</strong>{plan.id === 'free' && <span>STARTER</span>}</div>
+                <div className="fw-price">{price ? money(price) : 'Free'}<small>{price ? ' / month' : ' to get started'}</small></div>
+                <ul>
+                  <li><Check size={15} />{plan.monthly_order_limit ? `${count(plan.monthly_order_limit)} orders / month` : 'Unlimited monthly orders'}</li>
+                  <li><Check size={15} />{plan.max_products ? `${count(plan.max_products)} menu items` : 'Unlimited menu items'}</li>
+                </ul>
+                <a className="fw-btn fw-btn-outline" href="/signup">Choose plan <ArrowRight size={15} /></a>
+              </article>
+            )
+          })}
+        </div>
+        {error && <p className="fw-error" role="status">{error}</p>}
+      </div>
+    </section>
+  )
+}
+
+const Closing = memo(function Closing() {
+  return (
+    <>
+      <section className="fw-wrap fw-cta-wrap">
+        <div className="fw-cta">
+          <div>
+            <span className="fw-kicker">MAKE YOUR NEXT SHIFT SIMPLER</span>
+            <h2>Build a better way to run your restaurant.</h2>
+            <p>Set up your store, bring your team together and give customers a smoother way to order.</p>
+          </div>
+          <a className="fw-btn fw-btn-gold" href="/signup">Create your free store <ArrowRight size={17} /></a>
+        </div>
+      </section>
+      <footer className="fw-wrap fw-footer">
+        <Brand />
+        <span>Restaurant operations, connected.</span>
+        <div><a href="/login">Owner sign in</a><a href="/staff">Staff sign in</a></div>
+      </footer>
+    </>
+  )
+})
+
 export default function LandingPage({ request }) {
   const [plans, setPlans] = useState([])
+  const [loading, setLoading] = useState(true)
   const [planError, setPlanError] = useState('')
-  const [dailySales, setDailySales] = useState(500)
   const [selectedPlanId, setSelectedPlanId] = useState('')
 
   useEffect(() => {
@@ -27,103 +425,23 @@ export default function LandingPage({ request }) {
       .then(({ plans: availablePlans }) => {
         if (!active) return
         setPlans(availablePlans)
+        setPlanError('')
         setSelectedPlanId(availablePlans.find((plan) => plan.id === 'free')?.id || availablePlans[0]?.id || '')
       })
       .catch((error) => { if (active) setPlanError(error.message) })
+      .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [request])
 
-  const selectedPlan = useMemo(() => plans.find((plan) => plan.id === selectedPlanId), [plans, selectedPlanId])
-  const monthlyFee = Number(selectedPlan?.monthly_price || 0)
-  const monthlySales = dailySales * 30
-  const monthlyPercent = monthlySales > 0 ? (monthlyFee / monthlySales) * 100 : 0
-  const annualMonthlyFee = monthlyFee * 10 / 12
-  const annualPercent = monthlySales > 0 ? (annualMonthlyFee / monthlySales) * 100 : 0
-
   return (
-    <main className="marketing-page">
-      <header className="marketing-nav">
-        <a className="marketing-brand" href="/" aria-label="Foodwell home"><BrandLogo /><span>Foodwell</span></a>
-        <nav aria-label="Main navigation">
-          <a href="#solutions">Solutions</a>
-          <a href="#how-it-works">How it works</a>
-          <a href="#pricing">Plans</a>
-        </nav>
-        <div className="marketing-nav-actions">
-          <a className="marketing-login" href="/login">Sign in</a>
-          <a className="primary-button" href="/signup">Create your store <ArrowRight size={15} /></a>
-        </div>
-      </header>
-
-      <section className="marketing-hero">
-        <div className="marketing-hero-copy">
-          <span className="marketing-kicker"><span /> RESTAURANT OPERATIONS, MADE CLEAR</span>
-          <h1>Everything your restaurant needs to serve better.</h1>
-          <p>Foodwell brings your counter, online store, branches, tables, staff and sales reports into one dependable workspace.</p>
-          <div className="marketing-hero-actions">
-            <a className="marketing-cta" href="/signup">Start with the Free plan <ArrowRight size={17} /></a>
-            <a className="marketing-secondary-link" href="#solutions"><span><ArrowDown size={16} /></span> See what Foodwell does</a>
-          </div>
-          <div className="marketing-proof"><ShieldCheck size={17} /><span>No trial countdown</span><i /> <span>Start free, upgrade when you grow</span></div>
-        </div>
-        <div className="marketing-dashboard-art" aria-label="Illustration of the Foodwell restaurant dashboard">
-          <div className="marketing-art-window">
-            <div className="marketing-art-top"><span className="marketing-art-logo"><BrandLogo /></span><span><b>Foodwell</b><small>Restaurant workspace</small></span><span className="marketing-art-online"><i /> Live</span></div>
-            <div className="marketing-art-content">
-              <div className="marketing-art-title"><span><small>BUSINESS OVERVIEW</small><b>Your day, at a glance</b></span><span className="marketing-art-date">This month</span></div>
-              <div className="marketing-art-stats"><div><small>Sales</small><b>৳ 1,28,450</b><span>Across your branches</span></div><div><small>Orders</small><b>286</b><span>POS + online</span></div></div>
-              <div className="marketing-art-chart"><div className="marketing-art-chart-head"><b>Sales performance</b><small>Monthly overview</small></div><div className="marketing-bars">{[31, 47, 39, 67, 55, 79, 62, 92, 72, 83, 61, 100].map((height, index) => <i key={index} style={{ height: `${height}%` }} />)}</div><div className="marketing-art-chart-foot"><span>Week 1</span><span>Week 2</span><span>Week 3</span><span>Week 4</span></div></div>
-              <div className="marketing-art-order"><span><ClipboardList size={15} /> New order</span><b>Preparing <i /></b></div>
-            </div>
-          </div>
-          <div className="marketing-float-card marketing-float-table"><span><QrCode size={16} /></span><b>Table QR ordering</b><small>At every branch</small></div>
-          <div className="marketing-float-card marketing-float-branch"><span><Building2 size={16} /></span><b>Branch-ready</b><small>One connected business</small></div>
-        </div>
-        <div className="marketing-hero-foot">A clear view of your restaurant — from first order to daily close.</div>
-      </section>
-
-      <section className="marketing-audience" id="solutions">
-        <div><span className="marketing-kicker">MADE FOR THE WAY YOU SERVE</span><h2>One platform. Every part of the restaurant.</h2><p>Give customers an easy way to order, and give your team the tools to keep service moving.</p></div>
-        <div className="marketing-audience-cards">
-          <article><span><Users size={18} /></span><small>FOR CUSTOMERS</small><h3>Order without the friction</h3><p>Browse a polished menu, choose pickup, delivery or a table, and follow order progress from a phone.</p></article>
-          <article><span><ClipboardList size={18} /></span><small>FOR YOUR TEAM</small><h3>Keep every request moving</h3><p>Handle counter and online orders in one queue, with branch access and clear staff responsibilities.</p></article>
-          <article><span><BarChart3 size={18} /></span><small>FOR OWNERS</small><h3>See the whole business</h3><p>Manage products, branches and subscriptions while tracking orders, sales and team activity.</p></article>
-        </div>
-      </section>
-
-      <section className="marketing-feature-section" id="how-it-works">
-        <div className="marketing-section-heading"><span className="marketing-kicker">ONE CONNECTED WORKFLOW</span><h2>From the menu to the numbers,<br />everything has a place.</h2><p>Foodwell is built to make daily restaurant work simpler—not add another disconnected tool.</p></div>
-        <div className="marketing-benefits">
-          {benefits.map(({ icon: Icon, title, copy }, index) => <article key={title}><span className="marketing-benefit-number">0{index + 1}</span><span className="marketing-benefit-icon"><Icon size={20} /></span><h3>{title}</h3><p>{copy}</p></article>)}
-        </div>
-        <div className="marketing-workflow"><span>MENU</span><ChevronRight /><span>ORDER</span><ChevronRight /><span>PREPARE</span><ChevronRight /><span>REPORT</span></div>
-      </section>
-
-      <section className="marketing-calculator" id="pricing">
-        <div className="marketing-calculator-copy"><span className="marketing-kicker">STRAIGHTFORWARD SUBSCRIPTIONS</span><h2>Know what your plan costs against your sales.</h2><p>Choose your estimated monthly sales and a plan. The calculator shows the subscription as a share of sales—no hidden percentage on each order.</p><div className="marketing-no-commission"><Check size={16} /> Your subscription is a fixed fee, not a commission on each sale.</div></div>
-        <div className="marketing-calculator-card">
-          <label className="marketing-plan-field">Choose a monthly plan<select value={selectedPlanId} onChange={(event) => setSelectedPlanId(event.target.value)}>{plans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name} · {Number(plan.monthly_price) === 0 ? 'Free' : `${money(plan.monthly_price)} / month`}</option>)}</select></label>
-          <div className="marketing-sales-control">
-            <div><span>Estimated daily sales</span><strong>{money(dailySales)}</strong></div>
-            <input type="range" min="500" max="100000" step="500" value={dailySales} onChange={(event) => setDailySales(Number(event.target.value))} aria-label="Estimated daily sales" />
-            <div className="marketing-range-labels"><span>{money(500)}</span><span>{money(100000)}</span></div>
-            <div className="marketing-monthly-sales"><span>Estimated monthly sales · 30 days</span><strong>{money(monthlySales)}</strong></div>
-          </div>
-          <div className="marketing-cost-row"><span>Selected plan fee</span><b>{money(monthlyFee)} <small>/ month</small></b></div>
-          <div className="marketing-cost-result"><div><span>Monthly plan · share of sales</span><strong>{monthlyPercent.toFixed(2)}%</strong></div><p>{money(monthlyFee)} subscription ÷ {money(monthlySales)} monthly sales</p></div>
-          <div className="marketing-cost-result annual"><div><span>12 months · 2 Month Free</span><strong>{annualPercent.toFixed(2)}%</strong></div><p>{money(monthlyFee * 10)} total for a full year · two months free</p></div>
-          <small className="marketing-calculator-disclaimer">Illustration only; your actual sales may vary. Monthly order quotas depend on the plan selected.</small>
-        </div>
-      </section>
-
-      <section className="marketing-plan-strip">
-        <div><span className="marketing-kicker">GROW AT YOUR PACE</span><h2>Start free. Upgrade when you need more.</h2><p>Choose the order capacity and tools that fit your business today. Every paid plan includes two free months on a 12-month subscription.</p></div>
-        <div className="marketing-plan-cards">{plans.map((plan) => <article className={plan.id === selectedPlanId ? 'selected' : ''} key={plan.id}><div><strong>{plan.name}</strong>{plan.id === 'free' && <span>STARTER</span>}</div><b>{Number(plan.monthly_price) ? money(plan.monthly_price) : 'Free'}<small>{Number(plan.monthly_price) ? '/ month' : ' to get started'}</small></b><p><span>{plan.monthly_order_limit ? `${Number(plan.monthly_order_limit).toLocaleString(getLocale())} orders / month` : 'Unlimited monthly orders'}</span><span> · </span><span>{plan.max_products ? `${plan.max_products} menu items` : 'Unlimited menu items'}</span></p><a href="/signup">Choose plan <ArrowRight size={14} /></a></article>)}</div>
-        {planError && <p className="marketing-plan-error" role="status">{planError}</p>}
-      </section>
-
-      <section className="marketing-final-cta"><div><span className="marketing-kicker">MAKE YOUR NEXT SHIFT SIMPLER</span><h2>Build a better way to run your restaurant.</h2><p>Set up your store, bring your team together and give customers a smoother way to order.</p></div><a className="marketing-cta" href="/signup">Create your free store <ArrowRight size={17} /></a></section>
-      <footer className="marketing-footer"><a className="marketing-brand" href="/"><BrandLogo /><span>Foodwell</span></a><span>Restaurant operations, connected.</span><div><a href="/login">Owner sign in</a><a href="/staff">Staff sign in</a></div></footer>
+    <main className="fw">
+      <style>{css}</style>
+      <Nav />
+      <Hero />
+      <Story />
+      <Calculator plans={plans} loading={loading} selectedPlanId={selectedPlanId} onSelect={setSelectedPlanId} />
+      <Plans plans={plans} loading={loading} error={planError} selectedPlanId={selectedPlanId} />
+      <Closing />
     </main>
   )
 }
