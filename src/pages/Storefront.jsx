@@ -1,8 +1,125 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { Minus, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import { getLocale } from '../i18n'
+
+const css = `
+.fs{--ink:#0b1712;--deep:#08130f;--green:#12392b;--gold:#e4bd75;--gold-dark:#85601f;--cream:#f8f5ee;--muted:#5d6963;--line:rgba(11,23,18,.11);--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Noto Serif Bengali",serif;min-height:100vh;background:var(--cream);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali",sans-serif;line-height:1.55;text-align:left;-webkit-font-smoothing:antialiased}
+.fs *,.fs *::before,.fs *::after{box-sizing:border-box}
+.fs h1,.fs h2,.fs h3,.fs p{margin:0;padding:0}
+.fs h1,.fs h2{font-family:var(--serif);font-weight:500;letter-spacing:-.02em;line-height:1.15}
+.fs a{color:inherit;text-decoration:none}
+.fs button{font:inherit;cursor:pointer;margin:0}
+.fs button:disabled{cursor:not-allowed;opacity:.5}
+.fs :is(a,button,input,select,textarea):focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.fs label{display:grid;gap:7px;margin:0;font-size:.8rem;font-weight:650;text-align:left}
+.fs :is(input,select,textarea){width:100%;min-width:0;min-height:48px;margin:0;padding:11px 14px;border:1px solid var(--line);border-radius:12px;background:#fbfaf6;color:var(--ink);font:inherit;font-size:16px;font-weight:400}
+.fs textarea{resize:vertical}
+.fs label small{font-weight:400;font-size:.72rem;color:var(--muted)}
+.fs-wrap{width:min(1220px,100% - 32px);margin-inline:auto}
+.fs .fs-eyebrow{display:block;font-size:.68rem;font-weight:750;letter-spacing:.17em;color:var(--gold-dark)}
+.fs-header{background:var(--deep);color:#fff;border-bottom:1px solid rgba(255,255,255,.09)}
+.fs-header-inner{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:78px}
+.fs-brand{display:flex;align-items:center;gap:13px;min-width:0}
+.fs-logo{position:relative;flex:none;display:grid;place-items:center;width:48px;height:48px;overflow:hidden;border-radius:14px;background:#fff}
+.fs-logo>*{width:34px;height:34px}
+.fs .fs-logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+.fs .fs-brand h1{font-size:1.3rem;overflow-wrap:anywhere}
+.fs-brand small{display:block;font-size:.76rem;color:rgba(255,255,255,.62)}
+.fs .fs-phone{flex:none;display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border:1px solid rgba(228,189,117,.5);border-radius:99px;color:var(--gold);font-size:.84rem;font-weight:650}
+.fs-hero{padding:60px 0 66px;color:#fff;background:radial-gradient(ellipse at 85% 20%,rgba(54,128,94,.45),transparent 55%),radial-gradient(ellipse at 0 100%,rgba(228,189,117,.16),transparent 48%),var(--deep)}
+.fs-hero-inner{display:flex;align-items:center;justify-content:space-between;gap:48px}
+.fs-hero-copy{display:grid;justify-items:start;gap:16px;max-width:700px}
+.fs .fs-hero .fs-eyebrow{color:var(--gold)}
+.fs .fs-hero h2{font-size:clamp(2.2rem,5vw,4rem);line-height:1.07;text-wrap:balance;color:#fff}
+.fs-hero p{max-width:560px;color:rgba(255,255,255,.72)}
+.fs-promo{display:inline-block;padding:10px 18px;border-radius:12px;background:linear-gradient(135deg,#f3d89f,#d9ab5a);color:#1d1404;font-size:.9rem}
+.fs-branch{display:inline-flex;align-items:center;gap:8px;padding:8px 15px;border:1px solid rgba(255,255,255,.18);border-radius:99px;font-size:.8rem}
+.fs-seal{flex:none;display:grid;place-content:center;justify-items:center;width:230px;height:230px;margin-right:30px;border-radius:50%;border:1px solid rgba(228,189,117,.55);box-shadow:0 0 0 14px rgba(228,189,117,.07);color:var(--gold);text-align:center}
+.fs-seal span,.fs-seal small{font-size:.66rem;letter-spacing:.24em}
+.fs-seal strong{margin:8px 0;font-family:var(--serif);font-size:2.3rem;font-weight:500;line-height:1}
+.fs-quota{display:grid;gap:4px;margin-top:22px;padding:17px 20px;border:1px solid #e3bd6b;border-radius:15px;background:#fff4d9;font-size:.88rem}
+.fs-layout{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:34px;align-items:start;padding:46px 0 64px}
+.fs-menu{min-width:0}
+.fs-menu-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:18px}
+.fs .fs-menu-head h2{margin:7px 0 4px;font-size:2.2rem}
+.fs-menu-head p{color:var(--muted);font-size:.88rem}
+.fs .fs-search{width:min(100%,280px)}
+.fs .fs-search input{border-radius:99px;padding-inline:20px;background:#fff}
+.fs-categories{position:sticky;top:0;z-index:5;display:flex;gap:9px;overflow-x:auto;margin:18px 0 12px;padding:12px 2px;background:var(--cream);scrollbar-width:none}
+.fs .fs-categories button{flex:none;min-height:40px;padding:0 19px;border:1px solid var(--line);border-radius:99px;background:#fff;color:var(--ink);font-size:.83rem;font-weight:600}
+.fs .fs-categories button.is-selected{background:var(--green);border-color:var(--green);color:#fff}
+.fs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:18px}
+.fs-product{display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:20px;background:#fff;content-visibility:auto;contain-intrinsic-size:auto 340px;transition:border-color .2s,box-shadow .2s}
+.fs-product:hover{border-color:var(--gold);box-shadow:0 18px 38px rgba(18,57,43,.12)}
+.fs-image{position:relative;display:grid;place-items:center;aspect-ratio:4/3;background:linear-gradient(140deg,#e9f0e9,#efe6d2);color:#6f8a7c}
+.fs .fs-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.fs-details{display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:7px;padding:17px}
+.fs-details>small{font-size:.65rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--gold-dark)}
+.fs .fs-details h3{font-size:1.06rem;line-height:1.35}
+.fs-details p{font-size:.83rem;color:var(--muted)}
+.fs-tag{padding:3px 10px;border-radius:99px;background:#fbeed0;color:#704d0e;font-size:.7rem;font-weight:700}
+.fs-buy{display:flex;align-self:stretch;align-items:center;justify-content:space-between;gap:10px;margin-top:auto;padding-top:9px}
+.fs-buy strong{font-family:var(--serif);font-size:1.4rem}
+.fs .fs-buy button{display:inline-flex;align-items:center;gap:5px;min-height:42px;padding:0 17px;border:0;border-radius:99px;background:var(--green);color:#fff;font-size:.82rem;font-weight:650}
+.fs-empty{padding:56px 20px;border:1px dashed var(--line);border-radius:20px;text-align:center;color:var(--muted)}
+.fs-side{display:flex;flex-direction:column;gap:18px;min-width:0;scroll-margin-top:12px}
+.fs-panel,.fs-account{padding:24px;border:1px solid var(--line);border-radius:24px;background:#fff;box-shadow:0 20px 50px rgba(18,57,43,.09)}
+.fs-account.is-guest{order:2}
+.fs .fs-success{order:-1}
+.fs form{display:grid;gap:15px;margin:0}
+.fs .fs-panel h2,.fs .fs-account h2{margin-top:5px;font-size:1.6rem}
+.fs-items{display:grid;gap:10px}
+.fs-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--line);font-size:.86rem}
+.fs-row small{display:block;color:var(--muted);font-size:.72rem}
+.fs-row>div{display:flex;align-items:center;gap:9px}
+.fs .fs-row button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--cream);color:var(--ink)}
+.fs-cart-empty{display:grid;justify-items:center;gap:8px;padding:26px;border:1px dashed var(--line);border-radius:16px;color:var(--muted);font-size:.85rem}
+.fs-total{display:grid;grid-template-columns:1fr auto;gap:7px 12px;padding:17px;border-radius:16px;background:var(--cream);font-size:.86rem}
+.fs-total strong{padding-top:9px;border-top:1px solid var(--line);font-family:var(--serif);font-size:1.4rem}
+.fs-note,.fs-pay,.fs-ready{display:grid;gap:3px;padding:13px 15px;border-radius:13px;background:#eaf1eb;color:var(--green);font-size:.78rem;text-align:left}
+.fs-pay{background:#fbeed0;color:#59400f;overflow-wrap:anywhere}
+.fs-ready{background:var(--green);color:#fff}
+.fs-fields{display:grid;gap:14px}
+.fs-signed{padding:12px 15px;border-radius:12px;background:var(--cream);font-size:.82rem}
+.fs-hint{font-size:.74rem;color:var(--muted);text-align:center}
+.fs .fs-error{padding:11px 14px;border-radius:11px;background:#fdecea;color:#97271c;font-size:.8rem}
+.fs .fs-primary,.fs .fs-secondary{width:100%;min-height:52px;padding:0 20px;border-radius:99px;font-weight:700;font-size:.9rem}
+.fs .fs-primary{border:0;background:linear-gradient(135deg,#f3d89f,#d9ab5a);color:#1d1404;box-shadow:0 9px 22px rgba(217,171,90,.3)}
+.fs .fs-secondary{border:1px solid var(--green);background:transparent;color:var(--green)}
+.fs .fs-link{padding:4px;border:0;background:none;color:var(--gold-dark);font-size:.8rem;font-weight:700}
+.fs-success{display:grid;justify-items:center;gap:12px;text-align:center;font-size:.88rem}
+.fs-success-icon{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--green);color:var(--gold)}
+.fs-serial{font-family:var(--serif);font-size:3.6rem;font-weight:500;line-height:1;color:var(--green)}
+.fs-account-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px}
+.fs-copy{margin-bottom:14px!important;font-size:.84rem;color:var(--muted)}
+.fs-tabs{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-bottom:16px;padding:5px;border-radius:99px;background:var(--cream)}
+.fs .fs-tabs button{min-height:38px;border:0;border-radius:99px;background:transparent;color:var(--muted);font-size:.82rem;font-weight:650}
+.fs .fs-tabs button.is-selected{background:var(--green);color:#fff}
+.fs-history{display:grid;gap:12px;max-height:520px;overflow-y:auto}
+.fs-order{display:grid;gap:9px;padding:16px;border:1px solid var(--line);border-radius:16px;font-size:.84rem}
+.fs-order>div:first-child{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+.fs-order small{color:var(--muted)}
+.fs-status{padding:4px 11px;border-radius:99px;background:#fbeed0;color:#704d0e;font-size:.7rem;font-weight:700}
+.fs-status.ready,.fs-status.completed{background:#dcf1e5;color:#12603c}
+.fs-status.cancelled{background:#fdecea;color:#97271c}
+.fs-meta{display:block;font-size:.76rem;color:var(--gold-dark)}
+.fs .fs-review{padding-top:12px;border-top:1px solid var(--line)}
+.fs-rating{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+.fs .fs-rating button{padding:2px 3px;border:0;background:none;color:#d5d2c8;font-size:1.35rem;line-height:1}
+.fs .fs-rating button.is-selected{color:#d49b2c}
+.fs-footer{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:28px 16px;background:var(--deep);color:rgba(255,255,255,.65);font-size:.8rem}
+.fs-powered{display:inline-flex;align-items:center;gap:7px}
+.fs-powered>:first-child{width:22px;height:22px}
+.fs .fs-cartbar{display:none}
+.fs-state{display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center}
+.fs-state>:first-child:not(span){width:64px;height:64px}
+.fs-spinner{width:44px;height:44px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--gold-dark);animation:fs-spin .8s linear infinite}
+@keyframes fs-spin{to{transform:rotate(1turn)}}
+@media(max-width:960px){.fs-layout{grid-template-columns:minmax(0,1fr)}.fs-seal{display:none}.fs .fs-cartbar{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px;border-radius:99px;background:var(--green);color:#fff;box-shadow:0 14px 34px rgba(0,0,0,.3);font-weight:700;font-size:.9rem}.fs.has-cartbar .fs-footer{padding-bottom:100px}}
+@media(max-width:600px){.fs-hero{padding:38px 0 44px}.fs-layout{padding-top:30px}.fs .fs-search{width:100%}.fs-grid{gap:12px}.fs-product{flex-direction:row;contain-intrinsic-size:auto 150px}.fs-image{flex:none;width:108px;aspect-ratio:auto;align-self:stretch}.fs-details{min-width:0;padding:13px}.fs-panel,.fs-account{padding:18px}.fs .fs-phone{padding:9px 13px;font-size:.74rem}.fs .fs-brand h1{font-size:1.08rem}}
+`
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
 const displayDhakaTime = (date) => date ? new Date(date).toLocaleTimeString(getLocale(), { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : ''
@@ -126,17 +243,21 @@ export default function Storefront({ request }) {
   const taxRate = Number(record?.restaurant.tax_rate) || 0
   const tax = Math.round(subtotal * taxRate / 100)
   const categories = useMemo(() => ['All', ...new Set((record?.menu || []).map((item) => item.category))], [record?.menu])
-  const visibleMenu = (record?.menu || []).filter((item) =>
-    (category === 'All' || category === item.category)
-    && `${item.name} ${item.category} ${item.description}`.toLowerCase().includes(search.toLowerCase()),
-  )
+  const deferredSearch = useDeferredValue(search)
+  const visibleMenu = useMemo(() => {
+    const term = deferredSearch.toLowerCase()
+    return (record?.menu || []).filter((item) =>
+      (category === 'All' || category === item.category)
+      && `${item.name} ${item.category} ${item.description}`.toLowerCase().includes(term),
+    )
+  }, [record?.menu, category, deferredSearch])
 
-  const addItem = (item) => setCart((current) => {
+  const addItem = useCallback((item) => setCart((current) => {
     const existing = current.find((entry) => entry.id === item.id)
     return existing
       ? current.map((entry) => entry.id === item.id ? { ...entry, quantity: entry.quantity + 1 } : entry)
       : [...current, { ...item, quantity: 1 }]
-  })
+  }), [])
 
   const changeQuantity = (id, difference) => setCart((current) => current
     .map((item) => item.id === id ? { ...item, quantity: item.quantity + difference } : item)
@@ -230,8 +351,8 @@ export default function Storefront({ request }) {
     setCustomerOrders((current) => current.map((item) => item.id === order.id ? { ...item, has_review: 1 } : item))
   }
 
-  if (!record && !storeError) return <main className="store-loading">Loading restaurant store…</main>
-  if (storeError && !record) return <main className="store-unavailable"><BrandLogo className="store-unavailable-logo" /><h1>Store unavailable</h1><p>{unavailableMessage}</p><a href="/">Restaurant platform</a></main>
+  if (!record && !storeError) return <main className="fs fs-state"><style>{css}</style><span className="fs-spinner" />Loading restaurant store…</main>
+  if (storeError && !record) return <main className="fs fs-state"><style>{css}</style><BrandLogo /><h1>Store unavailable</h1><p>{unavailableMessage}</p><a href="/">Restaurant platform</a></main>
 
   const { restaurant } = record
   const fulfillment = record.selectedTable
@@ -240,38 +361,42 @@ export default function Storefront({ request }) {
   const orderUsage = record.orderUsage
   const orderLimitReached = Boolean(orderUsage?.orderLimitReached)
   const isQrTable = Boolean(record.selectedTable)
+  const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0)
+  const showCartBar = itemCount > 0 && !success
   return (
-    <main className="public-store">
-      <header className="store-header">
-        <div className="store-brand">
-          <span className="store-logo-wrap"><BrandLogo className="store-logo-brand-fallback" />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
+    <main className={`fs${showCartBar ? ' has-cartbar' : ''}`}>
+      <style>{css}</style>
+      <header className="fs-header">
+        <div className="fs-wrap fs-header-inner">
+        <div className="fs-brand">
+          <span className="fs-logo"><BrandLogo />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
           <div><h1>{restaurant.name}</h1><small>{restaurant.address || 'Restaurant · Online ordering'}</small></div>
         </div>
-        {restaurant.phone && <a className="store-phone" href={`tel:${restaurant.phone}`}>Call {restaurant.phone}</a>}
+        {restaurant.phone && <a className="fs-phone" href={`tel:${restaurant.phone}`}>Call {restaurant.phone}</a>}
+        </div>
       </header>
-      <section className="store-intro">
-        <div className="store-intro-content">
-          <span className="eyebrow">WELCOME TO {restaurant.name.toLocaleUpperCase()}</span>
+      <section className="fs-hero">
+        <div className="fs-wrap fs-hero-inner">
+        <div className="fs-hero-copy">
+          <span className="fs-eyebrow">WELCOME TO {restaurant.name.toLocaleUpperCase()}</span>
           <h2>Freshly made. Ready when you are.</h2>
           <p>{restaurant.description || 'Explore our menu and send your order directly to the restaurant.'}</p>
-          {restaurant.promotion_text && <strong className="store-promotion-banner">{restaurant.promotion_text}</strong>}
-          <span className="store-branch-context"><UtensilsCrossed size={14} /> {record.selectedBranch?.name || 'Main branch'}{record.selectedTable ? ` · Table ${record.selectedTable.table_number}` : ''}</span>
+          {restaurant.promotion_text && <strong className="fs-promo">{restaurant.promotion_text}</strong>}
+          <span className="fs-branch"><UtensilsCrossed size={14} /> {record.selectedBranch?.name || 'Main branch'}{record.selectedTable ? ` · Table ${record.selectedTable.table_number}` : ''}</span>
         </div>
-        <div className="store-intro-decoration"><span>ORDER</span><strong>GOOD<br />FOOD</strong><small>made with care</small></div>
+        <div className="fs-seal"><span>ORDER</span><strong>GOOD<br />FOOD</strong><small>made with care</small></div>
+        </div>
       </section>
-      {orderLimitReached && <section className="store-quota-notice" role="status"><strong>Online orders are temporarily paused</strong><span>This restaurant has reached its monthly order capacity. You can still browse the menu; please contact the restaurant directly for assistance.</span></section>}
+      {orderLimitReached && <section className="fs-wrap fs-quota" role="status"><strong>Online orders are temporarily paused</strong><span>This restaurant has reached its monthly order capacity. You can still browse the menu; please contact the restaurant directly for assistance.</span></section>}
 
-      <section className="public-store-layout">
-        <div className="store-menu">
-          <div className="store-menu-heading"><div><span className="eyebrow">MADE FRESH FOR YOU</span><h2>Explore the menu</h2><p>{record.menu.length} dishes · Choose your favourites</p></div><label className="search-field"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search dishes" /></label></div>
-          <div className="store-categories">{categories.map((item) => <button key={item} className={category === item ? 'selected' : ''} onClick={() => setCategory(item)}>{item}</button>)}</div>
-          {visibleMenu.length ? <div className="public-menu-grid">{visibleMenu.map((item) => <article className="public-product" key={item.id}>
-            <PublicImage path={item.image_path} />
-            <div className="public-product-details"><small>{item.category}</small><h3>{item.name}</h3>{item.promotion_label && <span className="public-product-promotion">{item.promotion_label}</span>}{item.description && <p>{item.description}</p>}<div><strong>{money(item.price)}</strong><button onClick={() => addItem(item)} aria-label={`Add ${item.name}`}><Plus size={17} /> Add</button></div></div>
-          </article>)}</div> : <div className="empty-state">No matching menu items.</div>}
+      <section className="fs-wrap fs-layout">
+        <div className="fs-menu">
+          <div className="fs-menu-head"><div><span className="fs-eyebrow">MADE FRESH FOR YOU</span><h2>Explore the menu</h2><p>{record.menu.length} dishes · Choose your favourites</p></div><label className="fs-search"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search dishes" /></label></div>
+          <div className="fs-categories">{categories.map((item) => <button key={item} className={category === item ? 'is-selected' : ''} onClick={() => setCategory(item)}>{item}</button>)}</div>
+          {visibleMenu.length ? <div className="fs-grid">{visibleMenu.map((item) => <ProductCard key={item.id} item={item} onAdd={addItem} />)}</div> : <div className="fs-empty">No matching menu items.</div>}
         </div>
 
-        <aside className="store-checkout">
+        <aside className="fs-side" id="checkout">
           <CustomerAccount
             customer={customer}
             orders={customerOrders}
@@ -284,17 +409,17 @@ export default function Storefront({ request }) {
             onReview={submitOrderReview}
           />
           {success ? (
-            <div className="order-success"><span><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p><small className="serial-label">TODAY'S ORDER SERIAL</small><strong className="order-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b><div className="prep-time-note"><strong>Estimated preparation: about {success.preparationTimeMinutes || restaurant.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order. You’ll see an expected ready time and status updates in your account.</span></div>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="payment-instructions"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="primary-button full-button" onClick={() => setSuccess(null)}>Place another order</button></div>
+            <div className="fs-panel fs-success"><span className="fs-success-icon"><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p><small className="fs-eyebrow">TODAY'S ORDER SERIAL</small><strong className="fs-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b><div className="fs-note"><strong>Estimated preparation: about {success.preparationTimeMinutes || restaurant.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order. You’ll see an expected ready time and status updates in your account.</span></div>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="fs-pay"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="fs-primary" onClick={() => setSuccess(null)}>Place another order</button></div>
           ) : (
-            <form onSubmit={submitOrder}>
-              <div className="store-checkout-heading"><span className="eyebrow">YOUR ORDER</span><h2>Checkout</h2></div>
-              <div className="store-cart-items">
-                {cart.length ? cart.map((item) => <div className="store-cart-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeQuantity(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeQuantity(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>) : <div className="store-cart-empty"><ShoppingBag size={24} /><span>Your cart is empty</span></div>}
+            <form className="fs-panel" onSubmit={submitOrder}>
+              <div className="fs-checkout-head"><span className="fs-eyebrow">YOUR ORDER</span><h2>Checkout</h2></div>
+              <div className="fs-items">
+                {cart.length ? cart.map((item) => <div className="fs-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeQuantity(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeQuantity(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>) : <div className="fs-cart-empty"><ShoppingBag size={24} /><span>Your cart is empty</span></div>}
               </div>
-              <div className="store-cart-total"><span>Subtotal</span><b>{money(subtotal)}</b><span>Tax ({taxRate}%)</span><b>{money(tax)}</b><strong>Total</strong><strong>{money(subtotal + tax)}</strong></div>
-              <div className="prep-time-note"><strong>Typical preparation: about {restaurant.preparation_time_minutes || 20} minutes</strong><span>The restaurant will confirm your order before preparation starts.</span></div>
-              <div className="store-customer-fields">
-                {customer ? <><input type="hidden" name="customerName" value={customer.name} /><input type="hidden" name="customerPhone" value={customer.phone} /><div className="signed-in-order">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div></> : <><label>Your name<input name="customerName" autoComplete="name" required maxLength="100" /></label><label>Phone number<input name="customerPhone" type="tel" autoComplete="tel" required maxLength="40" /></label><label>Customer PIN<input name="customerPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete="new-password" required /><small>Set a private 6–12 digit PIN for secure order history access.</small></label></>}
+              <div className="fs-total"><span>Subtotal</span><b>{money(subtotal)}</b><span>Tax ({taxRate}%)</span><b>{money(tax)}</b><strong>Total</strong><strong>{money(subtotal + tax)}</strong></div>
+              <div className="fs-note"><strong>Typical preparation: about {restaurant.preparation_time_minutes || 20} minutes</strong><span>The restaurant will confirm your order before preparation starts.</span></div>
+              <div className="fs-fields">
+                {customer ? <><input type="hidden" name="customerName" value={customer.name} /><input type="hidden" name="customerPhone" value={customer.phone} /><div className="fs-signed">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div></> : <><label>Your name<input name="customerName" autoComplete="name" required maxLength="100" /></label><label>Phone number<input name="customerPhone" type="tel" autoComplete="tel" required maxLength="40" /></label><label>Customer PIN<input name="customerPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete="new-password" required /><small>Set a private 6–12 digit PIN for secure order history access.</small></label></>}
                 <label>Restaurant branch<select value={record.selectedBranch?.id || ''} disabled={record.branches.length <= 1} onChange={(event) => {
                   setSelectedTableId('')
                   const nextParams = new URLSearchParams(searchParams)
@@ -306,19 +431,29 @@ export default function Storefront({ request }) {
                 {fulfillment === 'dine_in' && <label>Dining table{isQrTable ? <input value={`${record.selectedTable.table_number}${record.selectedTable.name ? ` · ${record.selectedTable.name}` : ''}`} readOnly /> : <select required value={selectedTableId} onChange={(event) => setSelectedTableId(event.target.value)}><option value="" disabled>Choose your table</option>{record.tables.map((table) => <option key={table.id} value={table.id}>Table {table.table_number}{table.name ? ` · ${table.name}` : ''} · up to {table.capacity}</option>)}</select>}</label>}
                 {fulfillment === 'delivery' && <label>Delivery address<input name="deliveryAddress" required maxLength="500" autoComplete="street-address" /></label>}
                 <label>Order note (optional)<textarea name="notes" rows="2" maxLength="500" /></label>
-                {Boolean(restaurant.prepayment_required) && <><div className="store-payment-instructions"><strong>Pay before sending your order</strong><p>Choose an MFS number configured by this restaurant, then enter the transaction ID and the phone number you paid from.</p></div><label>Payment provider<select name="paymentMethodId" required defaultValue=""><option value="" disabled>Choose a provider</option>{record.paymentMethods.map((method) => <option value={method.id} key={method.id}>{method.name} · {method.receive_number}</option>)}</select></label><label>Number you paid from<input name="paymentSenderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label><label>Transaction ID<input name="paymentReference" required maxLength="100" placeholder="Enter the transfer transaction ID" /></label></>}
+                {Boolean(restaurant.prepayment_required) && <><div className="fs-pay"><strong>Pay before sending your order</strong><p>Choose an MFS number configured by this restaurant, then enter the transaction ID and the phone number you paid from.</p></div><label>Payment provider<select name="paymentMethodId" required defaultValue=""><option value="" disabled>Choose a provider</option>{record.paymentMethods.map((method) => <option value={method.id} key={method.id}>{method.name} · {method.receive_number}</option>)}</select></label><label>Number you paid from<input name="paymentSenderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label><label>Transaction ID<input name="paymentReference" required maxLength="100" placeholder="Enter the transfer transaction ID" /></label></>}
               </div>
-              {orderError && <div className="form-error" role="alert">{orderError}</div>}
-              <div className="request-payment-note">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
-              <button className="primary-button full-button" disabled={!cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && !record.selectedTable && !selectedTableId)}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : `Send order request · ${money(subtotal + tax)}`}</button>
+              {orderError && <div className="fs-error" role="alert">{orderError}</div>}
+              <div className="fs-hint">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
+              <button className="fs-primary" disabled={!cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && !record.selectedTable && !selectedTableId)}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : `Send order request · ${money(subtotal + tax)}`}</button>
             </form>
           )}
         </aside>
       </section>
-      <footer className="store-footer">{restaurant.name} · <span className="store-powered-by"><BrandLogo className="store-footer-logo" /> Powered by Foodwell</span></footer>
+      {showCartBar && <button type="button" className="fs-cartbar" onClick={() => document.getElementById('checkout')?.scrollIntoView({ behavior: 'smooth' })}><span>View cart · {itemCount} {itemCount === 1 ? 'item' : 'items'}</span><span>{money(subtotal + tax)}</span></button>}
+      <footer className="fs-footer">{restaurant.name} · <span className="fs-powered"><BrandLogo /> Powered by Foodwell</span></footer>
     </main>
   )
 }
+
+const ProductCard = memo(function ProductCard({ item, onAdd }) {
+  return (
+    <article className="fs-product">
+            <PublicImage path={item.image_path} />
+            <div className="fs-details"><small>{item.category}</small><h3>{item.name}</h3>{item.promotion_label && <span className="fs-tag">{item.promotion_label}</span>}{item.description && <p>{item.description}</p>}<div className="fs-buy"><strong>{money(item.price)}</strong><button type="button" onClick={() => onAdd(item)} aria-label={`Add ${item.name}`}><Plus size={17} /> Add</button></div></div>
+          </article>
+  )
+})
 
 function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmit, onSignOut, onReview }) {
   const [now, setNow] = useState(() => Date.now())
@@ -333,22 +468,22 @@ function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmi
   }, [hasPendingCountdown])
 
   return (
-    <section className="customer-account-panel">
-      <div className="customer-account-heading"><div><span className="eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <button className="text-button" disabled={busy} onClick={onSignOut}>Sign out</button>}</div>
-      {customer ? orders.length ? <div className="customer-order-history">{orders.map((order) => <article className="customer-order-card" key={order.id}>
-        <div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`customer-order-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>
-        {order.status === 'ready' && <div className="customer-ready-alert" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}
-        {order.status === 'preparing' && order.estimated_ready_at && <div className="prep-time-note"><strong>{new Date(order.estimated_ready_at).getTime() > now ? `Food ready in ${formatCountdown(order.estimated_ready_at, now)}` : 'Estimated ready time reached'}</strong><span>Expected ready around {displayDhakaTime(order.estimated_ready_at)} · Bangladesh time</span></div>}
-        {!['ready', 'completed', 'cancelled'].includes(order.status) && !order.estimated_ready_at && <div className="prep-time-note"><strong>Estimated preparation: about {order.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order.</span></div>}
+    <section className={`fs-account${customer ? '' : ' is-guest'}`}>
+      <div className="fs-account-head"><div><span className="fs-eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <button className="fs-link" disabled={busy} onClick={onSignOut}>Sign out</button>}</div>
+      {customer ? orders.length ? <div className="fs-history">{orders.map((order) => <article className="fs-order" key={order.id}>
+        <div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`fs-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>
+        {order.status === 'ready' && <div className="fs-ready" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}
+        {order.status === 'preparing' && order.estimated_ready_at && <div className="fs-note"><strong>{new Date(order.estimated_ready_at).getTime() > now ? `Food ready in ${formatCountdown(order.estimated_ready_at, now)}` : 'Estimated ready time reached'}</strong><span>Expected ready around {displayDhakaTime(order.estimated_ready_at)} · Bangladesh time</span></div>}
+        {!['ready', 'completed', 'cancelled'].includes(order.status) && !order.estimated_ready_at && <div className="fs-note"><strong>Estimated preparation: about {order.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order.</span></div>}
         <b>{money(order.total)}</b><small>{new Date(order.created_at).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' })}</small>
         <small>{order.items.map((item) => `${item.name} × ${item.quantity}`).join(' · ')}</small>
-        {!['completed', 'cancelled'].includes(order.status) && <span className="customer-queue-position">{order.active_orders_ahead ? `${order.active_orders_ahead} active orders ahead` : 'You are next in the queue'}</span>}
-        {order.payment_status !== 'paid' && <span className="customer-payment-status">Payment: {order.payment_status}</span>}
+        {!['completed', 'cancelled'].includes(order.status) && <span className="fs-meta">{order.active_orders_ahead ? `${order.active_orders_ahead} active orders ahead` : 'You are next in the queue'}</span>}
+        {order.payment_status !== 'paid' && <span className="fs-meta">Payment: {order.payment_status}</span>}
         {order.status === 'completed' && (order.has_review
-          ? <span className="review-thanks">Thanks — your feedback has been sent to the restaurant.</span>
+          ? <span className="fs-meta">Thanks — your feedback has been sent to the restaurant.</span>
           : <OrderReviewForm order={order} onSubmit={onReview} />)}
-      </article>)}</div> : <p className="customer-history-empty">Your past and current orders will appear here.</p> : <><p className="customer-account-copy">Sign in to find your order status and place future orders faster. New customers can create an account here or securely during checkout.</p><div className="customer-account-tabs"><button type="button" className={mode === 'login' ? 'selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="customer-account-form" onSubmit={onSubmit}>{mode === 'register' && <label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label>}<label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /><small>Use the 6–12 digit PIN you set when registering.</small></label><button className="secondary-button full-button" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in and view orders'}</button></form></>}
-      {error && <div className="form-error" role="alert">{error}</div>}
+      </article>)}</div> : <p className="fs-copy">Your past and current orders will appear here.</p> : <><p className="fs-copy">Sign in to find your order status and place future orders faster. New customers can create an account here or securely during checkout.</p><div className="fs-tabs"><button type="button" className={mode === 'login' ? 'is-selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'is-selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="fs-account-form" onSubmit={onSubmit}>{mode === 'register' && <label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label>}<label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /><small>Use the 6–12 digit PIN you set when registering.</small></label><button className="fs-secondary" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in and view orders'}</button></form></>}
+      {error && <div className="fs-error" role="alert">{error}</div>}
     </section>
   )
 }
@@ -379,13 +514,13 @@ function OrderReviewForm({ order, onSubmit }) {
   }
 
   return (
-    <form className="customer-review-form" onSubmit={submit}>
+    <form className="fs-review" onSubmit={submit}>
       <strong>How was your order?</strong>
       <RatingInput label="Restaurant service" value={serviceRating} onChange={setServiceRating} />
       {products.map((item) => <RatingInput key={item.id} label={item.name} value={productRatings[item.id]} onChange={(rating) => setProductRatings((current) => ({ ...current, [item.id]: rating }))} />)}
       <label>Note or advice (optional)<textarea value={note} onChange={(event) => setNote(event.target.value)} maxLength="1000" rows="2" /></label>
-      {error && <span className="form-error" role="alert">{error}</span>}
-      <button className="secondary-button full-button" disabled={busy}>{busy ? 'Sending feedback…' : 'Send private feedback'}</button>
+      {error && <span className="fs-error" role="alert">{error}</span>}
+      <button className="fs-secondary" disabled={busy}>{busy ? 'Sending feedback…' : 'Send private feedback'}</button>
       <small>Your ratings and note are visible only to the restaurant owner and platform administrator.</small>
     </form>
   )
@@ -393,10 +528,10 @@ function OrderReviewForm({ order, onSubmit }) {
 
 function RatingInput({ label, value, onChange }) {
   return (
-    <div className="customer-rating-input">
+    <div className="fs-rating">
       <span>{label}</span>
       <div role="group" aria-label={`${label} rating`}>
-        {[1, 2, 3, 4, 5].map((rating) => <button key={rating} type="button" className={rating <= value ? 'selected' : ''} aria-label={`${rating} out of 5`} aria-pressed={rating === value} onClick={() => onChange(rating)}>★</button>)}
+        {[1, 2, 3, 4, 5].map((rating) => <button key={rating} type="button" className={rating <= value ? 'is-selected' : ''} aria-label={`${rating} out of 5`} aria-pressed={rating === value} onClick={() => onChange(rating)}>★</button>)}
       </div>
     </div>
   )
@@ -424,8 +559,8 @@ function getVisitorId(slug) {
 }
 
 function PublicImage({ path }) {
-  return <div className={`public-product-image ${path ? '' : 'empty-image'}`}>
-    <UtensilsCrossed className="product-image-fallback" size={25} />
-    {path && <img src={path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}
+  return <div className="fs-image">
+    <UtensilsCrossed size={26} />
+    {path && <img src={path} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.style.display = 'none' }} />}
   </div>
 }
