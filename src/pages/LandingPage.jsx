@@ -352,7 +352,7 @@ function Calculator({ plans, loading, selectedPlanId, onSelect }) {
             <div><span>Monthly plan · share of sales</span><strong>{selectedPlan ? `${monthlyPercent.toFixed(2)}%` : '—'}</strong><p>{money(monthlyFee)} ÷ {money(monthlySales)} monthly sales</p></div>
             <div className="fw-annual"><span>12 months · 2 months free</span><strong>{selectedPlan ? `${annualPercent.toFixed(2)}%` : '—'}</strong><p>{money(monthlyFee * 10)} total for a full year</p></div>
           </div>
-          <small className="fw-disclaimer">Illustration only; your actual sales may vary. Monthly order quotas depend on the plan selected.</small>
+          <small className="fw-disclaimer">Illustration only; your actual sales may vary. Daily order quotas depend on the plan selected.</small>
         </div>
       </div>
     </section>
@@ -377,7 +377,7 @@ function Plans({ plans, loading, error, selectedPlanId }) {
                 <div className="fw-plan-name"><strong>{plan.name}</strong>{plan.id === 'free' && <span>STARTER</span>}</div>
                 <div className="fw-price">{price ? money(price) : 'Free'}<small>{price ? ' / month' : ' to get started'}</small></div>
                 <ul>
-                  <li><Check size={15} />{plan.monthly_order_limit ? `${count(plan.monthly_order_limit)} orders / month` : 'Unlimited monthly orders'}</li>
+                  <li><Check size={15} />{plan.daily_order_limit ? `${count(plan.daily_order_limit)} orders / day` : 'Unlimited daily orders'}</li>
                   <li><Check size={15} />{plan.max_products ? `${count(plan.max_products)} menu items` : 'Unlimited menu items'}</li>
                 </ul>
                 <a className="fw-btn fw-btn-outline" href="/signup">Choose plan <ArrowRight size={15} /></a>

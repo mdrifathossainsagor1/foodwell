@@ -148,8 +148,8 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
             ...restaurant,
             views_today: traffic.viewsToday,
             live_visitors: traffic.liveVisitors,
-            monthly_order_limit: traffic.monthlyOrderLimit,
-            orders_this_month: traffic.ordersThisMonth,
+            daily_order_limit: traffic.dailyOrderLimit,
+            orders_today: traffic.ordersToday,
             order_limit_reached: Number(traffic.orderLimitReached),
           } : restaurant
         }))
@@ -179,7 +179,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           description: formData.get('description'),
           monthlyPrice: Number(formData.get('monthlyPrice')),
           maxProducts: Number(formData.get('maxProducts')),
-          monthlyOrderLimit: Number(formData.get('monthlyOrderLimit')),
+          dailyOrderLimit: Number(formData.get('dailyOrderLimit')),
         },
       })
       form.reset()
@@ -307,7 +307,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           description: updates.description ?? plan.description,
           monthlyPrice: updates.monthlyPrice ?? plan.monthly_price,
           maxProducts: updates.maxProducts ?? plan.max_products,
-          monthlyOrderLimit: updates.monthlyOrderLimit ?? plan.monthly_order_limit,
+          dailyOrderLimit: updates.dailyOrderLimit ?? plan.daily_order_limit,
           isActive: updates.isActive ?? Boolean(plan.is_active),
         },
       })
@@ -550,7 +550,7 @@ function AdminOverview({ overview, restaurants, setSection }) {
       <div className="traffic-grid">
         <AdminStat label="Store views today" value={overview.viewsToday || 0} note="Across all stores · Bangladesh time" />
         <AdminStat label="Live visitors" value={overview.liveVisitors || 0} note="Active in the last minute" />
-        <AdminStat label="Stores at order limit" value={overview.storesAtOrderLimit || 0} note="Online ordering paused for the calendar month" />
+        <AdminStat label="Stores at order limit" value={overview.storesAtOrderLimit || 0} note="Online ordering paused for today" />
       </div>
       <div className="section-heading"><div><h2>Latest restaurant accounts</h2><p>Review the newest store applications and subscription requests.</p></div><button className="secondary-button" onClick={() => setSection('restaurants')}>Manage all</button></div>
       <RestaurantTable restaurants={restaurants.slice(0, 6)} review={() => {}} openOrders={() => setSection('restaurants')} compact />
@@ -659,7 +659,7 @@ function RestaurantTable({ restaurants, review, openOrders, onDelete, busy, comp
             <span><b>Free trial</b>Disabled · free plan available</span>
             <span><b>Orders / sales</b>{restaurant.order_count} orders · {money(restaurant.revenue)}</span>
             <span><b>Traffic today</b>{restaurant.views_today || 0} views · {restaurant.live_visitors || 0} live</span>
-            <span><b>Plan quotas</b>{restaurant.max_products ? `${restaurant.menu_count}/${restaurant.max_products} products` : `${restaurant.menu_count} products · Unlimited`} · {restaurant.monthly_order_limit ? `${restaurant.orders_this_month || 0}/${restaurant.monthly_order_limit} monthly orders${restaurant.order_limit_reached ? ' · Limit reached' : ''}` : 'Unlimited monthly orders'}</span>
+            <span><b>Plan quotas</b>{restaurant.max_products ? `${restaurant.menu_count}/${restaurant.max_products} products` : `${restaurant.menu_count} products · Unlimited`} · {restaurant.daily_order_limit ? `${restaurant.orders_today || 0}/${restaurant.daily_order_limit} daily orders${restaurant.order_limit_reached ? ' · Limit reached' : ''}` : 'Unlimited daily orders'}</span>
             <span><b>Fulfillment</b>{restaurant.fulfillment_mode === 'pickup_only' ? 'Pickup only' : 'Pickup and delivery'}</span>
             <span><b>Customer prepayment</b>{restaurant.prepayment_required ? 'Required before online order' : 'Not required'}</span>
             <span><b>Tax rate / account</b>{restaurant.tax_rate}% · {restaurant.is_active ? 'Enabled' : 'Disabled'}</span>
@@ -801,12 +801,12 @@ function ReferralManagement({ data, onCreate, onUpdate, onUpdateCommission, busy
 function PlanManagement({ plans, onCreate, onUpdate, busy }) {
   return (
     <section className="owner-page">
-      <div className="section-heading"><div><h2>Subscription plans</h2><p>Free trials are disabled. Publish or pause the ৳0 Free plan here; an unpublished Free plan blocks new restaurant signups. Plan limits control products and monthly orders, while store views stay unlimited. A limit of 0 means unlimited.</p></div></div>
+      <div className="section-heading"><div><h2>Subscription plans</h2><p>Free trials are disabled. Publish or pause the ৳0 Free plan here; an unpublished Free plan blocks new restaurant signups. Plan limits control products and daily orders, while store views stay unlimited. A limit of 0 means unlimited.</p></div></div>
       <form className="plan-create-form" onSubmit={onCreate}>
         <label>Plan name<input name="name" required maxLength="60" placeholder="Starter" /></label>
         <label>Monthly price (৳)<input name="monthlyPrice" type="number" min="0" max="10000000" step="1" required placeholder="e.g. 1500" /></label>
         <label>Maximum menu products<input name="maxProducts" type="number" min="0" max="10000000" step="1" defaultValue="0" required /><small>0 = unlimited</small></label>
-        <label>Monthly order limit<input name="monthlyOrderLimit" type="number" min="0" max="10000000" step="1" defaultValue="100" required /><small>0 = unlimited · Free plan starts at 100 orders</small></label>
+        <label>Daily order limit<input name="dailyOrderLimit" type="number" min="0" max="10000000" step="1" defaultValue="100" required /><small>0 = unlimited · Free plan starts at 100 orders per day</small></label>
         <label>Features / description<input name="description" maxLength="250" placeholder="Menu, POS, online store…" /></label>
         <button className="primary-button" disabled={busy}><Plus size={16} /> Create plan</button>
       </form>
@@ -823,14 +823,14 @@ function PlanEditor({ plan, onUpdate, busy }) {
   const [description, setDescription] = useState(plan.description)
   const [price, setPrice] = useState(String(plan.monthly_price))
   const [maxProducts, setMaxProducts] = useState(String(plan.max_products || 0))
-  const [monthlyOrderLimit, setMonthlyOrderLimit] = useState(String(plan.monthly_order_limit || 0))
+  const [dailyOrderLimit, setDailyOrderLimit] = useState(String(plan.daily_order_limit || 0))
   const [active, setActive] = useState(Boolean(plan.is_active))
   return (
-    <form className="plan-editor" onSubmit={(event) => { event.preventDefault(); onUpdate(plan, { name, description, monthlyPrice: Number(price), maxProducts: Number(maxProducts), monthlyOrderLimit: Number(monthlyOrderLimit), isActive: active }) }}>
+    <form className="plan-editor" onSubmit={(event) => { event.preventDefault(); onUpdate(plan, { name, description, monthlyPrice: Number(price), maxProducts: Number(maxProducts), dailyOrderLimit: Number(dailyOrderLimit), isActive: active }) }}>
       <label>Plan name<input value={name} onChange={(event) => setName(event.target.value)} maxLength="60" required /></label>
       <label>Monthly price<input type="number" min="0" max="10000000" step="1" value={price} onChange={(event) => setPrice(event.target.value)} required /></label>
       <label>Max products<input type="number" min="0" max="10000000" step="1" value={maxProducts} onChange={(event) => setMaxProducts(event.target.value)} required /></label>
-      <label>Orders / month<input type="number" min="0" max="10000000" step="1" value={monthlyOrderLimit} onChange={(event) => setMonthlyOrderLimit(event.target.value)} required /></label>
+      <label>Orders / day<input type="number" min="0" max="10000000" step="1" value={dailyOrderLimit} onChange={(event) => setDailyOrderLimit(event.target.value)} required /></label>
       <label>Description<input value={description} onChange={(event) => setDescription(event.target.value)} maxLength="250" /></label>
       <label className="checkbox-label"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} /> Published</label>
       <button className="secondary-button" disabled={busy}><Check size={15} /> Save plan</button>

@@ -352,7 +352,7 @@ function getRestaurant(restaurantId) {
     SELECT r.*, p.name AS plan_name, p.monthly_price, p.currency,
       COALESCE(p.max_products, 0) AS plan_max_products,
       COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
-      COALESCE(p.monthly_order_limit, 0) AS plan_monthly_order_limit
+      COALESCE(p.daily_order_limit, 0) AS plan_daily_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id
     WHERE r.id = ?
   `).get(restaurantId)
@@ -367,7 +367,7 @@ function findAvailableStore(slug) {
   return db.prepare(`
     SELECT r.*, COALESCE(p.max_products, 0) AS plan_max_products,
       COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
-      COALESCE(p.monthly_order_limit, 0) AS plan_monthly_order_limit
+      COALESCE(p.daily_order_limit, 0) AS plan_daily_order_limit
     FROM restaurants r
     LEFT JOIN plans p ON p.id = r.plan_id
     WHERE r.slug = ? COLLATE NOCASE AND r.is_active = 1 AND r.subscription_status = 'active'
@@ -386,28 +386,24 @@ function getDhakaDate(date = new Date()) {
   return `${part('year')}-${part('month')}-${part('day')}`
 }
 
-function getDhakaMonth(date = new Date()) {
-  return getDhakaDate(date).slice(0, 7)
-}
-
-function getMonthlyOrderUsage(restaurantId, planMonthlyOrderLimit = 0) {
-  const usageMonth = getDhakaMonth()
-  const cachedUsage = db.prepare(`SELECT order_count FROM restaurant_monthly_order_usage
-    WHERE restaurant_id = ? AND usage_month = ?`).get(restaurantId, usageMonth)
-  const ordersThisMonth = cachedUsage?.order_count ?? db.prepare(`SELECT COUNT(*) AS count FROM orders
-    WHERE restaurant_id = ? AND order_day LIKE ?`).get(restaurantId, `${usageMonth}%`).count
-  const monthlyOrderLimit = Number(planMonthlyOrderLimit) || 0
+function getDailyOrderUsage(restaurantId, planDailyOrderLimit = 0) {
+  const usageDay = getDhakaDate()
+  const cachedUsage = db.prepare(`SELECT order_count FROM restaurant_daily_order_usage
+    WHERE restaurant_id = ? AND usage_day = ?`).get(restaurantId, usageDay)
+  const ordersToday = cachedUsage?.order_count ?? db.prepare(`SELECT COUNT(*) AS count FROM orders
+    WHERE restaurant_id = ? AND order_day = ?`).get(restaurantId, usageDay).count
+  const dailyOrderLimit = Number(planDailyOrderLimit) || 0
   return {
-    usageMonth,
-    ordersThisMonth,
-    monthlyOrderLimit,
-    orderLimitReached: monthlyOrderLimit > 0 && ordersThisMonth >= monthlyOrderLimit,
+    usageDay,
+    ordersToday,
+    dailyOrderLimit,
+    orderLimitReached: dailyOrderLimit > 0 && ordersToday >= dailyOrderLimit,
   }
 }
 
 function getStoreAnalytics(restaurantId) {
   const restaurant = db.prepare(`
-    SELECT COALESCE(p.monthly_order_limit, 0) AS monthly_order_limit
+    SELECT COALESCE(p.daily_order_limit, 0) AS daily_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id WHERE r.id = ?
   `).get(restaurantId)
   const viewDate = getDhakaDate()
@@ -415,7 +411,7 @@ function getStoreAnalytics(restaurantId) {
     .get(restaurantId, viewDate)?.view_count || 0
   const liveVisitors = db.prepare('SELECT COUNT(*) AS count FROM store_live_visitors WHERE restaurant_id = ? AND last_seen_at >= ?')
     .get(restaurantId, Date.now() - 60 * 1000).count
-  const orderUsage = getMonthlyOrderUsage(restaurantId, restaurant?.monthly_order_limit)
+  const orderUsage = getDailyOrderUsage(restaurantId, restaurant?.daily_order_limit)
   return {
     viewDate,
     viewsToday,
@@ -428,28 +424,27 @@ function getStoreAnalytics(restaurantId) {
 
 function getPlatformTraffic() {
   const viewDate = getDhakaDate()
-  const usageMonth = getDhakaMonth()
   const stores = db.prepare(`
-    SELECT r.id, COALESCE(p.monthly_order_limit, 0) AS monthlyOrderLimit,
+    SELECT r.id, COALESCE(p.daily_order_limit, 0) AS dailyOrderLimit,
       COALESCE(v.view_count, 0) AS viewsToday,
-      (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id = r.id AND o.order_day LIKE ?) AS ordersThisMonth,
+      (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id = r.id AND o.order_day = ?) AS ordersToday,
       (SELECT COUNT(*) FROM store_live_visitors lv
         WHERE lv.restaurant_id = r.id AND lv.last_seen_at >= ?) AS liveVisitors
     FROM restaurants r
     LEFT JOIN plans p ON p.id = r.plan_id
     LEFT JOIN store_daily_views v ON v.restaurant_id = r.id AND v.view_date = ?
-  `).all(`${usageMonth}%`, Date.now() - 60 * 1000, viewDate)
+  `).all(viewDate, Date.now() - 60 * 1000, viewDate)
   return {
     viewsToday: stores.reduce((total, store) => total + store.viewsToday, 0),
     liveVisitors: stores.reduce((total, store) => total + store.liveVisitors, 0),
-    storesAtOrderLimit: stores.filter((store) => store.monthlyOrderLimit > 0 && store.ordersThisMonth >= store.monthlyOrderLimit).length,
+    storesAtOrderLimit: stores.filter((store) => store.dailyOrderLimit > 0 && store.ordersToday >= store.dailyOrderLimit).length,
     stores: stores.map((store) => ({
       id: store.id,
       viewsToday: store.viewsToday,
       liveVisitors: store.liveVisitors,
-      ordersThisMonth: store.ordersThisMonth,
-      monthlyOrderLimit: store.monthlyOrderLimit,
-      orderLimitReached: store.monthlyOrderLimit > 0 && store.ordersThisMonth >= store.monthlyOrderLimit,
+      ordersToday: store.ordersToday,
+      dailyOrderLimit: store.dailyOrderLimit,
+      orderLimitReached: store.dailyOrderLimit > 0 && store.ordersToday >= store.dailyOrderLimit,
     })),
   }
 }
@@ -542,15 +537,15 @@ function getRestaurantReviewReport(restaurantId) {
 }
 
 function getBranchManagementData(restaurantId) {
-  const monthPattern = `${getDhakaMonth()}%`
+  const usageDay = getDhakaDate()
   const branches = db.prepare(`SELECT b.*,
-    (SELECT COUNT(*) FROM orders o WHERE o.branch_id=b.id AND o.order_day LIKE ?) AS orders_this_month,
+    (SELECT COUNT(*) FROM orders o WHERE o.branch_id=b.id AND o.order_day=? ) AS orders_today,
     (SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.branch_id=b.id
-      AND o.order_day LIKE ? AND o.payment_status='paid' AND o.status!='cancelled') AS sales_this_month,
+      AND o.order_day=? AND o.payment_status='paid' AND o.status!='cancelled') AS sales_today,
     (SELECT COUNT(*) FROM dining_tables t WHERE t.branch_id=b.id AND t.is_active=1) AS active_tables,
     (SELECT COUNT(*) FROM restaurant_staff s WHERE s.branch_id=b.id AND s.is_active=1) AS active_staff
     FROM restaurant_branches b WHERE b.restaurant_id=? ORDER BY b.is_primary DESC,b.name`)
-    .all(monthPattern, monthPattern, restaurantId)
+    .all(usageDay, usageDay, restaurantId)
   const tables = db.prepare(`SELECT t.*,b.name AS branch_name,
     (SELECT COUNT(*) FROM orders o WHERE o.table_id=t.id AND o.status NOT IN ('completed','cancelled')) AS active_orders
     FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
@@ -880,13 +875,12 @@ function createOrder(restaurant, input, source, customerId = null) {
     VALUES (?, ?, ?, ?, ?, ?)
   `)
   const transaction = db.transaction(() => {
-    const usageMonth = getDhakaMonth(created)
-    const ordersThisMonth = db.prepare(`SELECT order_count FROM restaurant_monthly_order_usage
-      WHERE restaurant_id = ? AND usage_month = ?`).get(restaurant.id, usageMonth)?.order_count
+    const ordersToday = db.prepare(`SELECT order_count FROM restaurant_daily_order_usage
+      WHERE restaurant_id = ? AND usage_day = ?`).get(restaurant.id, orderDay)?.order_count
       ?? db.prepare(`SELECT COUNT(*) AS count FROM orders
-        WHERE restaurant_id = ? AND order_day LIKE ?`).get(restaurant.id, `${usageMonth}%`).count
-    if (restaurant.plan_monthly_order_limit > 0 && ordersThisMonth >= restaurant.plan_monthly_order_limit) {
-      throw httpError(429, 'This store has reached its monthly order limit. Please check back next month or contact the restaurant.')
+        WHERE restaurant_id = ? AND order_day = ?`).get(restaurant.id, orderDay).count
+    if (restaurant.plan_daily_order_limit > 0 && ordersToday >= restaurant.plan_daily_order_limit) {
+      throw httpError(429, 'This store has reached its daily order limit. Please try again tomorrow or contact the restaurant.')
     }
     const nextNumber = getNextOrderNumber.get(restaurant.id).next_number
     const previousSerial = getDailySequence.get(restaurant.id, orderDay)?.last_serial
@@ -905,10 +899,10 @@ function createOrder(restaurant, input, source, customerId = null) {
     for (const item of items) {
       insertItem.run(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity)
     }
-    db.prepare(`INSERT INTO restaurant_monthly_order_usage (restaurant_id,usage_month,order_count)
-      VALUES (?,?,1) ON CONFLICT (restaurant_id,usage_month)
-      DO UPDATE SET order_count=restaurant_monthly_order_usage.order_count+1`)
-      .run(restaurant.id, usageMonth)
+    db.prepare(`INSERT INTO restaurant_daily_order_usage (restaurant_id,usage_day,order_count)
+      VALUES (?,?,1) ON CONFLICT (restaurant_id,usage_day)
+      DO UPDATE SET order_count=restaurant_daily_order_usage.order_count+1`)
+      .run(restaurant.id, orderDay)
     return { nextNumber, dailySerial }
   })
   let orderSequence
@@ -952,7 +946,7 @@ function createOrder(restaurant, input, source, customerId = null) {
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }))
 app.get('/api/public/plans', (_req, res) => {
-  const plans = db.prepare(`SELECT id,name,description,monthly_price,max_products,monthly_order_limit
+  const plans = db.prepare(`SELECT id,name,description,monthly_price,max_products,daily_order_limit
     FROM plans WHERE is_active=1 ORDER BY monthly_price,name`).all()
   res.json({ plans })
 })
@@ -1154,7 +1148,7 @@ app.get('/api/owner/overview', authenticate, requireOwner, (req, res) => {
     menuCount: db.prepare('SELECT COUNT(*) AS count FROM menu_items WHERE restaurant_id = ?').get(req.restaurantId).count,
     publicStorePath: `/store/${restaurant.slug}`,
     analytics: getStoreAnalytics(req.restaurantId),
-    orderUsage: getMonthlyOrderUsage(req.restaurantId, restaurant.plan_monthly_order_limit),
+    orderUsage: getDailyOrderUsage(req.restaurantId, restaurant.plan_daily_order_limit),
   })
 })
 
@@ -1354,7 +1348,7 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
 
 app.get('/api/owner/plans', authenticate, requireOwner, (req, res) => {
   const plans = db.prepare(`
-    SELECT id, name, description, monthly_price, currency, max_products, monthly_order_limit
+    SELECT id, name, description, monthly_price, currency, max_products, daily_order_limit
     FROM plans WHERE is_active = 1 ORDER BY monthly_price ASC, name ASC
   `).all()
   const paymentMethods = db.prepare('SELECT id,name,platform_receive_number FROM mfs_providers WHERE is_active=1 ORDER BY name').all()
@@ -1649,7 +1643,7 @@ app.get('/api/store/:slug', (req, res) => {
     fulfillment_mode: restaurant.fulfillment_mode,
     preparation_time_minutes: restaurant.preparation_time_minutes,
     prepayment_required: restaurant.prepayment_required,
-    monthly_order_limit: restaurant.plan_monthly_order_limit,
+    daily_order_limit: restaurant.plan_daily_order_limit,
   }
   const viewDate = getDhakaDate()
   db.prepare(`INSERT INTO store_daily_views (restaurant_id, view_date, view_count)
@@ -1668,7 +1662,7 @@ app.get('/api/store/:slug', (req, res) => {
     WHERE restaurant_id=? AND is_active=1 ORDER BY is_primary DESC,name`).all(restaurant.id)
   const tables = db.prepare(`SELECT id,table_number,name,capacity FROM dining_tables
     WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`).all(restaurant.id, branch.id)
-  const orderUsage = getMonthlyOrderUsage(restaurant.id, restaurant.plan_monthly_order_limit)
+  const orderUsage = getDailyOrderUsage(restaurant.id, restaurant.plan_daily_order_limit)
   res.json({
     restaurant: publicRestaurant,
     menu,
@@ -1966,13 +1960,13 @@ app.get('/api/admin/restaurants', authenticate, requirePlatformAdmin, (_req, res
     SELECT r.id, r.name, r.slug, r.phone, r.address, r.description, r.logo_path,
       r.fulfillment_mode, r.tax_rate, r.prepayment_required, r.payment_instructions, r.payment_qr_path, r.is_active,
       COALESCE(p.max_products, 0) AS max_products,
-      COALESCE(p.monthly_order_limit, 0) AS monthly_order_limit,
+      COALESCE(p.daily_order_limit, 0) AS daily_order_limit,
       (SELECT COUNT(*) FROM menu_items mi WHERE mi.restaurant_id = r.id) AS menu_count,
-      (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day LIKE ?) AS orders_this_month,
+      (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day=?) AS orders_today,
       COALESCE(v.view_count, 0) AS views_today,
       (SELECT COUNT(*) FROM store_live_visitors lv WHERE lv.restaurant_id = r.id AND lv.last_seen_at >= ?) AS live_visitors,
-      CASE WHEN COALESCE(p.monthly_order_limit, 0) > 0
-        AND (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day LIKE ?) >= p.monthly_order_limit
+      CASE WHEN COALESCE(p.daily_order_limit, 0) > 0
+        AND (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day=?) >= p.daily_order_limit
         THEN 1 ELSE 0 END AS order_limit_reached,
       CASE WHEN r.subscription_status = 'active' AND r.subscription_expires_at IS NOT NULL
         AND r.subscription_expires_at <= ? THEN 'expired' ELSE r.subscription_status END AS subscription_status,
@@ -1996,7 +1990,7 @@ app.get('/api/admin/restaurants', authenticate, requirePlatformAdmin, (_req, res
     LEFT JOIN orders o ON o.restaurant_id = r.id
     GROUP BY r.id
     ORDER BY r.created_at DESC
-  `).all(`${getDhakaMonth()}%`, Date.now() - 60 * 1000, `${getDhakaMonth()}%`, new Date().toISOString(), viewDate)
+  `).all(viewDate, Date.now() - 60 * 1000, viewDate, new Date().toISOString(), viewDate)
   res.json({ restaurants })
 })
 
@@ -2279,12 +2273,12 @@ app.post('/api/admin/plans', authenticate, requirePlatformAdmin, (req, res) => {
     throw httpError(400, 'Enter a valid monthly price in BDT.')
   }
   const maxProducts = cleanPlanLimit(req.body.maxProducts ?? 0, 'Maximum products')
-  const monthlyOrderLimit = cleanPlanLimit(req.body.monthlyOrderLimit ?? 0, 'Monthly order limit')
+  const dailyOrderLimit = cleanPlanLimit(req.body.dailyOrderLimit ?? 0, 'Daily order limit')
   const id = crypto.randomUUID()
   db.prepare(`
-    INSERT INTO plans (id, name, description, monthly_price, trial_days, max_products, daily_view_limit, monthly_order_limit, created_at)
-    VALUES (?, ?, ?, ?, 0, ?, 0, ?, ?)
-  `).run(id, name, description, monthlyPrice, maxProducts, monthlyOrderLimit, new Date().toISOString())
+    INSERT INTO plans (id, name, description, monthly_price, trial_days, max_products, daily_view_limit, monthly_order_limit, daily_order_limit, created_at)
+    VALUES (?, ?, ?, ?, 0, ?, 0, 0, ?, ?)
+  `).run(id, name, description, monthlyPrice, maxProducts, dailyOrderLimit, new Date().toISOString())
   res.status(201).json({ plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(id) })
 })
 
@@ -2298,13 +2292,13 @@ app.patch('/api/admin/plans/:id', authenticate, requirePlatformAdmin, (req, res)
   const maxProducts = req.body.maxProducts === undefined
     ? existing.max_products
     : cleanPlanLimit(req.body.maxProducts, 'Maximum products')
-  const monthlyOrderLimit = req.body.monthlyOrderLimit === undefined
-    ? existing.monthly_order_limit
-    : cleanPlanLimit(req.body.monthlyOrderLimit, 'Monthly order limit')
+  const dailyOrderLimit = req.body.dailyOrderLimit === undefined
+    ? existing.daily_order_limit
+    : cleanPlanLimit(req.body.dailyOrderLimit, 'Daily order limit')
   const isActive = req.body.isActive === false ? 0 : 1
   if (existing.id === 'free' && monthlyPrice !== 0) throw httpError(400, 'The Free plan price must remain zero.')
-  db.prepare('UPDATE plans SET name = ?, description = ?, monthly_price = ?, trial_days = 0, max_products = ?, daily_view_limit = 0, monthly_order_limit = ?, is_active = ? WHERE id = ?')
-    .run(name, description, monthlyPrice, maxProducts, monthlyOrderLimit, isActive, req.params.id)
+  db.prepare('UPDATE plans SET name = ?, description = ?, monthly_price = ?, trial_days = 0, max_products = ?, daily_view_limit = 0, daily_order_limit = ?, is_active = ? WHERE id = ?')
+    .run(name, description, monthlyPrice, maxProducts, dailyOrderLimit, isActive, req.params.id)
   res.json({ plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(req.params.id) })
 })
 

@@ -591,8 +591,8 @@ function OwnerDashboard({ overview, orders, setSection }) {
         <Stat label="Subscription" value={restaurant.subscription_status} note={restaurant.subscription_expires_at ? `Until ${displayDate(restaurant.subscription_expires_at)}` : 'Awaiting platform admin approval'} />
       </div>
       <div className="traffic-grid">
-        <TrafficStat label="Orders this month" value={overview.analytics?.ordersThisMonth || 0} note={overview.analytics?.usageMonth || 'Calendar month · Bangladesh time'} />
-        <TrafficStat label="Monthly order quota" value={overview.analytics?.monthlyOrderLimit ? overview.analytics.monthlyOrderLimit.toLocaleString(getLocale()) : 'Unlimited'} note={overview.analytics?.orderLimitReached ? 'Monthly capacity reached; online orders paused' : 'Customer visits remain unlimited'} limited={overview.analytics?.orderLimitReached} />
+        <TrafficStat label="Orders today" value={overview.analytics?.ordersToday || 0} note={overview.analytics?.usageDay || 'Bangladesh time'} />
+        <TrafficStat label="Daily order quota" value={overview.analytics?.dailyOrderLimit ? overview.analytics.dailyOrderLimit.toLocaleString(getLocale()) : 'Unlimited'} note={overview.analytics?.orderLimitReached ? 'Daily capacity reached; online orders paused' : 'Customer visits remain unlimited'} limited={overview.analytics?.orderLimitReached} />
         <TrafficStat label="Live visitors" value={overview.analytics?.liveVisitors || 0} note="Visitors active in the last minute" />
       </div>
       <div className="section-heading"><div><h2>Latest orders</h2><p>Customer requests and counter sales</p></div><button className="secondary-button" onClick={() => setSection('orders')}>Manage orders</button></div>
@@ -729,7 +729,7 @@ function BranchOperations({ request, restaurant }) {
         </form>
         <div className="branch-card-list">{data.branches.map((branch) => <form className="branch-card" key={branch.id} onSubmit={(event) => updateBranch(event, branch)}>
           <div className="branch-card-heading"><div><strong>{branch.name}</strong>{branch.is_primary && <span className="branch-primary-tag">MAIN</span>}</div><span className={`subscription-chip ${branch.is_active ? 'active' : 'expired'}`}>{branch.is_active ? 'active' : 'inactive'}</span></div>
-          <div className="branch-card-stats"><span>{branch.orders_this_month} orders this month</span><span>{money(branch.sales_this_month)} paid sales</span><span>{branch.active_tables} active tables</span><span>{branch.active_staff} active staff</span></div>
+          <div className="branch-card-stats"><span>{branch.orders_today} orders today</span><span>{money(branch.sales_today)} paid sales today</span><span>{branch.active_tables} active tables</span><span>{branch.active_staff} active staff</span></div>
           <div className="branch-edit-fields"><label>Name<input name="name" required maxLength="80" defaultValue={branch.name} /></label><label>Address<input name="address" maxLength="500" defaultValue={branch.address} /></label><label>Phone<input name="phone" type="tel" maxLength="40" defaultValue={branch.phone} /></label><label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(branch.is_active)} disabled={Boolean(branch.is_primary)} /> Active</label><button className="secondary-button small-button" disabled={busy}>Save branch</button></div>
         </form>)}</div>
 
@@ -887,19 +887,19 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
     : Number(selectedPlan?.monthly_price || 0)
   const paidMonths = selectedMonths === 12 ? 10 : selectedMonths
   const amountDue = monthlyAmount * paidMonths
-  const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.monthly_order_limit ? `${Number(plan.monthly_order_limit).toLocaleString(getLocale())} orders/month` : 'Unlimited orders'}`
+  const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.daily_order_limit ? `${Number(plan.daily_order_limit).toLocaleString(getLocale())} orders/day` : 'Unlimited orders'}`
   return (
     <section className="owner-page">
       <div className="section-heading"><div><h2>Monthly subscription</h2><p>Choose a plan. The platform administrator reviews requests and confirms payments manually.</p></div></div>
       <div className="subscription-summary"><span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span><strong>{currentPlan ? `${currentPlan.name} · ${money(currentPlan.monthly_price)}/month` : 'No plan assigned'}</strong><span>{currentPlan ? quotaDescription(currentPlan) : 'Plan quotas are set by the platform administrator.'}</span><span>{restaurant.subscription_expires_at ? `Expires ${displayDate(restaurant.subscription_expires_at)}` : 'No active subscription period'}</span></div>
-      {!isActiveSubscription && <div className="notice-banner success">Your account starts on the Free plan. No trial is required; upgrade any time to increase your monthly order capacity.</div>}
+      {!isActiveSubscription && <div className="notice-banner success">Your account starts on the Free plan. No trial is required; upgrade any time to increase your daily order capacity.</div>}
       {availablePlans.length ? (
         <form className="plan-request-form" onSubmit={onSubmit}>
           <label>Available plan<select name="planId" required value={activePlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="" disabled>Select a plan</option>{availablePlans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name}{isActiveSubscription && plan.id === restaurant.plan_id ? ' · renew current plan' : isActiveSubscription ? ` · upgrade (+${money(Number(plan.monthly_price) - Number(restaurant.monthly_price || 0))}/month)` : ''} — {money(plan.monthly_price)} / month · {quotaDescription(plan)}</option>)}</select></label>
           <label>Subscription period<select name="months" value={selectedMonths} onChange={(event) => setSelectedMonths(Number(event.target.value))}><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12">12 months · 2 Month Free</option></select></label>
           {Number(selectedPlan?.monthly_price) === 0 ? <div className="free-plan-action">
             {isActiveSubscription
-              ? <div className="info-card"><strong>Your Free plan is active</strong><p>Upgrade to a paid plan when you need more monthly orders or menu capacity.</p></div>
+              ? <div className="info-card"><strong>Your Free plan is active</strong><p>Upgrade to a paid plan when you need more daily orders or menu capacity.</p></div>
               : <><p className="subtle-copy">The Free plan has no subscription payment. Your store will be activated immediately.</p><button className="primary-button" disabled={busy || pendingPayment}><Check size={16} /> {busy ? 'Activating…' : 'Activate Free plan'}</button></>}
           </div> : paymentMethods.length ? <>
             <label>Pay with<select name="paymentMethodId" required value={activeMethodId} onChange={(event) => setSelectedMethodId(event.target.value)}>{paymentMethods.map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}</select></label>

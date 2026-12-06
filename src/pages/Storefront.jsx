@@ -387,7 +387,7 @@ export default function Storefront({ request }) {
         <div className="fs-seal"><span>ORDER</span><strong>GOOD<br />FOOD</strong><small>made with care</small></div>
         </div>
       </section>
-      {orderLimitReached && <section className="fs-wrap fs-quota" role="status"><strong>Online orders are temporarily paused</strong><span>This restaurant has reached its monthly order capacity. You can still browse the menu; please contact the restaurant directly for assistance.</span></section>}
+      {orderLimitReached && <section className="fs-wrap fs-quota" role="status"><strong>Online orders are temporarily paused</strong><span>This restaurant has reached its daily order capacity. You can still browse the menu; please contact the restaurant directly for assistance.</span></section>}
 
       <section className="fs-wrap fs-layout">
         <div className="fs-menu">

@@ -29,6 +29,7 @@ db.exec(`
     max_products INTEGER NOT NULL DEFAULT 0 CHECK (max_products >= 0),
     daily_view_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_view_limit >= 0),
     monthly_order_limit INTEGER NOT NULL DEFAULT 0 CHECK (monthly_order_limit >= 0),
+    daily_order_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_order_limit >= 0),
     currency TEXT NOT NULL DEFAULT 'BDT',
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
@@ -359,7 +360,9 @@ function addColumnIfMissing(table, column, definition) {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all()
   if (!columns.some((entry) => entry.name === column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+    return true
   }
+  return false
 }
 
 addColumnIfMissing('restaurants', 'fulfillment_mode', "TEXT NOT NULL DEFAULT 'pickup_delivery'")
@@ -373,6 +376,8 @@ addColumnIfMissing('restaurants', 'trial_started_at', 'TEXT')
 addColumnIfMissing('plans', 'max_products', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('plans', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('plans', 'monthly_order_limit', 'INTEGER NOT NULL DEFAULT 0')
+const addedDailyOrderLimit = addColumnIfMissing('plans', 'daily_order_limit', 'INTEGER NOT NULL DEFAULT 0 CHECK (daily_order_limit >= 0)')
+if (addedDailyOrderLimit) db.exec('UPDATE plans SET daily_order_limit = monthly_order_limit')
 addColumnIfMissing('plans', 'trial_days', 'INTEGER NOT NULL DEFAULT 14')
 addColumnIfMissing('subscription_payments', 'paid_months', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('orders', 'order_day', 'TEXT')
@@ -421,8 +426,8 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_orders_restaurant_customer ON orders(res
 
 const migrationTime = new Date().toISOString()
 db.prepare(`INSERT OR IGNORE INTO plans
-  (id,name,description,monthly_price,trial_days,max_products,daily_view_limit,monthly_order_limit,created_at)
-  VALUES ('free','Free','Free starter plan with up to 100 orders per calendar month.',0,0,25,0,100,?)`)
+  (id,name,description,monthly_price,trial_days,max_products,daily_view_limit,monthly_order_limit,daily_order_limit,created_at)
+  VALUES ('free','Free','Free starter plan with up to 100 orders per day.',0,0,25,0,100,100,?)`)
   .run(migrationTime)
 db.prepare('UPDATE plans SET trial_days = 0, daily_view_limit = 0').run()
 db.prepare(`UPDATE subscription_payments
@@ -435,6 +440,18 @@ db.exec(`CREATE TABLE IF NOT EXISTS restaurant_monthly_order_usage (
   PRIMARY KEY (restaurant_id, usage_month),
   FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
 )`)
+db.exec(`CREATE TABLE IF NOT EXISTS restaurant_daily_order_usage (
+  restaurant_id TEXT NOT NULL,
+  usage_day TEXT NOT NULL,
+  order_count INTEGER NOT NULL DEFAULT 0 CHECK (order_count >= 0),
+  reservation_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (restaurant_id, usage_day),
+  FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+)`)
+db.exec(`INSERT OR IGNORE INTO restaurant_daily_order_usage (restaurant_id, usage_day, order_count)
+  SELECT restaurant_id, order_day, COUNT(*) FROM orders
+  WHERE order_day IS NOT NULL GROUP BY restaurant_id, order_day`)
+db.exec('CREATE INDEX IF NOT EXISTS idx_daily_order_usage_day ON restaurant_daily_order_usage(usage_day, restaurant_id)')
 db.exec(`CREATE INDEX IF NOT EXISTS idx_orders_restaurant_branch ON orders(restaurant_id, branch_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_tables_branch_active ON dining_tables(branch_id, is_active);
   CREATE INDEX IF NOT EXISTS idx_staff_branch_active ON restaurant_staff(branch_id, is_active);

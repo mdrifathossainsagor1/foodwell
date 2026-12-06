@@ -316,7 +316,7 @@ async function getRestaurant(env, restaurantId) {
     SELECT r.*, p.name AS plan_name, p.monthly_price, p.currency,
       COALESCE(p.max_products, 0) AS plan_max_products,
       COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
-      COALESCE(p.monthly_order_limit, 0) AS plan_monthly_order_limit
+      COALESCE(p.daily_order_limit, 0) AS plan_daily_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id WHERE r.id = ?
   `, restaurantId)
   if (restaurant?.subscription_status === 'active' && restaurant.subscription_expires_at
@@ -330,24 +330,24 @@ async function findAvailableStore(env, slug) {
   return dbFirst(env, `
     SELECT r.*, COALESCE(p.max_products, 0) AS plan_max_products,
       COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
-      COALESCE(p.monthly_order_limit, 0) AS plan_monthly_order_limit
+      COALESCE(p.daily_order_limit, 0) AS plan_daily_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id
     WHERE r.slug = ? COLLATE NOCASE AND r.is_active = 1 AND r.subscription_status = 'active'
       AND (r.subscription_expires_at IS NULL OR r.subscription_expires_at > ?)
   `, slug, new Date().toISOString())
 }
 
-async function getMonthlyOrderUsage(env, restaurantId, monthlyOrderLimit = 0) {
-  const usageMonth = dhakaDate().slice(0, 7)
-  const cached = await dbFirst(env, `SELECT order_count FROM restaurant_monthly_order_usage
-    WHERE restaurant_id=? AND usage_month=?`, restaurantId, usageMonth)
+async function getDailyOrderUsage(env, restaurantId, dailyOrderLimit = 0) {
+  const usageDay = dhakaDate()
+  const cached = await dbFirst(env, `SELECT order_count FROM restaurant_daily_order_usage
+    WHERE restaurant_id=? AND usage_day=?`, restaurantId, usageDay)
   const count = cached?.order_count ?? (await dbFirst(env, `SELECT COUNT(*) AS count FROM orders
-    WHERE restaurant_id=? AND order_day LIKE ?`, restaurantId, `${usageMonth}%`))?.count ?? 0
-  const limit = Number(monthlyOrderLimit) || 0
+    WHERE restaurant_id=? AND order_day=?`, restaurantId, usageDay))?.count ?? 0
+  const limit = Number(dailyOrderLimit) || 0
   return {
-    usageMonth,
-    ordersThisMonth: count,
-    monthlyOrderLimit: limit,
+    usageDay,
+    ordersToday: count,
+    dailyOrderLimit: limit,
     orderLimitReached: limit > 0 && count >= limit,
   }
 }
@@ -355,36 +355,36 @@ async function getMonthlyOrderUsage(env, restaurantId, monthlyOrderLimit = 0) {
 async function getAnalytics(env, restaurantId) {
   const plan = await dbFirst(env, `
     SELECT COALESCE(p.daily_view_limit, 0) AS daily_view_limit,
-      COALESCE(p.monthly_order_limit, 0) AS monthly_order_limit
+      COALESCE(p.daily_order_limit, 0) AS daily_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id WHERE r.id = ?
   `, restaurantId)
   const viewDate = dhakaDate()
   const views = await dbFirst(env, 'SELECT view_count FROM store_daily_views WHERE restaurant_id = ? AND view_date = ?', restaurantId, viewDate)
   const live = await dbFirst(env, 'SELECT COUNT(*) AS count FROM store_live_visitors WHERE restaurant_id = ? AND last_seen_at >= ?', restaurantId, Date.now() - 60000)
   const viewsToday = views?.view_count || 0
-  const orderUsage = await getMonthlyOrderUsage(env, restaurantId, plan?.monthly_order_limit)
+  const orderUsage = await getDailyOrderUsage(env, restaurantId, plan?.daily_order_limit)
   return { viewDate, viewsToday, liveVisitors: live?.count || 0, ...orderUsage }
 }
 
 async function getPlatformTraffic(env) {
   const viewDate = dhakaDate()
   const stores = await dbAll(env, `
-    SELECT r.id, COALESCE(p.monthly_order_limit, 0) AS monthlyOrderLimit,
+    SELECT r.id, COALESCE(p.daily_order_limit, 0) AS dailyOrderLimit,
       COALESCE(v.view_count, 0) AS viewsToday,
       (SELECT COUNT(*) FROM store_live_visitors lv WHERE lv.restaurant_id = r.id AND lv.last_seen_at >= ?) AS liveVisitors,
-      (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id=r.id AND o.order_day LIKE ?) AS ordersThisMonth
+      (SELECT COUNT(*) FROM orders o WHERE o.restaurant_id=r.id AND o.order_day = ?) AS ordersToday
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id
     LEFT JOIN store_daily_views v ON v.restaurant_id = r.id AND v.view_date = ?
-  `, Date.now() - 60000, `${viewDate.slice(0, 7)}%`, viewDate)
+  `, Date.now() - 60000, viewDate, viewDate)
   return {
     viewsToday: stores.reduce((sum, store) => sum + store.viewsToday, 0),
     liveVisitors: stores.reduce((sum, store) => sum + store.liveVisitors, 0),
-    storesAtOrderLimit: stores.filter((store) => store.monthlyOrderLimit > 0 && store.ordersThisMonth >= store.monthlyOrderLimit).length,
+    storesAtOrderLimit: stores.filter((store) => store.dailyOrderLimit > 0 && store.ordersToday >= store.dailyOrderLimit).length,
     stores: stores.map((store) => ({
       id: store.id, viewsToday: store.viewsToday, liveVisitors: store.liveVisitors,
-      monthlyOrderLimit: store.monthlyOrderLimit,
-      ordersThisMonth: store.ordersThisMonth,
-      orderLimitReached: store.monthlyOrderLimit > 0 && store.ordersThisMonth >= store.monthlyOrderLimit,
+      dailyOrderLimit: store.dailyOrderLimit,
+      ordersToday: store.ordersToday,
+      orderLimitReached: store.dailyOrderLimit > 0 && store.ordersToday >= store.dailyOrderLimit,
     })),
   }
 }
@@ -512,16 +512,16 @@ async function getOrderList(env, restaurantId, branchId = null) {
 }
 
 async function getBranchManagementData(env, restaurantId) {
-  const monthPattern = `${dhakaDate().slice(0, 7)}%`
+  const day = dhakaDate()
   const [branches, tables, staff] = await Promise.all([
     dbAll(env, `SELECT b.*,
-      (SELECT COUNT(*) FROM orders o WHERE o.branch_id=b.id AND o.order_day LIKE ?) AS orders_this_month,
-      (SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.branch_id=b.id AND o.order_day LIKE ?
-        AND o.payment_status='paid' AND o.status!='cancelled') AS sales_this_month,
+      (SELECT COUNT(*) FROM orders o WHERE o.branch_id=b.id AND o.order_day=?) AS orders_today,
+      (SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.branch_id=b.id AND o.order_day=?
+        AND o.payment_status='paid' AND o.status!='cancelled') AS sales_today,
       (SELECT COUNT(*) FROM dining_tables t WHERE t.branch_id=b.id AND t.is_active=1) AS active_tables,
       (SELECT COUNT(*) FROM restaurant_staff s WHERE s.branch_id=b.id AND s.is_active=1) AS active_staff
       FROM restaurant_branches b WHERE b.restaurant_id=? ORDER BY b.is_primary DESC,b.name`,
-    monthPattern, monthPattern, restaurantId),
+    day, day, restaurantId),
     dbAll(env, `SELECT t.*,b.name AS branch_name,
       (SELECT COUNT(*) FROM orders o WHERE o.table_id=t.id AND o.status NOT IN ('completed','cancelled')) AS active_orders
       FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
@@ -632,15 +632,15 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
   const proofPath = source === 'store' && restaurant.prepayment_required ? input.paymentProofPath || '' : ''
   const requiresPrepayment = source === 'store' && restaurant.prepayment_required ? 1 : 0
   const day = dhakaDate()
-  const usageMonth = day.slice(0, 7)
-  const monthlyOrderLimit = Number(restaurant.plan_monthly_order_limit) || 0
+  const usageDay = day
+  const dailyOrderLimit = Number(restaurant.plan_daily_order_limit) || 0
   const createdAt = new Date().toISOString()
-  const reserveMonthlyOrder = env.DB.prepare(`INSERT INTO restaurant_monthly_order_usage
-    (restaurant_id,usage_month,order_count,reservation_id) VALUES (?,?,1,?)
-    ON CONFLICT (restaurant_id,usage_month) DO UPDATE SET
-      order_count=restaurant_monthly_order_usage.order_count+1,reservation_id=excluded.reservation_id
-    WHERE ?=0 OR restaurant_monthly_order_usage.order_count<?`)
-    .bind(restaurant.id, usageMonth, orderId, monthlyOrderLimit, monthlyOrderLimit)
+  const reserveDailyOrder = env.DB.prepare(`INSERT INTO restaurant_daily_order_usage
+    (restaurant_id,usage_day,order_count,reservation_id) VALUES (?,?,1,?)
+    ON CONFLICT (restaurant_id,usage_day) DO UPDATE SET
+      order_count=restaurant_daily_order_usage.order_count+1,reservation_id=excluded.reservation_id
+    WHERE ?=0 OR restaurant_daily_order_usage.order_count<?`)
+    .bind(restaurant.id, usageDay, orderId, dailyOrderLimit, dailyOrderLimit)
   const orderNumberSequence = env.DB.prepare(`
     INSERT INTO order_number_sequences (restaurant_id, next_number)
       SELECT ?, COALESCE(MAX(order_number), 1000) + 1 FROM orders WHERE restaurant_id = ?
@@ -662,20 +662,20 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
       seq.last_serial, ?, ?, ?, ?
     FROM order_number_sequences nums JOIN order_daily_sequences seq ON seq.restaurant_id = nums.restaurant_id
       AND seq.order_day = ? WHERE nums.restaurant_id = ?
-      AND EXISTS (SELECT 1 FROM restaurant_monthly_order_usage usage
-        WHERE usage.restaurant_id=? AND usage.usage_month=? AND usage.reservation_id=?)
+      AND EXISTS (SELECT 1 FROM restaurant_daily_order_usage usage
+        WHERE usage.restaurant_id=? AND usage.usage_day=? AND usage.reservation_id=?)
   `).bind(
     orderId, restaurant.id, source, name, phone, customerId, branch.id, table?.id || null, address, fulfillment, notes,
     'pending', source === 'pos' ? 'paid' : 'unpaid',
     paymentMethod, paymentReference, preparationTimeMinutes, '', proofPath, paymentSenderNumber, paymentReceiverNumber,
     requiresPrepayment,
-    day, subtotal, tax, total, createdAt, day, restaurant.id, restaurant.id, usageMonth, orderId,
+    day, subtotal, tax, total, createdAt, day, restaurant.id, restaurant.id, usageDay, orderId,
   )
   const insertItems = items.map((item) => env.DB.prepare(`
     INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity)
     SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM orders WHERE id=?)
   `).bind(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity, orderId))
-  const statements = [reserveMonthlyOrder, orderNumberSequence, dailySequence, orderInsert, ...insertItems]
+  const statements = [reserveDailyOrder, orderNumberSequence, dailySequence, orderInsert, ...insertItems]
   if (requiresPrepayment) {
     statements.push(env.DB.prepare(`INSERT INTO store_order_payment_transactions
       (restaurant_id,transaction_id,order_id,created_at)
@@ -685,7 +685,7 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
   try {
     const results = await env.DB.batch(statements)
     if (!results[3]?.meta?.changes) {
-      fail(409, 'This restaurant has reached its monthly order limit. Please contact the restaurant or try again next month.')
+      fail(409, 'This restaurant has reached its daily order limit. Please contact the restaurant or try again tomorrow.')
     }
   } catch (error) {
     if (requiresPrepayment && String(error.message).includes('store_order_payment_transactions')) {
@@ -837,7 +837,7 @@ async function handleApi(request, env, ctx) {
 
   if (path === '/api/health' && method === 'GET') return json({ ok: true, runtime: 'cloudflare-workers' })
   if (path === '/api/public/plans' && method === 'GET') {
-    return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,monthly_order_limit
+    return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,daily_order_limit
       FROM plans WHERE is_active=1 ORDER BY monthly_price,name`) })
   }
   if (path === '/api/auth/csrf' && method === 'GET') {
@@ -1031,7 +1031,7 @@ async function handleApi(request, env, ctx) {
       menuCount: menuCount.count,
       publicStorePath: `/store/${restaurant.slug}`,
       analytics: await getAnalytics(env, user.restaurant_id),
-      orderUsage: await getMonthlyOrderUsage(env, user.restaurant_id, restaurant.plan_monthly_order_limit),
+      orderUsage: await getDailyOrderUsage(env, user.restaurant_id, restaurant.plan_daily_order_limit),
     })
   }
   if (path === '/api/owner/analytics' && method === 'GET') {
@@ -1227,7 +1227,7 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/owner/plans' && method === 'GET') {
     const user = await ensureOwner()
     const [plans, paymentMethods, payments, storePaymentMethods] = await Promise.all([
-      dbAll(env, `SELECT id,name,description,monthly_price,currency,trial_days,max_products,daily_view_limit,monthly_order_limit
+      dbAll(env, `SELECT id,name,description,monthly_price,currency,trial_days,max_products,daily_view_limit,daily_order_limit
         FROM plans WHERE is_active=1 ORDER BY monthly_price ASC,name ASC`),
       dbAll(env, `SELECT id,name,platform_receive_number FROM mfs_providers
         WHERE is_active=1 ORDER BY name`),
@@ -1531,7 +1531,7 @@ async function handleApi(request, env, ctx) {
         preparation_time_minutes: restaurant.preparation_time_minutes,
         prepayment_required: restaurant.prepayment_required, payment_instructions: restaurant.payment_instructions,
         payment_qr_path: restaurant.payment_qr_path,
-        monthly_order_limit: restaurant.plan_monthly_order_limit,
+        daily_order_limit: restaurant.plan_daily_order_limit,
       },
       menu,
       paymentMethods,
@@ -1539,7 +1539,7 @@ async function handleApi(request, env, ctx) {
       selectedBranch,
       tables,
       selectedTable: qrTable ? { id: qrTable.id, table_number: qrTable.table_number, name: qrTable.name } : null,
-      orderUsage: await getMonthlyOrderUsage(env, restaurant.id, restaurant.plan_monthly_order_limit),
+      orderUsage: await getDailyOrderUsage(env, restaurant.id, restaurant.plan_daily_order_limit),
     }, 200, { 'cache-control': 'no-store' })
   }
   const storePresenceRoute = route('/api/store/:slug/presence')
@@ -1883,10 +1883,10 @@ async function handleApi(request, env, ctx) {
     const viewDate = dhakaDate()
     const restaurants = await dbAll(env, `SELECT r.id,r.name,r.slug,r.phone,r.address,r.description,r.logo_path,
       r.fulfillment_mode,r.tax_rate,r.prepayment_required,r.payment_instructions,r.payment_qr_path,r.is_active,
-      COALESCE(p.max_products,0) AS max_products,COALESCE(p.monthly_order_limit,0) AS monthly_order_limit,
-      (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day LIKE ?) AS orders_this_month,
-      CASE WHEN COALESCE(p.monthly_order_limit,0)>0 AND
-        (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day LIKE ?)>=p.monthly_order_limit THEN 1 ELSE 0 END AS order_limit_reached,
+      COALESCE(p.max_products,0) AS max_products,COALESCE(p.daily_order_limit,0) AS daily_order_limit,
+      (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day=?) AS orders_today,
+      CASE WHEN COALESCE(p.daily_order_limit,0)>0 AND
+        (SELECT COUNT(*) FROM orders mo WHERE mo.restaurant_id=r.id AND mo.order_day=?)>=p.daily_order_limit THEN 1 ELSE 0 END AS order_limit_reached,
       (SELECT COUNT(*) FROM menu_items mi WHERE mi.restaurant_id=r.id) AS menu_count,
       COALESCE(v.view_count,0) AS views_today,
       (SELECT COUNT(*) FROM store_live_visitors lv WHERE lv.restaurant_id=r.id AND lv.last_seen_at>=?) AS live_visitors,
@@ -1905,7 +1905,7 @@ async function handleApi(request, env, ctx) {
       LEFT JOIN restaurant_referrals rr ON rr.restaurant_id=r.id LEFT JOIN referral_codes rc ON rc.id=rr.referral_code_id
       LEFT JOIN store_daily_views v ON v.restaurant_id=r.id AND v.view_date=?
       LEFT JOIN orders o ON o.restaurant_id=r.id GROUP BY r.id ORDER BY r.created_at DESC`,
-    `${viewDate.slice(0, 7)}%`, `${viewDate.slice(0, 7)}%`, Date.now() - 60000, new Date().toISOString(), viewDate)
+    viewDate, viewDate, Date.now() - 60000, new Date().toISOString(), viewDate)
     return json({ restaurants })
   }
   if (path === '/api/admin/reviews' && method === 'GET') {
@@ -1974,10 +1974,10 @@ async function handleApi(request, env, ctx) {
     const monthlyPrice = Number(input.monthlyPrice)
     if (!Number.isSafeInteger(monthlyPrice) || monthlyPrice < 0 || monthlyPrice > 10000000) fail(400, 'Enter a valid monthly price in BDT.')
     const maxProducts = cleanLimit(input.maxProducts ?? 0, 'Maximum products')
-    const monthlyOrderLimit = cleanLimit(input.monthlyOrderLimit ?? 0, 'Monthly order limit')
+    const dailyOrderLimit = cleanLimit(input.dailyOrderLimit ?? 0, 'Daily order limit')
     const id = crypto.randomUUID()
-    await dbRun(env, `INSERT INTO plans (id,name,description,monthly_price,trial_days,max_products,daily_view_limit,monthly_order_limit,created_at)
-      VALUES (?,?,?, ?,0,?,0,?,?)`, id, name, description, monthlyPrice, maxProducts, monthlyOrderLimit, new Date().toISOString())
+    await dbRun(env, `INSERT INTO plans (id,name,description,monthly_price,trial_days,max_products,daily_view_limit,monthly_order_limit,daily_order_limit,created_at)
+      VALUES (?,?,?, ?,0,?,0,0,?,?)`, id, name, description, monthlyPrice, maxProducts, dailyOrderLimit, new Date().toISOString())
     return json({ plan: await dbFirst(env, 'SELECT * FROM plans WHERE id=?', id) }, 201)
   }
   const planRoute = route('/api/admin/plans/:id')
@@ -1990,11 +1990,11 @@ async function handleApi(request, env, ctx) {
     const monthlyPrice = Number(input.monthlyPrice)
     if (!Number.isSafeInteger(monthlyPrice) || monthlyPrice < 0 || monthlyPrice > 10000000) fail(400, 'Enter a valid monthly price in BDT.')
     const maxProducts = input.maxProducts === undefined ? existing.max_products : cleanLimit(input.maxProducts, 'Maximum products')
-    const monthlyOrderLimit = input.monthlyOrderLimit === undefined ? existing.monthly_order_limit : cleanLimit(input.monthlyOrderLimit, 'Monthly order limit')
+    const dailyOrderLimit = input.dailyOrderLimit === undefined ? existing.daily_order_limit : cleanLimit(input.dailyOrderLimit, 'Daily order limit')
     const isActive = input.isActive === false || input.isActive === 'false' ? 0 : 1
     if (existing.id === 'free' && monthlyPrice !== 0) fail(400, 'The Free plan price must remain zero.')
-    await dbRun(env, 'UPDATE plans SET name=?,description=?,monthly_price=?,trial_days=0,max_products=?,daily_view_limit=0,monthly_order_limit=?,is_active=? WHERE id=?',
-      name, description, monthlyPrice, maxProducts, monthlyOrderLimit, isActive, planRoute.id)
+    await dbRun(env, 'UPDATE plans SET name=?,description=?,monthly_price=?,trial_days=0,max_products=?,daily_view_limit=0,daily_order_limit=?,is_active=? WHERE id=?',
+      name, description, monthlyPrice, maxProducts, dailyOrderLimit, isActive, planRoute.id)
     return json({ plan: await dbFirst(env, 'SELECT * FROM plans WHERE id=?', planRoute.id) })
   }
   if (path === '/api/admin/referrals' && method === 'GET') {
