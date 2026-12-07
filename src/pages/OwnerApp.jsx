@@ -907,16 +907,22 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
             {isActiveSubscription
               ? <div className="info-card"><strong>Your Free plan is active</strong><p>Upgrade to a paid plan when you need more daily orders or menu capacity.</p></div>
               : <><p className="subtle-copy">The Free plan has no subscription payment. Your store will be activated immediately.</p><button className="primary-button" disabled={busy || pendingPayment}><Check size={16} /> {busy ? 'Activating…' : 'Activate Free plan'}</button></>}
-          </div> : paymentMethods.length ? <>
-            <label>Pay with<select name="paymentMethodId" required value={activeMethodId} onChange={(event) => setSelectedMethodId(event.target.value)}>{paymentMethods.map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}</select></label>
-            {selectedMethod && <div className="subscription-receiving-account"><span>Send {money(amountDue)} to {selectedMethod.name}</span><strong>{selectedMethod.platform_receive_number}</strong></div>}
-            <div className="subscription-charge-note">{selectedPlan?.id !== restaurant.plan_id && isActiveSubscription ? `Upgrade charge: (${money(selectedPlan?.monthly_price)} − ${money(restaurant.monthly_price)}) × ${paidMonths} paid month${paidMonths === 1 ? '' : 's'} = ${money(amountDue)}.` : `Subscription charge: ${money(selectedPlan?.monthly_price)}/month × ${paidMonths} paid month${paidMonths === 1 ? '' : 's'} = ${money(amountDue)}.`} {selectedMonths === 12 ? 'Two months are free; service is extended for 12 months.' : ''} Admin verification applies the selected plan.</div>
-            <label>Number you paid from<input name="senderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label>
-            <label>Transaction ID<input name="transactionId" required maxLength="100" placeholder="Enter the payment transaction ID" /></label>
-            <label>Payment note (optional)<input name="note" maxLength="300" placeholder="Optional note for the administrator" /></label>
-            {pendingPayment && <div className="notice-banner warning">A subscription payment is already waiting for verification.</div>}
-            <button className="primary-button" disabled={busy || pendingPayment || !selectedPlan || !selectedMethod}><CreditCard size={16} /> {busy ? 'Sending…' : 'Submit payment for verification'}</button>
-          </> : <div className="empty-state">The platform administrator has not configured a payment method yet.</div>}
+          </div> : <>
+            <div className="subscription-amount-due" aria-live="polite">
+              <span>Total to pay</span>
+              <strong>{money(amountDue)}</strong>
+            </div>
+            {paymentMethods.length ? <>
+              <label>Pay with<select name="paymentMethodId" required value={activeMethodId} onChange={(event) => setSelectedMethodId(event.target.value)}>{paymentMethods.map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}</select></label>
+              {selectedMethod && <div className="subscription-receiving-account"><span>Send {money(amountDue)} to {selectedMethod.name}</span><strong>{selectedMethod.platform_receive_number}</strong></div>}
+              <div className="subscription-charge-note">{selectedPlan?.id !== restaurant.plan_id && isActiveSubscription ? `Upgrade charge: (${money(selectedPlan?.monthly_price)} − ${money(restaurant.monthly_price)}) × ${paidMonths} paid month${paidMonths === 1 ? '' : 's'} = ${money(amountDue)}.` : `Subscription charge: ${money(selectedPlan?.monthly_price)}/month × ${paidMonths} paid month${paidMonths === 1 ? '' : 's'} = ${money(amountDue)}.`} {selectedMonths === 12 ? 'Two months are free; service is extended for 12 months.' : ''} Admin verification applies the selected plan.</div>
+              <label>Number you paid from<input name="senderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label>
+              <label>Transaction ID<input name="transactionId" required maxLength="100" placeholder="Enter the payment transaction ID" /></label>
+              <label>Payment note (optional)<input name="note" maxLength="300" placeholder="Optional note for the administrator" /></label>
+              {pendingPayment && <div className="notice-banner warning">A subscription payment is already waiting for verification.</div>}
+              <button className="primary-button" disabled={busy || pendingPayment || !selectedPlan || !selectedMethod}><CreditCard size={16} /> {busy ? 'Sending…' : 'Submit payment for verification'}</button>
+            </> : <div className="empty-state">The platform administrator has not configured a payment method yet.</div>}
+          </>}
         </form>
       ) : <div className="empty-state">{plans.length ? 'No eligible renewal or upgrade plans are available. Contact the platform administrator.' : 'The platform administrator has not published a subscription plan yet.'}</div>}
       {!!payments.length && <div className="subscription-payment-history"><div className="section-heading"><div><h2>Subscription payment history</h2><p>Payment details and verification status.</p></div></div>{payments.map((payment) => <article className="subscription-payment-row" key={payment.id}><div><strong>{payment.plan_name} · {payment.months} month{payment.months === 1 ? '' : 's'}</strong><small>{payment.provider_name} · transaction {payment.transaction_id}</small><small>From {payment.sender_number} to {payment.receiver_number} · {displayDate(payment.created_at)}</small>{payment.review_note && <small>Admin note: {payment.review_note}</small>}</div><b>{money(payment.amount)}</b><span className={`subscription-chip ${payment.status === 'accepted' ? 'active' : payment.status === 'cancelled' ? 'expired' : ''}`}>{payment.status}</span></article>)}</div>}

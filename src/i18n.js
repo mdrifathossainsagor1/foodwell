@@ -259,6 +259,7 @@ const bn = {
   'Available plan': 'উপলভ্য প্ল্যান',
   'Select a plan': 'প্ল্যান নির্বাচন করুন',
   'Subscription period': 'সাবস্ক্রিপশনের মেয়াদ',
+  'Total to pay': 'মোট পরিশোধযোগ্য টাকা',
   'month': 'মাস',
   'months': 'মাস',
   'Pay with': 'যে মাধ্যমে পেমেন্ট করবেন',
