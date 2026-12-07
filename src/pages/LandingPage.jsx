@@ -196,7 +196,9 @@ const css = `
 }
 @media (max-width: 380px) {
   .fw-wrap { width: min(100% - 28px, 1160px); }
-  .fw-nav-inner { height: 64px; }
+  .fw-nav-inner { height: auto; }
+  .fw-nav-actions { width: 100%; min-width: 0; justify-content: space-between; }
+  .fw-nav-actions > .fw-btn { min-width: 0; }
   .fw-brand { font-size: 1rem; }
   .fw-brand > :first-child { width: 29px; height: 29px; }
   .fw-nav-actions { gap: 8px; }

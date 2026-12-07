@@ -116,7 +116,8 @@ const css = `
 .fs-powered>:first-child{width:22px;height:22px}
 .fs .fs-cartbar{display:none}
 .fs-state{display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center}
-.fs-state>:first-child:not(span){width:64px;height:64px}
+.fs-state>img{width:64px;height:64px;object-fit:contain}
+.fs-state>p{max-width:100%;overflow-wrap:anywhere}
 .fs-spinner{width:44px;height:44px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--gold-dark);animation:fs-spin .8s linear infinite}
 @keyframes fs-spin{to{transform:rotate(1turn)}}
 @media(max-width:960px){.fs-layout{grid-template-columns:minmax(0,1fr)}.fs-seal{display:none}.fs .fs-cartbar{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px;border-radius:99px;background:var(--green);color:#fff;box-shadow:0 14px 34px rgba(0,0,0,.3);font-weight:700;font-size:.9rem}.fs.has-cartbar .fs-footer{padding-bottom:100px}}
