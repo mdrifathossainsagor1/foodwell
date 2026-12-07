@@ -510,7 +510,8 @@ async function getOrderList(env, restaurantId, branchId = null) {
     items.push(item)
     itemsByOrder.set(item.order_id, items)
   }
-  return orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
+  const ordersWithSeats = await addOrderSeats(env, orders)
+  return ordersWithSeats.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
 }
 
 async function getBranchManagementData(env, restaurantId) {
@@ -533,9 +534,10 @@ async function getBranchManagementData(env, restaurantId) {
       WHERE s.restaurant_id=? ORDER BY s.created_at DESC`, restaurantId),
   ])
   const restaurant = await getRestaurant(env, restaurantId)
+  const tablesWithSeats = await addTableSeatAvailability(env, restaurantId, tables)
   return {
     branches,
-    tables,
+    tables: tablesWithSeats,
     staff,
     quotas: {
       maxBranches: restaurant.plan_max_branches || 0,
@@ -601,6 +603,60 @@ async function validateOrderItems(env, restaurantId, requestedItems) {
   return items
 }
 
+function validateSeatNumbers(input, table, restaurant) {
+  if (!table) return []
+  if (!Array.isArray(input.seatNumbers) || input.seatNumbers.length === 0 || input.seatNumbers.length > 100) {
+    fail(400, 'Choose at least one seat for this table order.')
+  }
+  const seats = input.seatNumbers.map(Number)
+  if (seats.some((seat) => !Number.isInteger(seat) || seat < 1 || seat > Number(table.capacity))
+    || new Set(seats).size !== seats.length) {
+    fail(400, 'Choose valid, unique seats within this table’s capacity.')
+  }
+  const limit = Math.min(100, Math.max(1, Number(restaurant.max_seats_per_order) || 1))
+  if (seats.length > limit) fail(400, `This restaurant allows up to ${limit} seat${limit === 1 ? '' : 's'} per order.`)
+  return seats.sort((left, right) => left - right)
+}
+
+async function addTableSeatAvailability(env, restaurantId, tables) {
+  if (!tables.length) return tables
+  const [reservedRows, legacyRows] = await Promise.all([
+    dbAll(env, `SELECT s.table_id,s.seat_number FROM order_seats s
+      JOIN dining_tables t ON t.id=s.table_id
+      WHERE t.restaurant_id=? AND s.is_reserved=1`, restaurantId),
+    dbAll(env, `SELECT DISTINCT o.table_id FROM orders o
+      WHERE o.restaurant_id=? AND o.fulfillment_type='dine_in'
+        AND o.status NOT IN ('completed','cancelled') AND o.table_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM order_seats s WHERE s.order_id=o.id)`, restaurantId),
+  ])
+  const reservedByTable = new Map()
+  for (const row of reservedRows) {
+    const seats = reservedByTable.get(row.table_id) || []
+    seats.push(row.seat_number)
+    reservedByTable.set(row.table_id, seats)
+  }
+  const legacyTables = new Set(legacyRows.map((row) => row.table_id))
+  return tables.map((table) => ({
+    ...table,
+    reserved_seats: legacyTables.has(table.id)
+      ? Array.from({ length: Number(table.capacity) }, (_, index) => index + 1)
+      : reservedByTable.get(table.id) || [],
+  }))
+}
+
+async function addOrderSeats(env, orders) {
+  if (!orders.length) return orders
+  const rows = await dbAll(env, `SELECT order_id,seat_number FROM order_seats
+    WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY seat_number`, ...orders.map((order) => order.id))
+  const seatsByOrder = new Map()
+  for (const row of rows) {
+    const seats = seatsByOrder.get(row.order_id) || []
+    seats.push(row.seat_number)
+    seatsByOrder.set(row.order_id, seats)
+  }
+  return orders.map((order) => ({ ...order, seat_numbers: seatsByOrder.get(order.id) || [] }))
+}
+
 async function createOrder(env, restaurant, input, source, customerId = null, orderOptions = {}) {
   const name = cleanText(input.customerName || (source === 'pos' ? 'Walk-in customer' : ''), 'Customer name', 100, { required: true })
   const phone = source === 'store' ? normalizePhone(input.customerPhone) : cleanText(input.customerPhone || '', 'Phone number', 40)
@@ -616,7 +672,7 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
     ? cleanText(input.tableId || '', 'Dining table', 80)
     : ''
   const requestedTable = requestedTableId
-    ? await dbFirst(env, `SELECT t.id,t.branch_id FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+    ? await dbFirst(env, `SELECT t.id,t.branch_id,t.capacity FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
       WHERE t.id=? AND t.restaurant_id=? AND t.is_active=1 AND b.is_active=1`, requestedTableId, restaurant.id)
     : null
   const branchId = source === 'store' && fulfillment === 'dine_in' && requestedTable
@@ -629,6 +685,12 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
   const table = requestedTable?.branch_id === branch.id ? requestedTable : null
   if (requestedTableId && !table) fail(400, 'Choose an active table at the selected branch.')
   if (fulfillment === 'dine_in' && !table) fail(400, 'Choose a dining table for dine-in orders.')
+  const seatNumbers = fulfillment === 'dine_in' ? validateSeatNumbers(input, table, restaurant) : []
+  if (seatNumbers.length && await dbFirst(env, `SELECT 1 AS legacy_order FROM orders o
+    WHERE o.table_id=? AND o.fulfillment_type='dine_in' AND o.status NOT IN ('completed','cancelled')
+      AND NOT EXISTS (SELECT 1 FROM order_seats s WHERE s.order_id=o.id) LIMIT 1`, table.id)) {
+    fail(409, 'This table has an ongoing order without a seat assignment. Please choose another table or try again after it is completed.')
+  }
   const items = await validateOrderItems(env, restaurant.id, input.items)
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0)
   const tax = Math.round(subtotal * restaurant.tax_rate / 100)
@@ -679,7 +741,7 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
     SELECT ?, ?, nums.next_number,
       ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    seq.last_serial, ?, ?, ?, ?, ?
+    ?, seq.last_serial, ?, ?, ?, ?
     FROM order_number_sequences nums JOIN order_daily_sequences seq ON seq.restaurant_id = nums.restaurant_id
       AND seq.order_day = ? WHERE nums.restaurant_id = ?
       AND EXISTS (SELECT 1 FROM restaurant_daily_order_usage usage
@@ -695,7 +757,11 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
     INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity)
     SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM orders WHERE id=?)
   `).bind(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity, orderId))
-  const statements = [reserveDailyOrder, orderNumberSequence, dailySequence, orderInsert, ...insertItems]
+  const insertSeats = seatNumbers.map((seatNumber) => env.DB.prepare(`INSERT INTO order_seats
+    (order_id,table_id,seat_number,is_reserved,created_at)
+    SELECT ?,?,?,1,? WHERE EXISTS (SELECT 1 FROM orders WHERE id=?)`)
+    .bind(orderId, table.id, seatNumber, createdAt, orderId))
+  const statements = [reserveDailyOrder, orderNumberSequence, dailySequence, orderInsert, ...insertItems, ...insertSeats]
   if (requiresPrepayment) {
     statements.push(env.DB.prepare(`INSERT INTO store_order_payment_transactions
       (restaurant_id,transaction_id,order_id,created_at)
@@ -711,22 +777,31 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
     if (requiresPrepayment && String(error.message).includes('store_order_payment_transactions')) {
       fail(409, 'This payment transaction ID has already been used for an order at this store.')
     }
+    if (String(error.message).includes('order_seats.table_id')
+      || String(error.message).includes('idx_order_seats_active_table_seat')) {
+      fail(409, 'One or more selected seats have just been booked. Refresh the table and choose available seats.')
+    }
     throw error
   }
   const order = await dbFirst(env, 'SELECT * FROM orders WHERE id = ?', orderId)
-  return { ...order, items: items.map((item) => ({ item_name: item.name, unit_price: item.price, quantity: item.quantity })) }
+  return {
+    ...order,
+    seat_numbers: seatNumbers,
+    items: items.map((item) => ({ item_name: item.name, unit_price: item.price, quantity: item.quantity })),
+  }
 }
 
 async function readCustomerOrders(env, restaurant, customer) {
   const orders = await dbAll(env, `
     SELECT o.id, o.order_number, o.daily_serial, o.order_day, o.status, o.payment_status,
       o.payment_reference, o.fulfillment_type, o.preparation_time_minutes, o.estimated_ready_at,
-      o.total, o.created_at,
+      o.total, o.created_at, t.table_number,
       EXISTS (SELECT 1 FROM store_reviews sr WHERE sr.order_id=o.id AND sr.customer_id=o.customer_id) AS has_review,
       (SELECT COUNT(*) FROM orders prior WHERE prior.restaurant_id = o.restaurant_id
         AND prior.order_day = o.order_day AND prior.daily_serial < o.daily_serial
         AND prior.status NOT IN ('completed', 'cancelled')) AS active_orders_ahead
-    FROM orders o WHERE o.restaurant_id = ? AND o.customer_id = ?
+    FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id
+    WHERE o.restaurant_id = ? AND o.customer_id = ?
     ORDER BY o.created_at DESC LIMIT 100
   `, restaurant.id, customer.id)
   if (!orders.length) return []
@@ -738,7 +813,8 @@ async function readCustomerOrders(env, restaurant, customer) {
     items.push({ id: item.menu_item_id, name: item.name, quantity: item.quantity })
     itemsByOrder.set(item.order_id, items)
   }
-  return orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
+  const ordersWithSeats = await addOrderSeats(env, orders)
+  return ordersWithSeats.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
 }
 
 function matchPath(path, pattern) {
@@ -1021,7 +1097,12 @@ async function handleApi(request, env, ctx) {
       dbAll(env, `SELECT id,name,category,price FROM menu_items
         WHERE restaurant_id=? AND is_available=1 ORDER BY category,name`, staff.restaurant_id),
     ])
-    return json({ tables, menuItems, taxRate: Number(restaurant.tax_rate) || 0 })
+    return json({
+      tables: await addTableSeatAvailability(env, staff.restaurant_id, tables),
+      menuItems,
+      taxRate: Number(restaurant.tax_rate) || 0,
+      maxSeatsPerOrder: Number(restaurant.max_seats_per_order) || 1,
+    })
   }
   if (path === '/api/staff/orders' && method === 'POST') {
     const staff = await authorizeStaff(env, ctx.session)
@@ -1055,8 +1136,20 @@ async function handleApi(request, env, ctx) {
     const estimatedReadyAt = nextStatus === 'preparing'
       ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60000).toISOString()
       : order.estimated_ready_at
-    await dbRun(env, 'UPDATE orders SET status=?,estimated_ready_at=? WHERE id=? AND restaurant_id=? AND branch_id=?',
-      nextStatus, estimatedReadyAt, order.id, staff.restaurant_id, staff.branch_id)
+    try {
+      await env.DB.batch([
+        env.DB.prepare('UPDATE orders SET status=?,estimated_ready_at=? WHERE id=? AND restaurant_id=? AND branch_id=?')
+          .bind(nextStatus, estimatedReadyAt, order.id, staff.restaurant_id, staff.branch_id),
+        env.DB.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
+          .bind(['completed', 'cancelled'].includes(nextStatus) ? 0 : 1, order.id),
+      ])
+    } catch (error) {
+      if (String(error.message).includes('order_seats.table_id')
+        || String(error.message).includes('idx_order_seats_active_table_seat')) {
+        fail(409, 'One or more seats have been booked by another order. The order status was not changed.')
+      }
+      throw error
+    }
     return json({ order: await dbFirst(env, 'SELECT * FROM orders WHERE id=?', order.id) })
   }
 
@@ -1169,6 +1262,9 @@ async function handleApi(request, env, ctx) {
     const name = cleanText(input.name || '', 'Table name', 50)
     const capacity = cleanLimit(input.capacity ?? table.capacity, 'Table capacity', 100)
     if (capacity < 1) fail(400, 'Table capacity must be between 1 and 100.')
+    if (await dbFirst(env, 'SELECT 1 AS reserved FROM order_seats WHERE table_id=? AND is_reserved=1 AND seat_number>? LIMIT 1', table.id, capacity)) {
+      fail(409, 'Release active seat reservations before reducing this table’s capacity.')
+    }
     const isActive = input.isActive === false || input.isActive === 'false' ? 0 : 1
     if (!isActive && await dbFirst(env, `SELECT 1 AS active FROM orders
       WHERE table_id=? AND status NOT IN ('completed','cancelled') LIMIT 1`, table.id)) {
@@ -1256,6 +1352,12 @@ async function handleApi(request, env, ctx) {
     if (!Number.isInteger(preparationTimeMinutes) || preparationTimeMinutes < 5 || preparationTimeMinutes > 240) {
       fail(400, 'Preparation time must be a whole number between 5 and 240 minutes.')
     }
+    const maxSeatsPerOrder = input.maxSeatsPerOrder === undefined
+      ? Number(current.max_seats_per_order) || 1
+      : Number(input.maxSeatsPerOrder)
+    if (!Number.isInteger(maxSeatsPerOrder) || maxSeatsPerOrder < 1 || maxSeatsPerOrder > 100) {
+      fail(400, 'Maximum seats per order must be a whole number between 1 and 100.')
+    }
     const fulfillmentMode = cleanText(input.fulfillmentMode, 'Order fulfillment mode', 30, { required: true })
     if (!['pickup_only', 'pickup_delivery'].includes(fulfillmentMode)) fail(400, 'Choose pickup only or pickup and delivery.')
     const prepaymentRequired = input.prepaymentRequired === 'true' ? 1 : 0
@@ -1273,8 +1375,8 @@ async function handleApi(request, env, ctx) {
     try {
       paymentQr = input.paymentQr instanceof File && input.paymentQr.size ? await uploadImage(env, input.paymentQr) : current.payment_qr_path
       await dbRun(env, `UPDATE restaurants SET name=?,slug=?,phone=?,address=?,description=?,promotion_text=?,logo_path=?,
-        fulfillment_mode=?,preparation_time_minutes=?,prepayment_required=?,payment_instructions=?,payment_qr_path=? WHERE id=?`,
-      name, slug, phone, address, description, promotionText, logo, fulfillmentMode, preparationTimeMinutes, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
+        fulfillment_mode=?,preparation_time_minutes=?,max_seats_per_order=?,prepayment_required=?,payment_instructions=?,payment_qr_path=? WHERE id=?`,
+      name, slug, phone, address, description, promotionText, logo, fulfillmentMode, preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
     } catch (error) {
       if (logo !== current.logo_path) await deleteImage(env, logo)
       if (paymentQr !== current.payment_qr_path) await deleteImage(env, paymentQr)
@@ -1553,8 +1655,20 @@ async function handleApi(request, env, ctx) {
     const estimatedReadyAt = status === 'preparing' && status !== order.status
       ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60_000).toISOString()
       : order.estimated_ready_at
-    await dbRun(env, 'UPDATE orders SET status=?,payment_status=?,payment_method=?,estimated_ready_at=? WHERE id=? AND restaurant_id=?',
-      status, paymentStatus, paymentMethod, estimatedReadyAt, ownerOrderRoute.id, user.restaurant_id)
+    try {
+      await env.DB.batch([
+        env.DB.prepare('UPDATE orders SET status=?,payment_status=?,payment_method=?,estimated_ready_at=? WHERE id=? AND restaurant_id=?')
+          .bind(status, paymentStatus, paymentMethod, estimatedReadyAt, ownerOrderRoute.id, user.restaurant_id),
+        env.DB.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
+          .bind(['completed', 'cancelled'].includes(status) ? 0 : 1, order.id),
+      ])
+    } catch (error) {
+      if (String(error.message).includes('order_seats.table_id')
+        || String(error.message).includes('idx_order_seats_active_table_seat')) {
+        fail(409, 'One or more seats have been booked by another order. The order status was not changed.')
+      }
+      throw error
+    }
     return json({ order: await dbFirst(env, 'SELECT * FROM orders WHERE id=? AND restaurant_id=?', ownerOrderRoute.id, user.restaurant_id) })
   }
 
@@ -1578,8 +1692,9 @@ async function handleApi(request, env, ctx) {
     if (!selectedBranch) fail(404, 'Choose an active restaurant branch.')
     const branches = await dbAll(env, `SELECT id,name,code FROM restaurant_branches
       WHERE restaurant_id=? AND is_active=1 ORDER BY is_primary DESC,name`, restaurant.id)
-    const tables = await dbAll(env, `SELECT id,branch_id,table_number,name,capacity FROM dining_tables
+    const rawTables = await dbAll(env, `SELECT id,branch_id,table_number,name,capacity FROM dining_tables
       WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`, restaurant.id, selectedBranch.id)
+    const tables = await addTableSeatAvailability(env, restaurant.id, rawTables)
     const date = dhakaDate()
     await dbRun(env, `INSERT INTO store_daily_views (restaurant_id,view_date,view_count)
       VALUES (?,?,1) ON CONFLICT (restaurant_id,view_date) DO UPDATE SET view_count=view_count+1
@@ -1600,13 +1715,14 @@ async function handleApi(request, env, ctx) {
         prepayment_required: restaurant.prepayment_required, payment_instructions: restaurant.payment_instructions,
         payment_qr_path: restaurant.payment_qr_path,
         daily_order_limit: restaurant.plan_daily_order_limit,
+        max_seats_per_order: restaurant.max_seats_per_order,
       },
       menu,
       paymentMethods,
       branches,
       selectedBranch,
       tables,
-      selectedTable: qrTable ? { id: qrTable.id, branch_id: qrTable.branch_id, table_number: qrTable.table_number, name: qrTable.name } : null,
+      selectedTable: qrTable ? tables.find((table) => table.id === qrTable.id) || { ...qrTable, reserved_seats: [] } : null,
       orderUsage: await getDailyOrderUsage(env, restaurant.id, restaurant.plan_daily_order_limit),
     }, 200, { 'cache-control': 'no-store' })
   }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, LogOut, Minus, Plus, RefreshCw, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
+import SeatPicker from '../components/SeatPicker'
 import { getLocale } from '../i18n'
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
@@ -19,6 +20,7 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
   const [orders, setOrders] = useState([])
   const [serviceData, setServiceData] = useState(null)
   const [selectedTableId, setSelectedTableId] = useState('')
+  const [selectedSeatNumbers, setSelectedSeatNumbers] = useState([])
   const [cart, setCart] = useState([])
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -165,14 +167,22 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
           customerName: 'Table order',
           fulfillmentType: 'dine_in',
           tableId: selectedTableId,
+          seatNumbers: selectedSeatNumbers,
           notes: formData.get('notes'),
           items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
         },
       })
       setNotice(`Table order #${result.order.daily_serial} sent to kitchen.`)
+      setServiceData((current) => current ? {
+        ...current,
+        tables: current.tables.map((table) => table.id === selectedTableId
+          ? { ...table, reserved_seats: [...new Set([...(table.reserved_seats || []), ...selectedSeatNumbers])] }
+          : table),
+      } : current)
       setCart([])
       form.reset()
       setSelectedTableId('')
+      setSelectedSeatNumbers([])
       await loadOrders()
     } catch (requestError) {
       setError(requestError.message)
@@ -237,10 +247,16 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
           <div className="staff-composer-heading"><div><h2>Waiter POS · Take a table order</h2><p>Select the table and add the customer’s items.</p></div></div>
           {!serviceData ? <p className="staff-service-loading">Loading tables and menu…</p> : serviceData.tables.length ? (
             <form onSubmit={submitTableOrder}>
-              <label>Dining table<select value={selectedTableId} onChange={(event) => setSelectedTableId(event.target.value)} required>
+              <label>Dining table<select value={selectedTableId} onChange={(event) => { setSelectedTableId(event.target.value); setSelectedSeatNumbers([]) }} required>
                 <option value="">Choose a table</option>
                 {serviceData.tables.map((table) => <option value={table.id} key={table.id}>{table.name || `Table ${table.table_number}`}</option>)}
               </select></label>
+              {serviceData.tables.find((table) => table.id === selectedTableId) && <SeatPicker
+                table={serviceData.tables.find((table) => table.id === selectedTableId)}
+                limit={serviceData.maxSeatsPerOrder || 1}
+                selected={selectedSeatNumbers}
+                onChange={setSelectedSeatNumbers}
+              />}
               <div className="staff-menu-picker"><strong>Available menu</strong>{serviceData.menuItems.length ? <div>
                 {serviceData.menuItems.map((item) => <button type="button" className="staff-menu-item" key={item.id} disabled={busy || cart.some((cartItem) => cartItem.id === item.id && cartItem.quantity >= 99)} onClick={() => addMenuItem(item)}>
                   <span><b>{item.name}</b><small>{item.category}</small></span><strong>{money(item.price)} <Plus size={14} /></strong>
@@ -257,14 +273,14 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
                 {tax > 0 && <div className="staff-cart-total"><span>Tax</span><b>{money(tax)}</b></div>}
                 <div className="staff-cart-total"><strong>Total</strong><strong>{money(subtotal + tax)}</strong></div>
                 <small>Payment will remain unpaid until collected by the restaurant.</small>
-                <button className="primary-button full-button" disabled={busy || !selectedTableId}>{busy ? 'Sending order…' : 'Send order to kitchen'}</button>
+                <button className="primary-button full-button" disabled={busy || !selectedTableId || !selectedSeatNumbers.length}>{busy ? 'Sending order…' : 'Send order to kitchen'}</button>
               </div>}
             </form>
           ) : <p className="staff-service-loading">No active dining tables are assigned to your branch. Ask the owner to add tables.</p>}
         </section>}
         {!orders.length ? <div className="empty-state"><UtensilsCrossed size={26} /><strong>No active orders</strong><span>New requests for your branch will appear here.</span></div> : <div className="staff-order-list">{orders.filter((order) => !['completed', 'cancelled'].includes(order.status)).map((order) => <article className="staff-order-card" key={order.id}>
           <header><div><span className={`status-chip ${order.status}`}>{statuses[order.status] || order.status}</span><strong>#{order.daily_serial ?? order.order_number}</strong></div><b>{money(order.total)}</b></header>
-          <p>{order.customer_name || 'Customer'} · {order.customer_phone || '—'}{order.table_number ? ` · Table ${order.table_number}` : ''}</p>
+          <p>{order.customer_name || 'Customer'} · {order.customer_phone || '—'}{order.table_number ? ` · Table ${order.table_number}` : ''}{order.seat_numbers?.length ? ` · Seats ${order.seat_numbers.join(', ')}` : ''}</p>
           <div className="staff-order-items">{(order.items || []).map((item) => `${item.item_name} × ${item.quantity}`).join(' · ')}</div>
           <small>{new Date(order.created_at).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' })} · {order.fulfillment_type}</small>
           <div className="staff-order-actions">

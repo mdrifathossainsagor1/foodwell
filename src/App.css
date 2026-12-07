@@ -219,6 +219,12 @@ a { color: inherit; }
 .pos-order-type { margin: 11px 0; display: flex; flex-direction: column; gap: 5px; color: #5a685e; font-size: 10px; font-weight: 700; }
 .pos-order-type select { min-height: 36px; width: 100%; padding: 0 9px; border: 1px solid #e2e9e3; border-radius: 6px; background: #fff; color: #283b2e; font-size: 11px; }
 .pos-order-type small { color: #78877e; font-size: 9px; font-weight: 400; }
+.seat-picker { display: grid; gap: 8px; min-width: 0; margin: 10px 0; padding: 12px; border: 1px solid #e2e9e3; border-radius: 10px; }
+.seat-picker legend { padding: 0 4px; color: #354c3c; font-size: 11px; font-weight: 700; }
+.seat-picker > div { display: flex; flex-wrap: wrap; gap: 7px; }
+.seat-picker label { display: flex; align-items: center; gap: 6px; width: auto; margin: 0; padding: 7px 9px; border: 1px solid #e2e9e3; border-radius: 8px; background: #fff; color: #354c3c; font-size: 11px; font-weight: 600; }
+.seat-picker label.is-reserved { opacity: .55; }
+.seat-picker input { width: 15px; height: 15px; margin: 0; accent-color: #1d5b3b; }
 .section-title { display: flex; justify-content: space-between; align-items: center; }
 .section-title h2 { margin: 4px 0 0; font-size: 17px; }
 .text-button { padding: 5px 7px; background: transparent; color: var(--green-dark); }

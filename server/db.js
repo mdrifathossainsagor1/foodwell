@@ -373,6 +373,7 @@ addColumnIfMissing('restaurants', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 
 addColumnIfMissing('restaurants', 'prepayment_required', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('restaurants', 'payment_instructions', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('restaurants', 'payment_qr_path', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('restaurants', 'max_seats_per_order', 'INTEGER NOT NULL DEFAULT 1 CHECK (max_seats_per_order BETWEEN 1 AND 100)')
 addColumnIfMissing('restaurants', 'promotion_text', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('restaurants', 'trial_started_at', 'TEXT')
 addColumnIfMissing('plans', 'max_products', 'INTEGER NOT NULL DEFAULT 0')
@@ -396,6 +397,19 @@ addColumnIfMissing('orders', 'preparation_time_minutes', 'INTEGER NOT NULL DEFAU
 addColumnIfMissing('orders', 'estimated_ready_at', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'payment_proof_path', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'requires_prepayment', 'INTEGER NOT NULL DEFAULT 0')
+db.exec(`CREATE TABLE IF NOT EXISTS order_seats (
+  order_id TEXT NOT NULL,
+  table_id TEXT NOT NULL,
+  seat_number INTEGER NOT NULL CHECK (seat_number BETWEEN 1 AND 100),
+  is_reserved INTEGER NOT NULL DEFAULT 1 CHECK (is_reserved IN (0,1)),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (order_id, seat_number),
+  FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+  FOREIGN KEY (table_id) REFERENCES dining_tables(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_order_seats_active_table_seat
+  ON order_seats(table_id, seat_number) WHERE is_reserved=1;
+CREATE INDEX IF NOT EXISTS idx_order_seats_order ON order_seats(order_id);`)
 addColumnIfMissing('menu_items', 'promotion_label', "TEXT NOT NULL DEFAULT ''")
 const staffTableSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='restaurant_staff'").get()?.sql || ''
 if (!staffTableSchema.includes("'waiter'")) {

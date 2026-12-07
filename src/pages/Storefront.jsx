@@ -3,6 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { Minus, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
+import SeatPicker from '../components/SeatPicker'
 import { getLocale } from '../i18n'
 
 const css = `
@@ -84,6 +85,12 @@ const css = `
 .fs-pay{background:#fbeed0;color:#59400f;overflow-wrap:anywhere}
 .fs-ready{background:var(--green);color:#fff}
 .fs-fields{display:grid;gap:14px}
+.fs .fs-seat-picker{min-width:0;margin:0;padding:12px;border:1px solid var(--line);border-radius:12px}
+.fs .fs-seat-picker legend{padding:0 5px;font-size:.78rem;font-weight:700}
+.fs .fs-seat-picker>div{display:flex;flex-wrap:wrap;gap:8px}
+.fs .fs-seat-picker label{display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fbfaf6;font-size:.75rem}
+.fs .fs-seat-picker label.is-reserved{opacity:.55}
+.fs .fs-seat-picker input{width:16px;min-height:16px;padding:0;accent-color:var(--green)}
 .fs-signed{padding:12px 15px;border-radius:12px;background:var(--cream);font-size:.82rem}
 .fs-hint{font-size:.74rem;color:var(--muted);text-align:center}
 .fs .fs-error{padding:11px 14px;border-radius:11px;background:#fdecea;color:#97271c;font-size:.8rem}
@@ -158,6 +165,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const [busy, setBusy] = useState(false)
   const [fulfillmentChoice, setFulfillmentChoice] = useState('delivery')
   const [selectedTableId, setSelectedTableId] = useState('')
+  const [selectedSeatNumbers, setSelectedSeatNumbers] = useState([])
   const [customer, setCustomer] = useState(null)
   const [customerOrders, setCustomerOrders] = useState([])
   const [accountMode, setAccountMode] = useState('login')
@@ -311,15 +319,20 @@ export default function Storefront({ request, language, onChangeLanguage }) {
           ? orderTable?.branch_id || record.selectedBranch?.id
           : record.selectedBranch?.id,
         items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
-        ...(isDineIn && orderTable ? { tableId: orderTable.id } : {}),
+        ...(isDineIn && orderTable ? { tableId: orderTable.id, seatNumbers: selectedSeatNumbers } : {}),
       }
       const result = await request(`/api/store/${encodeURIComponent(slug)}/orders`, { method: 'POST', body: requestBody })
-      setSuccess(result.order)
+      setSuccess({
+        ...result.order,
+        table_number: orderTable?.table_number,
+        seat_numbers: selectedSeatNumbers,
+      })
       setCustomer(result.customer)
       setCart([])
       form.reset()
       setFulfillmentChoice(restaurant.fulfillment_mode === 'pickup_only' ? 'pickup' : 'delivery')
       setSelectedTableId('')
+      setSelectedSeatNumbers([])
       request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
         .then((history) => setCustomerOrders(history.orders))
         .catch((historyError) => setAccountError(historyError.message))
@@ -392,6 +405,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const selectedOrderTable = record.selectedTable
     || record.tables.find((table) => table.id === selectedTableId)
     || null
+  const seatLimit = Math.min(Number(restaurant.max_seats_per_order) || 1, Number(selectedOrderTable?.capacity) || 1)
   const orderUsage = record.orderUsage
   const orderLimitReached = Boolean(orderUsage?.orderLimitReached)
   const isQrTable = Boolean(record.selectedTable)
@@ -446,7 +460,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
             onReview={submitOrderReview}
           />
           {success ? (
-            <div className="fs-panel fs-success"><span className="fs-success-icon"><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p><small className="fs-eyebrow">TODAY'S ORDER SERIAL</small><strong className="fs-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b><div className="fs-note"><strong>Estimated preparation: about {success.preparationTimeMinutes || restaurant.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order. You’ll see an expected ready time and status updates in your account.</span></div>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="fs-pay"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="fs-primary" onClick={() => setSuccess(null)}>Place another order</button></div>
+            <div className="fs-panel fs-success"><span className="fs-success-icon"><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p>{success.table_number && <b>Table {success.table_number} · Seats {success.seat_numbers.join(', ')}</b>}<small className="fs-eyebrow">TODAY'S ORDER SERIAL</small><strong className="fs-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b><div className="fs-note"><strong>Estimated preparation: about {success.preparationTimeMinutes || restaurant.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order. You’ll see an expected ready time and status updates in your account.</span></div>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="fs-pay"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="fs-primary" onClick={() => setSuccess(null)}>Place another order</button></div>
           ) : (
             <form className="fs-panel" onSubmit={submitOrder}>
               <div className="fs-checkout-head"><span className="fs-eyebrow">YOUR ORDER</span><h2>Checkout</h2></div>
@@ -459,20 +473,22 @@ export default function Storefront({ request, language, onChangeLanguage }) {
                 {customer ? <><input type="hidden" name="customerName" value={customer.name} /><input type="hidden" name="customerPhone" value={customer.phone} /><div className="fs-signed">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div></> : <><label>Your name<input name="customerName" autoComplete="name" required maxLength="100" /></label><label>Phone number<input name="customerPhone" type="tel" autoComplete="tel" required maxLength="40" /></label><label>Customer PIN<input name="customerPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete="new-password" required /><small>Set a private 6–12 digit PIN for secure order history access.</small></label></>}
                 <label>Restaurant branch<select value={record.selectedBranch?.id || ''} disabled={record.branches.length <= 1} onChange={(event) => {
                   setSelectedTableId('')
+                  setSelectedSeatNumbers([])
                   const nextParams = new URLSearchParams(searchParams)
                   nextParams.set('branch', event.target.value)
                   nextParams.delete('table')
                   setSearchParams(nextParams)
                 }}>{record.branches.map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
-                <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => { setFulfillmentChoice(event.target.value); setSelectedTableId(record.selectedTable?.id || '') }}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}{canDineIn && <option value="dine_in">Dine in</option>}<option value="pickup">Pickup</option></select></label>
-                {fulfillment === 'dine_in' && <label>Dining table{isQrTable ? <input value={`${record.selectedTable.table_number}${record.selectedTable.name ? ` · ${record.selectedTable.name}` : ''}`} readOnly /> : <select required value={selectedTableId} onChange={(event) => setSelectedTableId(event.target.value)}><option value="" disabled>Choose your table</option>{record.tables.map((table) => <option key={table.id} value={table.id}>Table {table.table_number}{table.name ? ` · ${table.name}` : ''} · up to {table.capacity}</option>)}</select>}</label>}
+                <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => { setFulfillmentChoice(event.target.value); setSelectedTableId(record.selectedTable?.id || ''); setSelectedSeatNumbers([]) }}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}{canDineIn && <option value="dine_in">Dine in</option>}<option value="pickup">Pickup</option></select></label>
+                {fulfillment === 'dine_in' && <label>Dining table{isQrTable ? <input value={`${record.selectedTable.table_number}${record.selectedTable.name ? ` · ${record.selectedTable.name}` : ''}`} readOnly /> : <select required value={selectedTableId} onChange={(event) => { setSelectedTableId(event.target.value); setSelectedSeatNumbers([]) }}><option value="" disabled>Choose your table</option>{record.tables.map((table) => <option key={table.id} value={table.id}>Table {table.table_number}{table.name ? ` · ${table.name}` : ''} · up to {table.capacity}</option>)}</select>}</label>}
+                {fulfillment === 'dine_in' && selectedOrderTable && <SeatPicker table={selectedOrderTable} limit={seatLimit} selected={selectedSeatNumbers} onChange={setSelectedSeatNumbers} className="fs-seat-picker" />}
                 {fulfillment === 'delivery' && <label>Delivery address<input name="deliveryAddress" required maxLength="500" autoComplete="street-address" /></label>}
                 <label>Order note (optional)<textarea name="notes" rows="2" maxLength="500" /></label>
                 {Boolean(restaurant.prepayment_required) && <><div className="fs-pay"><strong>Pay before sending your order</strong><p>Choose an MFS number configured by this restaurant, then enter the transaction ID and the phone number you paid from.</p></div><label>Payment provider<select name="paymentMethodId" required defaultValue=""><option value="" disabled>Choose a provider</option>{record.paymentMethods.map((method) => <option value={method.id} key={method.id}>{method.name} · {method.receive_number}</option>)}</select></label><label>Number you paid from<input name="paymentSenderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label><label>Transaction ID<input name="paymentReference" required maxLength="100" placeholder="Enter the transfer transaction ID" /></label></>}
               </div>
               {orderError && <div className="fs-error" role="alert">{orderError}</div>}
               <div className="fs-hint">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
-              <button className="fs-primary" disabled={!cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && !selectedOrderTable)}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : `Send order request · ${money(subtotal + tax)}`}</button>
+              <button className="fs-primary" disabled={!cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && (!selectedOrderTable || !selectedSeatNumbers.length))}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : `Send order request · ${money(subtotal + tax)}`}</button>
             </form>
           )}
         </aside>
@@ -510,6 +526,7 @@ function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmi
       {customer ? orders.length ? <div className="fs-history">{orders.map((order) => <article className="fs-order" key={order.id}>
         <div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`fs-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>
         {order.status === 'ready' && <div className="fs-ready" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}
+        {order.table_number && <small>Table {order.table_number}{order.seat_numbers?.length ? ` · Seats ${order.seat_numbers.join(', ')}` : ''}</small>}
         {order.status === 'preparing' && order.estimated_ready_at && <div className="fs-note"><strong>{new Date(order.estimated_ready_at).getTime() > now ? `Food ready in ${formatCountdown(order.estimated_ready_at, now)}` : 'Estimated ready time reached'}</strong><span>Expected ready around {displayDhakaTime(order.estimated_ready_at)} · Bangladesh time</span></div>}
         {!['ready', 'completed', 'cancelled'].includes(order.status) && !order.estimated_ready_at && <div className="fs-note"><strong>Estimated preparation: about {order.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order.</span></div>}
         <b>{money(order.total)}</b><small>{new Date(order.created_at).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' })}</small>

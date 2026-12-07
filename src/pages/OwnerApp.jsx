@@ -7,6 +7,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
+import SeatPicker from '../components/SeatPicker'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 import { getLocale } from '../i18n'
@@ -144,6 +145,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
   const [posTablesError, setPosTablesError] = useState('')
   const [posFulfillment, setPosFulfillment] = useState('pickup')
   const [posTableId, setPosTableId] = useState('')
+  const [posSeatNumbers, setPosSeatNumbers] = useState([])
   const [menuDraft, setMenuDraft] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -374,12 +376,19 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
           fulfillmentType: posFulfillment,
           branchId: selectedTable?.branch_id,
           tableId: posFulfillment === 'dine_in' ? selectedTable.id : undefined,
+          seatNumbers: posFulfillment === 'dine_in' ? posSeatNumbers : undefined,
           paymentMethod: 'Cash',
           items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
         },
       })
       setPosReceipt(result.order)
       setNotice(`POS order serial #${result.order.daily_serial} recorded.`)
+      if (posFulfillment === 'dine_in') {
+        setPosTables((current) => current.map((table) => table.id === selectedTable.id
+          ? { ...table, reserved_seats: [...new Set([...(table.reserved_seats || []), ...posSeatNumbers])] }
+          : table))
+      }
+      setPosSeatNumbers([])
       setCart([])
       await loadData()
     } catch (requestError) {
@@ -571,13 +580,14 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
             </div>
             <form className="pos-cart" onSubmit={submitPosOrder}>
               <div className="section-title"><div><span className="eyebrow">COUNTER SALE</span><h2>New order</h2></div><button type="button" className="text-button" disabled={!cart.length} onClick={() => setCart([])}>Clear</button></div>
-              <label className="pos-order-type">Order type<select value={posFulfillment} onChange={(event) => { setPosFulfillment(event.target.value); setPosTableId('') }}><option value="pickup">Pickup / counter sale</option><option value="dine_in">Dine in</option></select></label>
-              {posFulfillment === 'dine_in' && <label className="pos-order-type">Dining table<select required value={posTableId} disabled={posTablesLoading || !posTables.length} onChange={(event) => setPosTableId(event.target.value)}><option value="" disabled>{posTablesLoading ? 'Loading active tables…' : 'Choose an active table'}</option>{posTables.map((table) => <option key={table.id} value={table.id}>{table.branch_name} · Table {table.table_number}{table.name ? ` · ${table.name}` : ''}</option>)}</select>{!posTablesLoading && !posTables.length && <small>No active dining tables. Add or activate one in Branches & team.</small>}{posTablesError && <small role="alert">{posTablesError}</small>}</label>}
+              <label className="pos-order-type">Order type<select value={posFulfillment} onChange={(event) => { setPosFulfillment(event.target.value); setPosTableId(''); setPosSeatNumbers([]) }}><option value="pickup">Pickup / counter sale</option><option value="dine_in">Dine in</option></select></label>
+              {posFulfillment === 'dine_in' && <label className="pos-order-type">Dining table<select required value={posTableId} disabled={posTablesLoading || !posTables.length} onChange={(event) => { setPosTableId(event.target.value); setPosSeatNumbers([]) }}><option value="" disabled>{posTablesLoading ? 'Loading active tables…' : 'Choose an active table'}</option>{posTables.map((table) => <option key={table.id} value={table.id}>{table.branch_name} · Table {table.table_number}{table.name ? ` · ${table.name}` : ''}</option>)}</select>{!posTablesLoading && !posTables.length && <small>No active dining tables. Add or activate one in Branches & team.</small>}{posTablesError && <small role="alert">{posTablesError}</small>}</label>}
+              {posFulfillment === 'dine_in' && posTables.find((table) => table.id === posTableId) && <SeatPicker table={posTables.find((table) => table.id === posTableId)} limit={restaurant.max_seats_per_order || 1} selected={posSeatNumbers} onChange={setPosSeatNumbers} />}
               <div className="pos-cart-items">{cart.map((item) => <div className="pos-cart-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeCartQty(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeCartQty(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>)}
                 {!cart.length && <div className="empty-cart">Add a menu item to begin this order.</div>}
               </div>
               <div className="pos-total"><span>Subtotal</span><b>{money(cartTotal)}</b><span>Tax ({restaurant.tax_rate}%)</span><b>{money(cartTax)}</b><strong>Total</strong><strong>{money(cartTotal + cartTax)}</strong></div>
-              <button className="primary-button full-button" disabled={!canTakeOrders || !cart.length || busy || (posFulfillment === 'dine_in' && (!posTableId || !posTables.some((table) => table.id === posTableId)))}><Check size={17} /> {busy ? 'Recording…' : 'Record cash sale'}</button>
+              <button className="primary-button full-button" disabled={!canTakeOrders || !cart.length || busy || (posFulfillment === 'dine_in' && (!posTableId || !posTables.some((table) => table.id === posTableId) || !posSeatNumbers.length))}><Check size={17} /> {busy ? 'Recording…' : 'Record cash sale'}</button>
               <small className="subtle-copy">Use this only after you have collected cash at the counter.</small>
             </form>
           </section>
@@ -642,7 +652,7 @@ function OwnerOrders({ orders, onChange, compact = false }) {
       {orders.map((order) => (
         <article className="owner-order-card" key={order.id}>
           <div className="owner-order-head"><div><strong>Order serial #{order.daily_serial ?? order.order_number}</strong><span className={`status-chip ${order.status}`}>{statusLabels[order.status] || order.status}</span></div><b>{money(order.total)}</b></div>
-          <div className="owner-order-meta"><span>{order.customer_name || 'Customer'} · {order.customer_phone || 'No phone'}{order.branch_name ? ` · ${order.branch_name}` : ''}{order.table_number ? ` · Table ${order.table_number}` : ''}</span><span>{displayDate(order.created_at)}</span></div>
+          <div className="owner-order-meta"><span>{order.customer_name || 'Customer'} · {order.customer_phone || 'No phone'}{order.branch_name ? ` · ${order.branch_name}` : ''}{order.table_number ? ` · Table ${order.table_number}` : ''}{order.seat_numbers?.length ? ` · Seats ${order.seat_numbers.join(', ')}` : ''}</span><span>{displayDate(order.created_at)}</span></div>
           <div className="owner-order-items">{order.items.map((item) => `${item.item_name} × ${item.quantity}`).join(' · ')}</div>
           <div className="order-preparation-estimate"><span>Prep estimate: about {order.preparation_time_minutes || 20} min</span>{order.estimated_ready_at && <span>Expected ready around {displayDhakaTime(order.estimated_ready_at)} · Bangladesh time</span>}</div>
           {order.requires_prepayment ? <div className="order-payment-proof"><strong>Customer payment · {order.payment_method || 'MFS'}</strong><span>Transaction ID: {order.payment_reference || 'Not provided'}</span><span>Sender: {order.payment_sender_number || '—'} · Received at: {order.payment_receiver_number || '—'}</span><small>Verify the transfer against your MFS account before confirming the order.</small></div> : null}
@@ -877,6 +887,7 @@ function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubm
           <label>Address<input name="address" maxLength="500" defaultValue={restaurant.address} /></label>
           <label>Order fulfillment<select name="fulfillmentMode" defaultValue={restaurant.fulfillment_mode}><option value="pickup_delivery">Pickup and delivery</option><option value="pickup_only">Pickup only</option></select><small>Customers can choose only the services you offer.</small></label>
           <label>Default preparation time (minutes)<input name="preparationTimeMinutes" type="number" min="5" max="240" step="1" required defaultValue={restaurant.preparation_time_minutes || 20} /><small>Customers see this estimate. The ready-time clock starts when you mark an order as preparing.</small></label>
+          <label>Maximum seats per dine-in order<input name="maxSeatsPerOrder" type="number" min="1" max="100" step="1" required defaultValue={restaurant.max_seats_per_order || 1} /><small>Customers, POS, and waiters can reserve up to this many available seats in one order.</small></label>
           <label className="full-span">Store description<textarea name="description" rows="3" maxLength="700" defaultValue={restaurant.description} /></label>
           <label className="full-span">Store promotion<textarea name="promotionText" rows="2" maxLength="300" defaultValue={restaurant.promotion_text || ''} placeholder="Example: Weekend offer · 10% off family meals" /><small>This promotion appears on your customer storefront and premium menu card.</small></label>
         </div>

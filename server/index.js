@@ -499,7 +499,8 @@ function getOrderList(restaurantId, branchId = null) {
     items.push(item)
     itemsByOrder.set(item.order_id, items)
   }
-  return orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
+  const ordersWithSeats = addOrderSeats(orders)
+  return ordersWithSeats.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] }))
 }
 
 function getRestaurantReviewReport(restaurantId) {
@@ -554,13 +555,14 @@ function getBranchManagementData(restaurantId) {
     (SELECT COUNT(*) FROM orders o WHERE o.table_id=t.id AND o.status NOT IN ('completed','cancelled')) AS active_orders
     FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
     WHERE t.restaurant_id=? ORDER BY b.is_primary DESC,b.name,t.table_number`).all(restaurantId)
+  const tablesWithSeats = addTableSeatAvailability(restaurantId, tables)
   const staff = db.prepare(`SELECT s.id,s.branch_id,s.full_name,s.phone,s.role,s.is_active,s.created_at,b.name AS branch_name
     FROM restaurant_staff s JOIN restaurant_branches b ON b.id=s.branch_id
     WHERE s.restaurant_id=? ORDER BY s.created_at DESC`).all(restaurantId)
   const restaurant = getRestaurant(restaurantId)
   return {
     branches,
-    tables,
+    tables: tablesWithSeats,
     staff,
     quotas: {
       maxBranches: restaurant.plan_max_branches || 0,
@@ -806,6 +808,59 @@ async function ensureStoreCustomer(req, restaurant, input) {
   return { id: customer.id, full_name: customer.full_name, phone: customer.phone }
 }
 
+function validateSeatNumbers(input, table, restaurant) {
+  if (!table) return []
+  if (!Array.isArray(input.seatNumbers) || input.seatNumbers.length === 0 || input.seatNumbers.length > 100) {
+    throw httpError(400, 'Choose at least one seat for this table order.')
+  }
+  const seats = input.seatNumbers.map(Number)
+  if (seats.some((seat) => !Number.isInteger(seat) || seat < 1 || seat > Number(table.capacity))
+    || new Set(seats).size !== seats.length) {
+    throw httpError(400, 'Choose valid, unique seats within this table’s capacity.')
+  }
+  const limit = Math.min(100, Math.max(1, Number(restaurant.max_seats_per_order) || 1))
+  if (seats.length > limit) throw httpError(400, `This restaurant allows up to ${limit} seat${limit === 1 ? '' : 's'} per order.`)
+  return seats.sort((left, right) => left - right)
+}
+
+function addTableSeatAvailability(restaurantId, tables) {
+  if (!tables.length) return tables
+  const reservedRows = db.prepare(`SELECT s.table_id,s.seat_number FROM order_seats s
+    JOIN dining_tables t ON t.id=s.table_id
+    WHERE t.restaurant_id=? AND s.is_reserved=1`).all(restaurantId)
+  const legacyRows = db.prepare(`SELECT DISTINCT o.table_id FROM orders o
+    WHERE o.restaurant_id=? AND o.fulfillment_type='dine_in'
+      AND o.status NOT IN ('completed','cancelled') AND o.table_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM order_seats s WHERE s.order_id=o.id)`).all(restaurantId)
+  const reservedByTable = new Map()
+  for (const row of reservedRows) {
+    const seats = reservedByTable.get(row.table_id) || []
+    seats.push(row.seat_number)
+    reservedByTable.set(row.table_id, seats)
+  }
+  const legacyTables = new Set(legacyRows.map((row) => row.table_id))
+  return tables.map((table) => ({
+    ...table,
+    reserved_seats: legacyTables.has(table.id)
+      ? Array.from({ length: Number(table.capacity) }, (_, index) => index + 1)
+      : reservedByTable.get(table.id) || [],
+  }))
+}
+
+function addOrderSeats(orders) {
+  if (!orders.length) return orders
+  const rows = db.prepare(`SELECT order_id,seat_number FROM order_seats
+    WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY seat_number`)
+    .all(...orders.map((order) => order.id))
+  const seatsByOrder = new Map()
+  for (const row of rows) {
+    const seats = seatsByOrder.get(row.order_id) || []
+    seats.push(row.seat_number)
+    seatsByOrder.set(row.order_id, seats)
+  }
+  return orders.map((order) => ({ ...order, seat_numbers: seatsByOrder.get(order.id) || [] }))
+}
+
 function createOrder(restaurant, input, source, customerId = null, orderOptions = {}) {
   const name = cleanText(input.customerName || (source === 'pos' ? 'Walk-in customer' : ''), 'Customer name', 100, { required: true })
   const phone = cleanText(input.customerPhone || '', 'Phone number', 40, { required: source === 'store' })
@@ -819,7 +874,7 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     ? cleanText(input.tableId || '', 'Dining table', 80)
     : ''
   const requestedTable = requestedTableId
-    ? db.prepare(`SELECT t.id,t.branch_id FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+    ? db.prepare(`SELECT t.id,t.branch_id,t.capacity FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
       WHERE t.id=? AND t.restaurant_id=? AND t.is_active=1 AND b.is_active=1`)
       .get(requestedTableId, restaurant.id)
     : null
@@ -835,6 +890,12 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
   const table = requestedTable?.branch_id === branch.id ? requestedTable : null
   if (requestedTableId && !table) throw httpError(400, 'Choose an active table at the selected branch.')
   if (fulfillment === 'dine_in' && !table) throw httpError(400, 'Choose a dining table for dine-in orders.')
+  const seatNumbers = fulfillment === 'dine_in' ? validateSeatNumbers(input, table, restaurant) : []
+  if (seatNumbers.length && db.prepare(`SELECT 1 FROM orders o
+    WHERE o.table_id=? AND o.fulfillment_type='dine_in' AND o.status NOT IN ('completed','cancelled')
+      AND NOT EXISTS (SELECT 1 FROM order_seats s WHERE s.order_id=o.id) LIMIT 1`).get(table.id)) {
+    throw httpError(409, 'This table has an ongoing order without a seat assignment. Please choose another table or try again after it is completed.')
+  }
   const address = cleanText(input.deliveryAddress || '', 'Delivery address', 500, {
     required: source === 'store' && fulfillment === 'delivery',
   })
@@ -895,6 +956,8 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity)
     VALUES (?, ?, ?, ?, ?, ?)
   `)
+  const insertSeat = db.prepare(`INSERT INTO order_seats
+    (order_id,table_id,seat_number,is_reserved,created_at) VALUES (?,?,?,1,?)`)
   const transaction = db.transaction(() => {
     const ordersToday = db.prepare(`SELECT order_count FROM restaurant_daily_order_usage
       WHERE restaurant_id = ? AND usage_day = ?`).get(restaurant.id, orderDay)?.order_count
@@ -920,6 +983,9 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     for (const item of items) {
       insertItem.run(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity)
     }
+    for (const seatNumber of seatNumbers) {
+      insertSeat.run(orderId, table.id, seatNumber, createdAt)
+    }
     db.prepare(`INSERT INTO restaurant_daily_order_usage (restaurant_id,usage_day,order_count)
       VALUES (?,?,1) ON CONFLICT (restaurant_id,usage_day)
       DO UPDATE SET order_count=restaurant_daily_order_usage.order_count+1`)
@@ -930,6 +996,10 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
   try {
     orderSequence = transaction.immediate()
   } catch (error) {
+    if (error.message.includes('order_seats.table_id')
+      || error.message.includes('idx_order_seats_active_table_seat')) {
+      throw httpError(409, 'One or more selected seats have just been booked. Refresh the table and choose available seats.')
+    }
     if (requiresPrepayment && error.message.includes('store_order_payment_transactions')
       && ['SQLITE_CONSTRAINT_PRIMARYKEY', 'SQLITE_CONSTRAINT_UNIQUE'].includes(error.code)) {
       throw httpError(409, 'This payment transaction ID has already been used for an order at this store.')
@@ -950,6 +1020,7 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     payment_receiver_number: paymentReceiverNumber,
     payment_proof_path: paymentProofPath,
     requires_prepayment: requiresPrepayment,
+    seat_numbers: seatNumbers,
     preparation_time_minutes: preparationTimeMinutes,
     estimated_ready_at: '',
     fulfillment_type: fulfillment,
@@ -1137,7 +1208,12 @@ app.get('/api/staff/service-data', authenticateStaff, (req, res) => {
   const menuItems = db.prepare(`SELECT id,name,category,price FROM menu_items
     WHERE restaurant_id=? AND is_available=1 ORDER BY category,name`)
     .all(req.staff.restaurant_id)
-  res.json({ tables, menuItems, taxRate: Number(restaurant.tax_rate) || 0 })
+  res.json({
+    tables: addTableSeatAvailability(req.staff.restaurant_id, tables),
+    menuItems,
+    taxRate: Number(restaurant.tax_rate) || 0,
+    maxSeatsPerOrder: Number(restaurant.max_seats_per_order) || 1,
+  })
 })
 
 app.post('/api/staff/orders', authenticateStaff, (req, res) => {
@@ -1170,8 +1246,20 @@ app.patch('/api/staff/orders/:id', authenticateStaff, (req, res) => {
   const estimatedReadyAt = nextStatus === 'preparing'
     ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60_000).toISOString()
     : order.estimated_ready_at
-  db.prepare('UPDATE orders SET status=?,estimated_ready_at=? WHERE id=? AND restaurant_id=? AND branch_id=?')
-    .run(nextStatus, estimatedReadyAt, order.id, req.staff.restaurant_id, req.staff.branch_id)
+  try {
+    db.transaction(() => {
+      db.prepare('UPDATE orders SET status=?,estimated_ready_at=? WHERE id=? AND restaurant_id=? AND branch_id=?')
+        .run(nextStatus, estimatedReadyAt, order.id, req.staff.restaurant_id, req.staff.branch_id)
+      db.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
+        .run(['completed', 'cancelled'].includes(nextStatus) ? 0 : 1, order.id)
+    })()
+  } catch (error) {
+    if (error.message.includes('order_seats.table_id')
+      || error.message.includes('idx_order_seats_active_table_seat')) {
+      throw httpError(409, 'One or more seats have been booked by another order. The order status was not changed.')
+    }
+    throw error
+  }
   res.json({ order: db.prepare('SELECT * FROM orders WHERE id=?').get(order.id) })
 })
 
@@ -1292,6 +1380,9 @@ app.patch('/api/owner/tables/:id', authenticate, requireOwner, (req, res) => {
   const capacity = Number(req.body.capacity ?? table.capacity)
   const isActive = req.body.isActive === false || req.body.isActive === 'false' ? 0 : 1
   if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100) throw httpError(400, 'Table capacity must be between 1 and 100.')
+  if (db.prepare('SELECT 1 FROM order_seats WHERE table_id=? AND is_reserved=1 AND seat_number>? LIMIT 1').get(table.id, capacity)) {
+    throw httpError(409, 'Release active seat reservations before reducing this table’s capacity.')
+  }
   if (!isActive && db.prepare(`SELECT 1 FROM orders WHERE table_id=? AND status NOT IN ('completed','cancelled') LIMIT 1`).get(table.id)) {
     throw httpError(409, 'Complete or cancel active table orders before disabling this table.')
   }
@@ -1383,6 +1474,12 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   if (!Number.isInteger(preparationTimeMinutes) || preparationTimeMinutes < 5 || preparationTimeMinutes > 240) {
     throw httpError(400, 'Preparation time must be a whole number between 5 and 240 minutes.')
   }
+  const maxSeatsPerOrder = req.body.maxSeatsPerOrder === undefined
+    ? Number(current.max_seats_per_order) || 1
+    : Number(req.body.maxSeatsPerOrder)
+  if (!Number.isInteger(maxSeatsPerOrder) || maxSeatsPerOrder < 1 || maxSeatsPerOrder > 100) {
+    throw httpError(400, 'Maximum seats per order must be a whole number between 1 and 100.')
+  }
   const fulfillmentMode = cleanText(req.body.fulfillmentMode, 'Order fulfillment mode', 30, { required: true })
   if (!['pickup_only', 'pickup_delivery'].includes(fulfillmentMode)) {
     throw httpError(400, 'Choose pickup only or pickup and delivery.')
@@ -1404,11 +1501,11 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   const paymentQrPath = paymentQrFile ? await storeImage(paymentQrFile) : current.payment_qr_path
   db.prepare(`
     UPDATE restaurants SET name = ?, slug = ?, phone = ?, address = ?, description = ?, promotion_text = ?, logo_path = ?,
-      fulfillment_mode = ?, preparation_time_minutes = ?, prepayment_required = ?, payment_instructions = ?, payment_qr_path = ?
+      fulfillment_mode = ?, preparation_time_minutes = ?, max_seats_per_order = ?, prepayment_required = ?, payment_instructions = ?, payment_qr_path = ?
     WHERE id = ?
   `).run(
     name, slug, phone, address, description, promotionText, logoPath, fulfillmentMode,
-    preparationTimeMinutes, prepaymentRequired, paymentInstructions, paymentQrPath, req.restaurantId,
+    preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired, paymentInstructions, paymentQrPath, req.restaurantId,
   )
   if (logoFile && current.logo_path) deleteImage(current.logo_path)
   if (paymentQrFile && current.payment_qr_path) deleteImage(current.payment_qr_path)
@@ -1669,10 +1766,22 @@ app.patch('/api/owner/orders/:id', authenticate, requireOwner, (req, res) => {
   const estimatedReadyAt = status === 'preparing' && status !== order.status
     ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60_000).toISOString()
     : order.estimated_ready_at
-  db.prepare(`
-    UPDATE orders SET status = ?, payment_status = ?, payment_method = ?, estimated_ready_at = ?
-    WHERE id = ? AND restaurant_id = ?
-  `).run(status, paymentStatus, paymentMethod, estimatedReadyAt, req.params.id, req.restaurantId)
+  try {
+    db.transaction(() => {
+      db.prepare(`
+        UPDATE orders SET status = ?, payment_status = ?, payment_method = ?, estimated_ready_at = ?
+        WHERE id = ? AND restaurant_id = ?
+      `).run(status, paymentStatus, paymentMethod, estimatedReadyAt, req.params.id, req.restaurantId)
+      db.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
+        .run(['completed', 'cancelled'].includes(status) ? 0 : 1, order.id)
+    })()
+  } catch (error) {
+    if (error.message.includes('order_seats.table_id')
+      || error.message.includes('idx_order_seats_active_table_seat')) {
+      throw httpError(409, 'One or more seats have been booked by another order. The order status was not changed.')
+    }
+    throw error
+  }
   res.json({ order: db.prepare('SELECT * FROM orders WHERE id = ? AND restaurant_id = ?').get(req.params.id, req.restaurantId) })
 })
 
@@ -1711,6 +1820,7 @@ app.get('/api/store/:slug', (req, res) => {
     tax_rate: restaurant.tax_rate,
     fulfillment_mode: restaurant.fulfillment_mode,
     preparation_time_minutes: restaurant.preparation_time_minutes,
+    max_seats_per_order: restaurant.max_seats_per_order,
     prepayment_required: restaurant.prepayment_required,
     daily_order_limit: restaurant.plan_daily_order_limit,
   }
@@ -1729,8 +1839,9 @@ app.get('/api/store/:slug', (req, res) => {
     : []
   const branches = db.prepare(`SELECT id,name,code FROM restaurant_branches
     WHERE restaurant_id=? AND is_active=1 ORDER BY is_primary DESC,name`).all(restaurant.id)
-  const tables = db.prepare(`SELECT id,branch_id,table_number,name,capacity FROM dining_tables
+  const rawTables = db.prepare(`SELECT id,branch_id,table_number,name,capacity FROM dining_tables
     WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`).all(restaurant.id, branch.id)
+  const tables = addTableSeatAvailability(restaurant.id, rawTables)
   const orderUsage = getDailyOrderUsage(restaurant.id, restaurant.plan_daily_order_limit)
   res.json({
     restaurant: publicRestaurant,
@@ -1739,7 +1850,7 @@ app.get('/api/store/:slug', (req, res) => {
     branches,
     selectedBranch: branch,
     tables,
-    selectedTable: qrTable ? { id: qrTable.id, branch_id: qrTable.branch_id, table_number: qrTable.table_number, name: qrTable.name } : null,
+    selectedTable: qrTable ? tables.find((table) => table.id === qrTable.id) || { ...qrTable, reserved_seats: [] } : null,
     orderUsage,
   })
 })
@@ -1801,12 +1912,12 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
     SELECT o.id, o.order_number, o.daily_serial, o.order_day, o.status,
       o.payment_status, o.payment_method, o.payment_reference, o.payment_sender_number,
       o.payment_receiver_number, o.fulfillment_type, o.preparation_time_minutes,
-      o.estimated_ready_at, o.total, o.created_at,
+      o.estimated_ready_at, o.total, o.created_at, t.table_number,
       EXISTS (SELECT 1 FROM store_reviews sr WHERE sr.order_id=o.id AND sr.customer_id=o.customer_id) AS has_review,
       (SELECT COUNT(*) FROM orders prior
         WHERE prior.restaurant_id = o.restaurant_id AND prior.order_day = o.order_day
           AND prior.daily_serial < o.daily_serial AND prior.status NOT IN ('completed', 'cancelled')) AS active_orders_ahead
-    FROM orders o
+    FROM orders o LEFT JOIN dining_tables t ON t.id=o.table_id
     WHERE o.restaurant_id = ? AND o.customer_id = ?
     ORDER BY o.created_at DESC LIMIT 100
   `).all(restaurant.id, customer.id)
@@ -1820,9 +1931,8 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
     items.push({ id: item.menu_item_id, name: item.item_name, quantity: item.quantity })
     itemsByOrder.set(item.order_id, items)
   }
-  res.json({
-    orders: orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] })),
-  })
+  const ordersWithSeats = addOrderSeats(orders)
+  res.json({ orders: ordersWithSeats.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] })) })
 })
 
 app.post('/api/store/:slug/customer/orders/:orderId/review', (req, res) => {
