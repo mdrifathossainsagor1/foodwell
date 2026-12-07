@@ -606,7 +606,7 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
   const phone = source === 'store' ? normalizePhone(input.customerPhone) : cleanText(input.customerPhone || '', 'Phone number', 40)
   const fulfillment = input.fulfillmentType
   const validFulfillment = source === 'store'
-    ? (restaurant.fulfillment_mode === 'pickup_only' ? fulfillment === 'pickup' : ['delivery', 'pickup', 'dine_in'].includes(fulfillment))
+    ? (restaurant.fulfillment_mode === 'pickup_only' ? ['pickup', 'dine_in'].includes(fulfillment) : ['delivery', 'pickup', 'dine_in'].includes(fulfillment))
     : ['delivery', 'pickup', 'dine_in'].includes(fulfillment)
   if (!validFulfillment) fail(400, 'Choose a valid order type.')
   const address = cleanText(input.deliveryAddress || '', 'Delivery address', 500, { required: source === 'store' && fulfillment === 'delivery' })
@@ -1729,7 +1729,7 @@ async function handleApi(request, env, ctx) {
       try { input.items = JSON.parse(input.items) } catch { fail(400, 'Order items are invalid.') }
     }
     const validFulfillment = restaurant.fulfillment_mode === 'pickup_only'
-      ? input.fulfillmentType === 'pickup' : ['delivery', 'pickup', 'dine_in'].includes(input.fulfillmentType)
+      ? ['pickup', 'dine_in'].includes(input.fulfillmentType) : ['delivery', 'pickup', 'dine_in'].includes(input.fulfillmentType)
     if (!validFulfillment) fail(400, 'Choose a valid order type.')
     cleanText(input.deliveryAddress || '', 'Delivery address', 500, { required: input.fulfillmentType === 'delivery' })
     cleanText(input.notes || '', 'Order note', 500)

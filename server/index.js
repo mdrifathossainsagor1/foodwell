@@ -809,7 +809,7 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
   const phone = cleanText(input.customerPhone || '', 'Phone number', 40, { required: source === 'store' })
   const fulfillment = input.fulfillmentType
   const validFulfillment = source === 'store'
-    ? (restaurant.fulfillment_mode === 'pickup_only' ? fulfillment === 'pickup' : ['delivery', 'pickup', 'dine_in'].includes(fulfillment))
+    ? (restaurant.fulfillment_mode === 'pickup_only' ? ['pickup', 'dine_in'].includes(fulfillment) : ['delivery', 'pickup', 'dine_in'].includes(fulfillment))
     : ['delivery', 'pickup', 'dine_in'].includes(fulfillment)
   if (!validFulfillment) throw httpError(400, 'Choose a valid order type.')
   const requestedBranchId = cleanText(input.branchId || '', 'Branch', 80)
@@ -1894,7 +1894,7 @@ app.post('/api/store/:slug/orders', async (req, res) => {
     }
   }
   const validFulfillment = restaurant.fulfillment_mode === 'pickup_only'
-    ? req.body.fulfillmentType === 'pickup'
+    ? ['pickup', 'dine_in'].includes(req.body.fulfillmentType)
     : ['delivery', 'pickup', 'dine_in'].includes(req.body.fulfillmentType)
   if (!validFulfillment) throw httpError(400, 'Choose a valid order type.')
   cleanText(req.body.deliveryAddress || '', 'Delivery address', 500, {

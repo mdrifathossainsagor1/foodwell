@@ -139,6 +139,11 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
   const [reviewLoading, setReviewLoading] = useState(false)
   const [cart, setCart] = useState([])
   const [query, setQuery] = useState('')
+  const [posTables, setPosTables] = useState([])
+  const [posTablesLoading, setPosTablesLoading] = useState(true)
+  const [posTablesError, setPosTablesError] = useState('')
+  const [posFulfillment, setPosFulfillment] = useState('pickup')
+  const [posTableId, setPosTableId] = useState('')
   const [menuDraft, setMenuDraft] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -181,6 +186,25 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
     const failedRequests = requestErrors.filter(Boolean)
     if (failedRequests.length) setError(`Some workspace data could not be loaded. ${failedRequests.join(' · ')}`)
   }, [request])
+
+  useEffect(() => {
+    if (section !== 'pos') return undefined
+    let active = true
+    request('/api/owner/branches')
+      .then((result) => {
+        if (active) {
+          setPosTablesError('')
+          setPosTables(result.tables.filter((table) => table.is_active))
+        }
+      })
+      .catch((requestError) => {
+        if (active) setPosTablesError(requestError.message)
+      })
+      .finally(() => {
+        if (active) setPosTablesLoading(false)
+      })
+    return () => { active = false }
+  }, [request, section])
 
   const loadCustomers = useCallback(async () => {
     setCustomersLoading(true)
@@ -335,6 +359,11 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
   const submitPosOrder = async (event) => {
     event.preventDefault()
     if (!cart.length) return
+    const selectedTable = posTables.find((table) => table.id === posTableId)
+    if (posFulfillment === 'dine_in' && !selectedTable) {
+      setError(posTablesError || 'Choose an active dining table for this dine-in order.')
+      return
+    }
     setBusy(true)
     setError('')
     try {
@@ -342,7 +371,9 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
         method: 'POST',
         body: {
           customerName: 'Walk-in customer',
-          fulfillmentType: 'dine_in',
+          fulfillmentType: posFulfillment,
+          branchId: selectedTable?.branch_id,
+          tableId: posFulfillment === 'dine_in' ? selectedTable.id : undefined,
           paymentMethod: 'Cash',
           items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
         },
@@ -540,11 +571,13 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
             </div>
             <form className="pos-cart" onSubmit={submitPosOrder}>
               <div className="section-title"><div><span className="eyebrow">COUNTER SALE</span><h2>New order</h2></div><button type="button" className="text-button" disabled={!cart.length} onClick={() => setCart([])}>Clear</button></div>
+              <label className="pos-order-type">Order type<select value={posFulfillment} onChange={(event) => { setPosFulfillment(event.target.value); setPosTableId('') }}><option value="pickup">Pickup / counter sale</option><option value="dine_in">Dine in</option></select></label>
+              {posFulfillment === 'dine_in' && <label className="pos-order-type">Dining table<select required value={posTableId} disabled={posTablesLoading || !posTables.length} onChange={(event) => setPosTableId(event.target.value)}><option value="" disabled>{posTablesLoading ? 'Loading active tables…' : 'Choose an active table'}</option>{posTables.map((table) => <option key={table.id} value={table.id}>{table.branch_name} · Table {table.table_number}{table.name ? ` · ${table.name}` : ''}</option>)}</select>{!posTablesLoading && !posTables.length && <small>No active dining tables. Add or activate one in Branches & team.</small>}{posTablesError && <small role="alert">{posTablesError}</small>}</label>}
               <div className="pos-cart-items">{cart.map((item) => <div className="pos-cart-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeCartQty(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeCartQty(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>)}
                 {!cart.length && <div className="empty-cart">Add a menu item to begin this order.</div>}
               </div>
               <div className="pos-total"><span>Subtotal</span><b>{money(cartTotal)}</b><span>Tax ({restaurant.tax_rate}%)</span><b>{money(cartTax)}</b><strong>Total</strong><strong>{money(cartTotal + cartTax)}</strong></div>
-              <button className="primary-button full-button" disabled={!canTakeOrders || !cart.length || busy}><Check size={17} /> {busy ? 'Recording…' : 'Record cash sale'}</button>
+              <button className="primary-button full-button" disabled={!canTakeOrders || !cart.length || busy || (posFulfillment === 'dine_in' && (!posTableId || !posTables.some((table) => table.id === posTableId)))}><Check size={17} /> {busy ? 'Recording…' : 'Record cash sale'}</button>
               <small className="subtle-copy">Use this only after you have collected cash at the counter.</small>
             </form>
           </section>

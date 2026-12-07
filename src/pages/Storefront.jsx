@@ -363,9 +363,12 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   if (storeError && !record) return <main className="fs fs-state"><style>{css}</style><BrandLogo /><h1>Store unavailable</h1><p>{unavailableMessage}</p><a href="/">Restaurant platform</a></main>
 
   const { restaurant } = record
+  const canDineIn = Boolean(record.selectedTable || record.tables.length)
   const fulfillment = record.selectedTable
     ? 'dine_in'
-    : restaurant.fulfillment_mode === 'pickup_only' ? 'pickup' : fulfillmentChoice
+    : fulfillmentChoice === 'dine_in' && canDineIn
+      ? 'dine_in'
+      : restaurant.fulfillment_mode === 'pickup_only' ? 'pickup' : fulfillmentChoice
   const selectedOrderTable = record.selectedTable
     || record.tables.find((table) => table.id === selectedTableId)
     || null
@@ -441,7 +444,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
                   nextParams.delete('table')
                   setSearchParams(nextParams)
                 }}>{record.branches.map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
-                <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => { setFulfillmentChoice(event.target.value); setSelectedTableId(record.selectedTable?.id || '') }}>{restaurant.fulfillment_mode !== 'pickup_only' && <><option value="delivery">Delivery</option><option value="dine_in">Dine in</option></>}<option value="pickup">Pickup</option></select></label>
+                <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => { setFulfillmentChoice(event.target.value); setSelectedTableId(record.selectedTable?.id || '') }}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}{canDineIn && <option value="dine_in">Dine in</option>}<option value="pickup">Pickup</option></select></label>
                 {fulfillment === 'dine_in' && <label>Dining table{isQrTable ? <input value={`${record.selectedTable.table_number}${record.selectedTable.name ? ` · ${record.selectedTable.name}` : ''}`} readOnly /> : <select required value={selectedTableId} onChange={(event) => setSelectedTableId(event.target.value)}><option value="" disabled>Choose your table</option>{record.tables.map((table) => <option key={table.id} value={table.id}>Table {table.table_number}{table.name ? ` · ${table.name}` : ''} · up to {table.capacity}</option>)}</select>}</label>}
                 {fulfillment === 'delivery' && <label>Delivery address<input name="deliveryAddress" required maxLength="500" autoComplete="street-address" /></label>}
                 <label>Order note (optional)<textarea name="notes" rows="2" maxLength="500" /></label>
