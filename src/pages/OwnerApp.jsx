@@ -754,12 +754,12 @@ function BranchOperations({ request, restaurant }) {
           <div className="dining-table-info"><strong>{table.name || `Table ${table.table_number}`}</strong><small>{table.branch_name} · capacity {table.capacity} · {table.active_orders} active orders</small><label>Table number<input name="tableNumber" required maxLength="20" defaultValue={table.table_number} /></label><label>Name<input name="name" maxLength="50" defaultValue={table.name} /></label><label>Capacity<input name="capacity" type="number" min="1" max="100" defaultValue={table.capacity} required /></label><label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(table.is_active)} /> Active</label><div className="dining-table-actions"><button type="button" className="secondary-button small-button" onClick={() => downloadQr(table)}>Download QR</button><button type="button" className="secondary-button small-button" onClick={() => copyTableLink(table)}>Copy link</button><button className="primary-button small-button" disabled={busy}>Save</button></div></div>
         </form>)}</div>
 
-        <div className="section-heading branch-section-heading"><div><h2>Staff access</h2><p>Give staff a branch-specific PIN and role. Kitchen roles can advance preparation and pickup status.</p></div></div>
+        <div className="section-heading branch-section-heading"><div><h2>Staff access</h2><p>Give staff a branch-specific PIN and role. Waiters can take dine-in orders at their tables; kitchen staff can update preparation status.</p></div></div>
         <form className="branch-create-form staff-create-form" onSubmit={(event) => submit(event, '/api/owner/staff', 'POST', 'Staff account created.')}>
           <label>Full name<input name="name" required maxLength="100" placeholder="Staff member" /></label>
           <label>Phone number<input name="phone" type="tel" required maxLength="40" /></label>
           <label>6–12 digit PIN<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="new-password" /></label>
-          <label>Role<select name="role"><option value="manager">Manager</option><option value="cashier">Cashier</option><option value="kitchen">Kitchen</option></select></label>
+          <label>Role<select name="role"><option value="manager">Manager</option><option value="cashier">Cashier</option><option value="waiter">Waiter</option><option value="kitchen">Kitchen</option></select></label>
           <label>Branch<select name="branchId" required>{data.branches.filter((branch) => branch.is_active).map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
           <button className="primary-button" disabled={busy || staffLimitReached}><Users size={15} /> Add staff</button>
         </form>
@@ -767,11 +767,11 @@ function BranchOperations({ request, restaurant }) {
         <div className="staff-access-list">{data.staff.map((staff) => <form className="staff-access-card" key={staff.id} onSubmit={(event) => updateStaff(event, staff)}>
           <div><strong>{staff.full_name}</strong><small>{staff.phone} · added {displayDate(staff.created_at)}</small></div>
           <label>Branch<select name="branchId" defaultValue={staff.branch_id}>{data.branches.filter((branch) => branch.is_active).map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
-          <label>Role<select name="role" defaultValue={staff.role}><option value="manager">Manager</option><option value="cashier">Cashier</option><option value="kitchen">Kitchen</option></select></label>
+          <label>Role<select name="role" defaultValue={staff.role}><option value="manager">Manager</option><option value="cashier">Cashier</option><option value="waiter">Waiter</option><option value="kitchen">Kitchen</option></select></label>
           <label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(staff.is_active)} /> Active</label>
           <button className="secondary-button small-button" disabled={busy}>Save access</button>
         </form>)}</div>
-        <p className="subtle-copy">Staff sign in at <a href="/staff" target="_blank" rel="noreferrer">/staff</a> using your store slug, their phone number and PIN. Kitchen access can mark food ready; managers can manage the full order flow.</p>
+        <p className="subtle-copy">Staff sign in at <a href="/staff" target="_blank" rel="noreferrer">/staff</a> using your store slug, their phone number and PIN. Waiters can take orders at assigned-branch tables; kitchen staff can mark food ready; managers can manage the full order flow.</p>
       </>}
     </section>
   )

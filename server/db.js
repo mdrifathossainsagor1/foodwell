@@ -126,7 +126,7 @@ db.exec(`
     full_name TEXT NOT NULL,
     phone TEXT NOT NULL,
     pin_hash TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('manager', 'cashier', 'kitchen')),
+    role TEXT NOT NULL CHECK (role IN ('manager', 'cashier', 'kitchen', 'waiter')),
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -397,6 +397,32 @@ addColumnIfMissing('orders', 'estimated_ready_at', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'payment_proof_path', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'requires_prepayment', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('menu_items', 'promotion_label', "TEXT NOT NULL DEFAULT ''")
+const staffTableSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='restaurant_staff'").get()?.sql || ''
+if (!staffTableSchema.includes("'waiter'")) {
+  db.transaction(() => {
+    db.exec(`ALTER TABLE restaurant_staff RENAME TO restaurant_staff_legacy;
+      CREATE TABLE restaurant_staff (
+        id TEXT PRIMARY KEY,
+        restaurant_id TEXT NOT NULL,
+        branch_id TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        pin_hash TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('manager', 'cashier', 'kitchen', 'waiter')),
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (restaurant_id, phone),
+        FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE,
+        FOREIGN KEY (branch_id) REFERENCES restaurant_branches(id) ON DELETE CASCADE
+      );
+      INSERT INTO restaurant_staff
+        (id,restaurant_id,branch_id,full_name,phone,pin_hash,role,is_active,created_at,updated_at)
+      SELECT id,restaurant_id,branch_id,full_name,phone,pin_hash,role,is_active,created_at,updated_at
+      FROM restaurant_staff_legacy;
+      DROP TABLE restaurant_staff_legacy;`)
+  })()
+}
 db.exec(`CREATE TABLE IF NOT EXISTS store_reviews (
   id TEXT PRIMARY KEY,
   restaurant_id TEXT NOT NULL,

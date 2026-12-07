@@ -804,7 +804,7 @@ async function ensureStoreCustomer(req, restaurant, input) {
   return { id: customer.id, full_name: customer.full_name, phone: customer.phone }
 }
 
-function createOrder(restaurant, input, source, customerId = null) {
+function createOrder(restaurant, input, source, customerId = null, orderOptions = {}) {
   const name = cleanText(input.customerName || (source === 'pos' ? 'Walk-in customer' : ''), 'Customer name', 100, { required: true })
   const phone = cleanText(input.customerPhone || '', 'Phone number', 40, { required: source === 'store' })
   const fulfillment = input.fulfillmentType
@@ -847,7 +847,7 @@ function createOrder(restaurant, input, source, customerId = null) {
     throw httpError(400, 'Choose an active store payment method.')
   }
   const paymentMethod = source === 'pos'
-    ? cleanText(input.paymentMethod || '', 'Payment method', 30, { required: true })
+    ? cleanText(input.paymentMethod || '', 'Payment method', 30, { required: orderOptions.requirePaymentMethod ?? true })
     : storePaymentMethod?.name || ''
   const paymentReference = source === 'store' && restaurant.prepayment_required
     ? cleanText(input.paymentReference, 'Payment transaction reference', 100, { required: true })
@@ -859,7 +859,7 @@ function createOrder(restaurant, input, source, customerId = null) {
   const paymentProofPath = source === 'store' && restaurant.prepayment_required ? input.paymentProofPath || '' : ''
   const requiresPrepayment = source === 'store' && restaurant.prepayment_required ? 1 : 0
   const status = 'pending'
-  const paymentStatus = source === 'pos' ? 'paid' : 'unpaid'
+  const paymentStatus = orderOptions.paymentStatus || (source === 'pos' ? 'paid' : 'unpaid')
   const created = new Date()
   const createdAt = created.toISOString()
   const orderDay = getDhakaDate(created)
@@ -1120,11 +1120,31 @@ app.get('/api/staff/orders', authenticateStaff, (req, res) => {
   res.json({ orders: getOrderList(req.staff.restaurant_id, req.staff.branch_id) })
 })
 
+app.get('/api/staff/service-data', authenticateStaff, (req, res) => {
+  if (req.staff.role !== 'waiter') throw httpError(403, 'Waiter access is required to load table service data.')
+  const restaurant = getRestaurant(req.staff.restaurant_id)
+  const tables = db.prepare(`SELECT id,table_number,name,capacity FROM dining_tables
+    WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`)
+    .all(req.staff.restaurant_id, req.staff.branch_id)
+  const menuItems = db.prepare(`SELECT id,name,category,price FROM menu_items
+    WHERE restaurant_id=? AND is_available=1 ORDER BY category,name`)
+    .all(req.staff.restaurant_id)
+  res.json({ tables, menuItems, taxRate: Number(restaurant.tax_rate) || 0 })
+})
+
 app.post('/api/staff/orders', authenticateStaff, (req, res) => {
-  if (!['manager', 'cashier'].includes(req.staff.role)) throw httpError(403, 'This staff role cannot create counter orders.')
+  let orderOptions
+  if (req.staff.role === 'waiter') {
+    if (req.body.fulfillmentType !== 'dine_in' || !req.body.tableId) {
+      throw httpError(400, 'Waiters can only create dine-in orders for an active table.')
+    }
+    orderOptions = { paymentStatus: 'unpaid', requirePaymentMethod: false }
+  } else if (!['manager', 'cashier'].includes(req.staff.role)) {
+    throw httpError(403, 'This staff role cannot create counter orders.')
+  }
   const restaurant = getRestaurant(req.staff.restaurant_id)
   if (!isSubscriptionActive(restaurant)) throw httpError(403, 'An active subscription is required to create orders.')
-  const order = createOrder(restaurant, { ...req.body, branchId: req.staff.branch_id }, 'pos')
+  const order = createOrder(restaurant, { ...req.body, branchId: req.staff.branch_id }, 'pos', null, orderOptions)
   res.status(201).json({ order })
 })
 
@@ -1293,7 +1313,7 @@ app.post('/api/owner/staff', authenticate, requireOwner, async (req, res) => {
   const pin = cleanText(req.body.pin, 'Staff PIN', 12, { required: true })
   if (!/^\d{6,12}$/.test(pin)) throw httpError(400, 'Staff PIN must contain 6 to 12 digits.')
   const role = cleanText(req.body.role, 'Staff role', 20, { required: true })
-  if (!['manager', 'cashier', 'kitchen'].includes(role)) throw httpError(400, 'Choose a valid staff role.')
+  if (!['manager', 'cashier', 'kitchen', 'waiter'].includes(role)) throw httpError(400, 'Choose a valid staff role.')
   const branch = db.prepare('SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1')
     .get(req.body.branchId, req.restaurantId)
   if (!branch) throw httpError(400, 'Choose an active branch for this staff member.')
@@ -1320,7 +1340,7 @@ app.patch('/api/owner/staff/:id', authenticate, requireOwner, (req, res) => {
     .get(req.body.branchId || staff.branch_id, req.restaurantId)
   if (!branch) throw httpError(400, 'Choose an active branch for this staff member.')
   const role = cleanText(req.body.role || staff.role, 'Staff role', 20, { required: true })
-  if (!['manager', 'cashier', 'kitchen'].includes(role)) throw httpError(400, 'Choose a valid staff role.')
+  if (!['manager', 'cashier', 'kitchen', 'waiter'].includes(role)) throw httpError(400, 'Choose a valid staff role.')
   const isActive = req.body.isActive === false || req.body.isActive === 'false' ? 0 : 1
   if (!staff.is_active && isActive) {
     const restaurant = getRestaurant(req.restaurantId)

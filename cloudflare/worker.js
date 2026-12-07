@@ -601,7 +601,7 @@ async function validateOrderItems(env, restaurantId, requestedItems) {
   return items
 }
 
-async function createOrder(env, restaurant, input, source, customerId = null) {
+async function createOrder(env, restaurant, input, source, customerId = null, orderOptions = {}) {
   const name = cleanText(input.customerName || (source === 'pos' ? 'Walk-in customer' : ''), 'Customer name', 100, { required: true })
   const phone = source === 'store' ? normalizePhone(input.customerPhone) : cleanText(input.customerPhone || '', 'Phone number', 40)
   const fulfillment = input.fulfillmentType
@@ -635,7 +635,7 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
     restaurant.id, cleanText(input.paymentMethodId, 'Payment method', 80, { required: true }))
     : null
   if (source === 'store' && restaurant.prepayment_required && !storePaymentMethod) fail(400, 'Choose an active store payment method.')
-  const paymentMethod = source === 'pos' ? cleanText(input.paymentMethod || '', 'Payment method', 30, { required: true })
+  const paymentMethod = source === 'pos' ? cleanText(input.paymentMethod || '', 'Payment method', 30, { required: orderOptions.requirePaymentMethod ?? true })
     : storePaymentMethod?.name || ''
   const paymentReference = source === 'store' && restaurant.prepayment_required
     ? cleanText(input.paymentReference, 'Payment transaction reference', 100, { required: true }) : ''
@@ -679,7 +679,7 @@ async function createOrder(env, restaurant, input, source, customerId = null) {
         WHERE usage.restaurant_id=? AND usage.usage_day=? AND usage.reservation_id=?)
   `).bind(
     orderId, restaurant.id, source, name, phone, customerId, branch.id, table?.id || null, address, fulfillment, notes,
-    'pending', source === 'pos' ? 'paid' : 'unpaid',
+    'pending', orderOptions.paymentStatus || (source === 'pos' ? 'paid' : 'unpaid'),
     paymentMethod, paymentReference, preparationTimeMinutes, '', proofPath, paymentSenderNumber, paymentReceiverNumber,
     requiresPrepayment,
     day, subtotal, tax, total, createdAt, day, restaurant.id, restaurant.id, usageDay, orderId,
@@ -1000,12 +1000,33 @@ async function handleApi(request, env, ctx) {
     const staff = await authorizeStaff(env, ctx.session)
     return json({ orders: await getOrderList(env, staff.restaurant_id, staff.branch_id) })
   }
+  if (path === '/api/staff/service-data' && method === 'GET') {
+    const staff = await authorizeStaff(env, ctx.session)
+    if (staff.role !== 'waiter') fail(403, 'Waiter access is required to load table service data.')
+    const [restaurant, tables, menuItems] = await Promise.all([
+      getRestaurant(env, staff.restaurant_id),
+      dbAll(env, `SELECT id,table_number,name,capacity FROM dining_tables
+        WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`,
+      staff.restaurant_id, staff.branch_id),
+      dbAll(env, `SELECT id,name,category,price FROM menu_items
+        WHERE restaurant_id=? AND is_available=1 ORDER BY category,name`, staff.restaurant_id),
+    ])
+    return json({ tables, menuItems, taxRate: Number(restaurant.tax_rate) || 0 })
+  }
   if (path === '/api/staff/orders' && method === 'POST') {
     const staff = await authorizeStaff(env, ctx.session)
-    if (!['manager', 'cashier'].includes(staff.role)) fail(403, 'This staff role cannot create counter orders.')
+    let orderOptions
+    if (staff.role === 'waiter') {
+      if (input.fulfillmentType !== 'dine_in' || !input.tableId) {
+        fail(400, 'Waiters can only create dine-in orders for an active table.')
+      }
+      orderOptions = { paymentStatus: 'unpaid', requirePaymentMethod: false }
+    } else if (!['manager', 'cashier'].includes(staff.role)) {
+      fail(403, 'This staff role cannot create counter orders.')
+    }
     const restaurant = await getRestaurant(env, staff.restaurant_id)
     if (!restaurant.is_active || restaurant.subscription_status !== 'active') fail(403, 'An active subscription is required to create orders.')
-    const order = await createOrder(env, restaurant, { ...input, branchId: staff.branch_id }, 'pos')
+    const order = await createOrder(env, restaurant, { ...input, branchId: staff.branch_id }, 'pos', null, orderOptions)
     return json({ order }, 201)
   }
   const staffOrderRoute = route('/api/staff/orders/:id')
@@ -1168,7 +1189,7 @@ async function handleApi(request, env, ctx) {
     const pin = cleanText(input.pin, 'Staff PIN', 12, { required: true })
     if (!/^\d{6,12}$/.test(pin)) fail(400, 'Staff PIN must contain 6 to 12 digits.')
     const role = cleanText(input.role, 'Staff role', 20, { required: true })
-    if (!['manager','cashier','kitchen'].includes(role)) fail(400, 'Choose a valid staff role.')
+    if (!['manager','cashier','kitchen','waiter'].includes(role)) fail(400, 'Choose a valid staff role.')
     const branch = await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1',
       input.branchId, user.restaurant_id)
     if (!branch) fail(400, 'Choose an active branch for this staff member.')
@@ -1194,7 +1215,7 @@ async function handleApi(request, env, ctx) {
       input.branchId || staff.branch_id, user.restaurant_id)
     if (!branch) fail(400, 'Choose an active branch for this staff member.')
     const role = cleanText(input.role || staff.role, 'Staff role', 20, { required: true })
-    if (!['manager','cashier','kitchen'].includes(role)) fail(400, 'Choose a valid staff role.')
+    if (!['manager','cashier','kitchen','waiter'].includes(role)) fail(400, 'Choose a valid staff role.')
     const isActive = input.isActive === false || input.isActive === 'false' ? 0 : 1
     if (!staff.is_active && isActive) {
       const restaurant = await getRestaurant(env, user.restaurant_id)
