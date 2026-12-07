@@ -1009,3 +1009,70 @@ a { color: inherit; }
   .platform-rating-list article>span { margin-left: auto; }
   .private-review-list article header { flex-direction: column; }
 }
+
+@media (max-width:650px) {
+  .workspace-main { width: 100%; min-width: 0; overflow-x: clip; }
+  .workspace-header { padding-right: 58px; gap: 8px; }
+  .owner-page { padding: 15px 11px 28px; }
+  .section-heading { gap: 8px; }
+  .section-heading h2 { font-size: 14px; line-height: 1.35; }
+  .section-heading p { font-size: 9px; }
+  .stat-card strong,.traffic-stat strong { font-size: 17px; }
+  .branch-summary-grid strong { font-size: 18px; }
+  .report-filters { grid-template-columns: 1fr; }
+  .report-filters>div,.report-filters .primary-button { grid-column: auto; }
+  .subscription-summary { align-items: flex-start; gap: 7px 10px; }
+  .workspace-nav button { flex-basis: 52px; }
+  .store-header { padding-right: 58px; }
+  .store-menu-heading h2 { font-size: 19px; }
+  .pos-serial-highlight strong { font-size: 28px; }
+  .staff-login-card { padding: 22px 18px; }
+  .staff-login-card h1 { font-size: 22px; }
+}
+
+@media (max-width:420px) {
+  .workspace-header { min-height: 60px; padding-left: 11px; }
+  .workspace-header h1 { font-size: 15px; }
+  .owner-page { padding-inline: 9px; }
+  .section-heading h2 { font-size: 13px; }
+  .section-heading p { font-size: 8px; }
+  .stats-grid { gap: 7px; }
+  .stat-card { min-height: 88px; padding: 9px; }
+  .stat-card span { font-size: 9px; }
+  .stat-card strong,.traffic-stat strong { font-size: 15px; }
+  .admin-restaurant-details,.referral-store-card { grid-template-columns: 1fr; }
+  .branch-summary-grid { gap: 7px; }
+  .branch-summary-grid article { padding: 10px; }
+  .branch-summary-grid strong { font-size: 16px; }
+  .branch-edit-fields,.staff-access-card { grid-template-columns: minmax(0,1fr); }
+  .staff-access-card>div { grid-column: auto; }
+  .dining-table-card { grid-template-columns: 72px minmax(0,1fr); gap: 8px; padding: 9px; }
+  .dining-table-actions button { flex: 1 1 auto; }
+  .customer-card-stats { gap: 6px 10px; }
+  .subscription-review-details { grid-template-columns: minmax(0,1fr); }
+  .workspace-nav button { min-width: 47px; flex-basis: 49px; }
+  .workspace-nav button span { font-size: 7px; }
+  .language-menu { top: 8px; right: 8px; }
+  .language-menu-trigger { width: 34px; height: 34px; }
+  .store-header { padding: 9px 48px 9px 10px; }
+  .store-brand { flex-basis: 100%; }
+}
+
+@media (max-width:420px) {
+  .marketing-nav { min-height: 62px; }
+  .marketing-hero { padding: 45px 15px 55px; }
+  .marketing-hero h1 { font-size: clamp(27px,8.5vw,33px); line-height: 1.1; letter-spacing: -1px; }
+  .marketing-hero-copy>p { font-size: 11px; line-height: 1.65; }
+  .marketing-hero-actions { margin-top: 21px; gap: 12px; }
+  .marketing-dashboard-art { min-height: 275px; }
+  .marketing-audience,.marketing-plan-strip { padding: 45px 15px; }
+  .marketing-audience h2,.marketing-section-heading h2,.marketing-calculator h2,.marketing-plan-strip h2,.marketing-final-cta h2 { font-size: clamp(22px,6.5vw,27px); line-height: 1.2; letter-spacing: -.5px; }
+  .marketing-feature-section { padding: 46px 15px; }
+  .marketing-benefits { margin-top: 23px; }
+  .marketing-calculator { padding: 46px 15px; }
+  .marketing-calculator-card { padding: 14px; }
+  .marketing-final-cta { margin-inline: 10px; padding: 20px 16px; }
+  .marketing-final-cta h2 { font-size: 22px; }
+  .store-intro { min-height: 0; padding: 25px 14px; }
+  .store-intro-content h2 { font-size: 24px; letter-spacing: -.4px; }
+}

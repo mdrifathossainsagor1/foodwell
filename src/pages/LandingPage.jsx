@@ -173,15 +173,34 @@ const css = `
 @media (max-width: 600px) {
   .fw-login { display: none; }
   .fw-brand { font-size: 1.15rem; }
+  .fw h1 { font-size: clamp(1.75rem, 8vw, 2.2rem); line-height: 1.08; }
+  .fw h2 { font-size: clamp(1.6rem, 6.5vw, 2rem); }
+  .fw h3 { font-size: 1rem; }
   .fw .fw-btn-sm { padding: 0 13px; font-size: .78rem; }
   .fw-hero { padding-top: 56px; }
   .fw-hero-actions .fw-btn { width: 100%; }
   .fw-section { padding: 72px 0; }
   .fw-grid-4, .fw-results { grid-template-columns: 1fr; }
-  .fw-calc-card { padding: 22px; }
+  .fw-calc-card { gap: 17px; padding: 20px; border-radius: 20px; }
+  .fw-results strong { font-size: 1.8rem; }
+  .fw-plan { gap: 17px; padding: 23px; border-radius: 18px; }
+  .fw-price { font-size: 2rem; }
   .fw-float { position: static; margin-top: 14px; }
   .fw-cta-wrap { padding: 56px 0; }
-  .fw-cta { padding: 32px 24px; }
+  .fw-cta { gap: 20px; padding: 28px 20px; border-radius: 20px; }
+  .fw-footer { gap: 12px; padding: 22px 0 30px; font-size: .75rem; }
+  .fw-footer div { gap: 14px; }
+}
+@media (max-width: 380px) {
+  .fw-wrap { width: min(100% - 28px, 1160px); }
+  .fw-nav-inner { height: 64px; }
+  .fw-brand { font-size: 1rem; }
+  .fw-brand > :first-child { width: 29px; height: 29px; }
+  .fw-nav-actions { gap: 8px; }
+  .fw .fw-btn-sm { padding: 0 10px; font-size: .72rem; }
+  .fw-calc-card { padding: 16px; }
+  .fw-row { align-items: flex-start; gap: 8px; font-size: .78rem; }
+  .fw-row strong { font-size: 1.45rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   html:has(.fw) { scroll-behavior: smooth; }
