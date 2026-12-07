@@ -1147,8 +1147,8 @@ async function handleApi(request, env, ctx) {
     try {
       const id = crypto.randomUUID()
       await dbRun(env, `INSERT INTO dining_tables
-        (id,restaurant_id,branch_id,table_number,name,capacity,qr_token,created_at)
-        VALUES (?,?,?,?,?,?,?,?)`, id, user.restaurant_id, branch.id, tableNumber, name, capacity, crypto.randomUUID(), new Date().toISOString())
+        (id,restaurant_id,branch_id,table_number,name,capacity,qr_token,is_active,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, branch.id, tableNumber, name, capacity, crypto.randomUUID(), 1, new Date().toISOString())
       return json({ table: await dbFirst(env, 'SELECT * FROM dining_tables WHERE id=?', id) }, 201)
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'That table number already exists at this branch.')

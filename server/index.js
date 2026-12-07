@@ -1272,8 +1272,8 @@ app.post('/api/owner/branches/:branchId/tables', authenticate, requireOwner, (re
   const qrToken = crypto.randomUUID()
   try {
     db.prepare(`INSERT INTO dining_tables
-      (id,restaurant_id,branch_id,table_number,name,capacity,qr_token,created_at)
-      VALUES (?,?,?,?,?,?,?,?)`).run(id, req.restaurantId, branch.id, tableNumber, name, capacity, qrToken, new Date().toISOString())
+      (id,restaurant_id,branch_id,table_number,name,capacity,qr_token,is_active,created_at)
+      VALUES (?,?,?,?,?,?,?,?,?)`).run(id, req.restaurantId, branch.id, tableNumber, name, capacity, qrToken, 1, new Date().toISOString())
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That table number already exists at this branch.')
     throw error
