@@ -351,6 +351,8 @@ function getRestaurant(restaurantId) {
   const restaurant = db.prepare(`
     SELECT r.*, p.name AS plan_name, p.monthly_price, p.currency,
       COALESCE(p.max_products, 0) AS plan_max_products,
+      COALESCE(p.max_branches, 0) AS plan_max_branches,
+      COALESCE(p.max_staff, 0) AS plan_max_staff,
       COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
       COALESCE(p.daily_order_limit, 0) AS plan_daily_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id
@@ -553,7 +555,18 @@ function getBranchManagementData(restaurantId) {
   const staff = db.prepare(`SELECT s.id,s.branch_id,s.full_name,s.phone,s.role,s.is_active,s.created_at,b.name AS branch_name
     FROM restaurant_staff s JOIN restaurant_branches b ON b.id=s.branch_id
     WHERE s.restaurant_id=? ORDER BY s.created_at DESC`).all(restaurantId)
-  return { branches, tables, staff }
+  const restaurant = getRestaurant(restaurantId)
+  return {
+    branches,
+    tables,
+    staff,
+    quotas: {
+      maxBranches: restaurant.plan_max_branches || 0,
+      maxStaff: restaurant.plan_max_staff || 0,
+      activeBranches: branches.filter((branch) => branch.is_active).length,
+      activeStaff: staff.filter((member) => member.is_active).length,
+    },
+  }
 }
 
 function getReportRange(query) {
@@ -946,7 +959,7 @@ function createOrder(restaurant, input, source, customerId = null) {
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }))
 app.get('/api/public/plans', (_req, res) => {
-  const plans = db.prepare(`SELECT id,name,description,monthly_price,max_products,daily_order_limit
+  const plans = db.prepare(`SELECT id,name,description,monthly_price,max_products,max_branches,max_staff,daily_order_limit
     FROM plans WHERE is_active=1 ORDER BY monthly_price,name`).all()
   res.json({ plans })
 })
@@ -1173,6 +1186,12 @@ app.get('/api/owner/branches', authenticate, requireOwner, (req, res) => {
 })
 
 app.post('/api/owner/branches', authenticate, requireOwner, (req, res) => {
+  const restaurant = getRestaurant(req.restaurantId)
+  const activeBranches = db.prepare('SELECT COUNT(*) AS count FROM restaurant_branches WHERE restaurant_id=? AND is_active=1')
+    .get(req.restaurantId).count
+  if (restaurant.plan_max_branches > 0 && activeBranches >= restaurant.plan_max_branches) {
+    throw httpError(403, `Your subscription plan allows up to ${restaurant.plan_max_branches} active branches. Contact the platform administrator to change your plan.`)
+  }
   const name = cleanText(req.body.name, 'Branch name', 80, { required: true })
   const codeInput = cleanText(req.body.code, 'Branch code', 32, { required: true }).toLowerCase()
   const code = createSlug(codeInput)
@@ -1202,6 +1221,14 @@ app.patch('/api/owner/branches/:id', authenticate, requireOwner, (req, res) => {
   }
   const isActive = req.body.isActive === undefined || [true, 1, 'true'].includes(req.body.isActive) ? 1 : 0
   if (branch.is_primary && !isActive) throw httpError(409, 'The main branch must remain active.')
+  if (!branch.is_active && isActive) {
+    const restaurant = getRestaurant(req.restaurantId)
+    const activeBranches = db.prepare('SELECT COUNT(*) AS count FROM restaurant_branches WHERE restaurant_id=? AND is_active=1')
+      .get(req.restaurantId).count
+    if (restaurant.plan_max_branches > 0 && activeBranches >= restaurant.plan_max_branches) {
+      throw httpError(403, `Your subscription plan allows up to ${restaurant.plan_max_branches} active branches. Contact the platform administrator to change your plan.`)
+    }
+  }
   db.prepare('UPDATE restaurant_branches SET name=?,address=?,phone=?,is_active=? WHERE id=? AND restaurant_id=?')
     .run(name, address, phone, isActive, branch.id, req.restaurantId)
   res.json({ branch: db.prepare('SELECT * FROM restaurant_branches WHERE id=?').get(branch.id) })
@@ -1255,6 +1282,12 @@ app.get('/api/owner/staff', authenticate, requireOwner, (req, res) => {
 })
 
 app.post('/api/owner/staff', authenticate, requireOwner, async (req, res) => {
+  const restaurant = getRestaurant(req.restaurantId)
+  const activeStaff = db.prepare('SELECT COUNT(*) AS count FROM restaurant_staff WHERE restaurant_id=? AND is_active=1')
+    .get(req.restaurantId).count
+  if (restaurant.plan_max_staff > 0 && activeStaff >= restaurant.plan_max_staff) {
+    throw httpError(403, `Your subscription plan allows up to ${restaurant.plan_max_staff} active staff members. Contact the platform administrator to change your plan.`)
+  }
   const name = cleanText(req.body.name, 'Staff name', 100, { required: true })
   const phone = normalizePhone(req.body.phone)
   const pin = cleanText(req.body.pin, 'Staff PIN', 12, { required: true })
@@ -1289,6 +1322,14 @@ app.patch('/api/owner/staff/:id', authenticate, requireOwner, (req, res) => {
   const role = cleanText(req.body.role || staff.role, 'Staff role', 20, { required: true })
   if (!['manager', 'cashier', 'kitchen'].includes(role)) throw httpError(400, 'Choose a valid staff role.')
   const isActive = req.body.isActive === false || req.body.isActive === 'false' ? 0 : 1
+  if (!staff.is_active && isActive) {
+    const restaurant = getRestaurant(req.restaurantId)
+    const activeStaff = db.prepare('SELECT COUNT(*) AS count FROM restaurant_staff WHERE restaurant_id=? AND is_active=1')
+      .get(req.restaurantId).count
+    if (restaurant.plan_max_staff > 0 && activeStaff >= restaurant.plan_max_staff) {
+      throw httpError(403, `Your subscription plan allows up to ${restaurant.plan_max_staff} active staff members. Contact the platform administrator to change your plan.`)
+    }
+  }
   db.prepare('UPDATE restaurant_staff SET branch_id=?,role=?,is_active=?,updated_at=? WHERE id=? AND restaurant_id=?')
     .run(branch.id, role, isActive, new Date().toISOString(), staff.id, req.restaurantId)
   res.json({ staff: db.prepare(`SELECT id,branch_id,full_name,phone,role,is_active,created_at
@@ -1348,7 +1389,7 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
 
 app.get('/api/owner/plans', authenticate, requireOwner, (req, res) => {
   const plans = db.prepare(`
-    SELECT id, name, description, monthly_price, currency, max_products, daily_order_limit
+    SELECT id, name, description, monthly_price, currency, max_products, max_branches, max_staff, daily_order_limit
     FROM plans WHERE is_active = 1 ORDER BY monthly_price ASC, name ASC
   `).all()
   const paymentMethods = db.prepare('SELECT id,name,platform_receive_number FROM mfs_providers WHERE is_active=1 ORDER BY name').all()
@@ -2273,12 +2314,14 @@ app.post('/api/admin/plans', authenticate, requirePlatformAdmin, (req, res) => {
     throw httpError(400, 'Enter a valid monthly price in BDT.')
   }
   const maxProducts = cleanPlanLimit(req.body.maxProducts ?? 0, 'Maximum products')
+  const maxBranches = cleanPlanLimit(req.body.maxBranches ?? 0, 'Maximum branches')
+  const maxStaff = cleanPlanLimit(req.body.maxStaff ?? 0, 'Maximum staff')
   const dailyOrderLimit = cleanPlanLimit(req.body.dailyOrderLimit ?? 0, 'Daily order limit')
   const id = crypto.randomUUID()
   db.prepare(`
-    INSERT INTO plans (id, name, description, monthly_price, trial_days, max_products, daily_view_limit, monthly_order_limit, daily_order_limit, created_at)
-    VALUES (?, ?, ?, ?, 0, ?, 0, 0, ?, ?)
-  `).run(id, name, description, monthlyPrice, maxProducts, dailyOrderLimit, new Date().toISOString())
+    INSERT INTO plans (id, name, description, monthly_price, trial_days, max_products, max_branches, max_staff, daily_view_limit, monthly_order_limit, daily_order_limit, created_at)
+    VALUES (?, ?, ?, ?, 0, ?, ?, ?, 0, 0, ?, ?)
+  `).run(id, name, description, monthlyPrice, maxProducts, maxBranches, maxStaff, dailyOrderLimit, new Date().toISOString())
   res.status(201).json({ plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(id) })
 })
 
@@ -2292,13 +2335,19 @@ app.patch('/api/admin/plans/:id', authenticate, requirePlatformAdmin, (req, res)
   const maxProducts = req.body.maxProducts === undefined
     ? existing.max_products
     : cleanPlanLimit(req.body.maxProducts, 'Maximum products')
+  const maxBranches = req.body.maxBranches === undefined
+    ? existing.max_branches
+    : cleanPlanLimit(req.body.maxBranches, 'Maximum branches')
+  const maxStaff = req.body.maxStaff === undefined
+    ? existing.max_staff
+    : cleanPlanLimit(req.body.maxStaff, 'Maximum staff')
   const dailyOrderLimit = req.body.dailyOrderLimit === undefined
     ? existing.daily_order_limit
     : cleanPlanLimit(req.body.dailyOrderLimit, 'Daily order limit')
   const isActive = req.body.isActive === false ? 0 : 1
   if (existing.id === 'free' && monthlyPrice !== 0) throw httpError(400, 'The Free plan price must remain zero.')
-  db.prepare('UPDATE plans SET name = ?, description = ?, monthly_price = ?, trial_days = 0, max_products = ?, daily_view_limit = 0, daily_order_limit = ?, is_active = ? WHERE id = ?')
-    .run(name, description, monthlyPrice, maxProducts, dailyOrderLimit, isActive, req.params.id)
+  db.prepare('UPDATE plans SET name = ?, description = ?, monthly_price = ?, trial_days = 0, max_products = ?, max_branches = ?, max_staff = ?, daily_view_limit = 0, daily_order_limit = ?, is_active = ? WHERE id = ?')
+    .run(name, description, monthlyPrice, maxProducts, maxBranches, maxStaff, dailyOrderLimit, isActive, req.params.id)
   res.json({ plan: db.prepare('SELECT * FROM plans WHERE id = ?').get(req.params.id) })
 })
 

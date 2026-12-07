@@ -379,6 +379,8 @@ function Plans({ plans, loading, error, selectedPlanId }) {
                 <ul>
                   <li><Check size={15} />{plan.daily_order_limit ? `${count(plan.daily_order_limit)} orders / day` : 'Unlimited daily orders'}</li>
                   <li><Check size={15} />{plan.max_products ? `${count(plan.max_products)} menu items` : 'Unlimited menu items'}</li>
+                  <li><Check size={15} />{plan.max_branches ? `${count(plan.max_branches)} branches` : 'Unlimited branches'}</li>
+                  <li><Check size={15} />{plan.max_staff ? `${count(plan.max_staff)} staff members` : 'Unlimited staff members'}</li>
                 </ul>
                 <a className="fw-btn fw-btn-outline" href="/signup">Choose plan <ArrowRight size={15} /></a>
               </article>

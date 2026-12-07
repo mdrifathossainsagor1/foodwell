@@ -315,6 +315,8 @@ async function getRestaurant(env, restaurantId) {
   const restaurant = await dbFirst(env, `
     SELECT r.*, p.name AS plan_name, p.monthly_price, p.currency,
       COALESCE(p.max_products, 0) AS plan_max_products,
+      COALESCE(p.max_branches, 0) AS plan_max_branches,
+      COALESCE(p.max_staff, 0) AS plan_max_staff,
       COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
       COALESCE(p.daily_order_limit, 0) AS plan_daily_order_limit
     FROM restaurants r LEFT JOIN plans p ON p.id = r.plan_id WHERE r.id = ?
@@ -530,7 +532,18 @@ async function getBranchManagementData(env, restaurantId) {
       FROM restaurant_staff s JOIN restaurant_branches b ON b.id=s.branch_id
       WHERE s.restaurant_id=? ORDER BY s.created_at DESC`, restaurantId),
   ])
-  return { branches, tables, staff }
+  const restaurant = await getRestaurant(env, restaurantId)
+  return {
+    branches,
+    tables,
+    staff,
+    quotas: {
+      maxBranches: restaurant.plan_max_branches || 0,
+      maxStaff: restaurant.plan_max_staff || 0,
+      activeBranches: branches.filter((branch) => branch.is_active).length,
+      activeStaff: staff.filter((member) => member.is_active).length,
+    },
+  }
 }
 
 async function storeCustomer(env, session, restaurantId) {
@@ -837,7 +850,7 @@ async function handleApi(request, env, ctx) {
 
   if (path === '/api/health' && method === 'GET') return json({ ok: true, runtime: 'cloudflare-workers' })
   if (path === '/api/public/plans' && method === 'GET') {
-    return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,daily_order_limit
+    return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,daily_order_limit,max_branches,max_staff
       FROM plans WHERE is_active=1 ORDER BY monthly_price,name`) })
   }
   if (path === '/api/auth/csrf' && method === 'GET') {
@@ -1052,6 +1065,11 @@ async function handleApi(request, env, ctx) {
   }
   if (path === '/api/owner/branches' && method === 'POST') {
     const user = await ensureOwner()
+    const restaurant = await getRestaurant(env, user.restaurant_id)
+    const activeBranches = await dbFirst(env, 'SELECT COUNT(*) AS count FROM restaurant_branches WHERE restaurant_id=? AND is_active=1', user.restaurant_id)
+    if (restaurant.plan_max_branches > 0 && activeBranches.count >= restaurant.plan_max_branches) {
+      fail(403, `Your subscription plan allows up to ${restaurant.plan_max_branches} active branches. Contact the platform administrator to change your plan.`)
+    }
     const name = cleanText(input.name, 'Branch name', 80, { required: true })
     const codeInput = cleanText(input.code, 'Branch code', 32, { required: true }).toLowerCase()
     const code = createSlug(codeInput)
@@ -1079,6 +1097,13 @@ async function handleApi(request, env, ctx) {
     if (input.isActive !== undefined && ![true, false, 0, 1, 'true', 'false'].includes(input.isActive)) fail(400, 'Choose whether this branch is active.')
     const isActive = input.isActive === undefined || [true, 1, 'true'].includes(input.isActive) ? 1 : 0
     if (branch.is_primary && !isActive) fail(409, 'The main branch must remain active.')
+    if (!branch.is_active && isActive) {
+      const restaurant = await getRestaurant(env, user.restaurant_id)
+      const activeBranches = await dbFirst(env, 'SELECT COUNT(*) AS count FROM restaurant_branches WHERE restaurant_id=? AND is_active=1', user.restaurant_id)
+      if (restaurant.plan_max_branches > 0 && activeBranches.count >= restaurant.plan_max_branches) {
+        fail(403, `Your subscription plan allows up to ${restaurant.plan_max_branches} active branches. Contact the platform administrator to change your plan.`)
+      }
+    }
     await dbRun(env, 'UPDATE restaurant_branches SET name=?,address=?,phone=?,is_active=? WHERE id=? AND restaurant_id=?',
       name, address, phone, isActive, branch.id, user.restaurant_id)
     return json({ branch: await dbFirst(env, 'SELECT * FROM restaurant_branches WHERE id=?', branch.id) })
@@ -1133,6 +1158,11 @@ async function handleApi(request, env, ctx) {
   }
   if (path === '/api/owner/staff' && method === 'POST') {
     const user = await ensureOwner()
+    const restaurant = await getRestaurant(env, user.restaurant_id)
+    const activeStaff = await dbFirst(env, 'SELECT COUNT(*) AS count FROM restaurant_staff WHERE restaurant_id=? AND is_active=1', user.restaurant_id)
+    if (restaurant.plan_max_staff > 0 && activeStaff.count >= restaurant.plan_max_staff) {
+      fail(403, `Your subscription plan allows up to ${restaurant.plan_max_staff} active staff members. Contact the platform administrator to change your plan.`)
+    }
     const name = cleanText(input.name, 'Staff name', 100, { required: true })
     const phone = normalizePhone(input.phone)
     const pin = cleanText(input.pin, 'Staff PIN', 12, { required: true })
@@ -1166,6 +1196,13 @@ async function handleApi(request, env, ctx) {
     const role = cleanText(input.role || staff.role, 'Staff role', 20, { required: true })
     if (!['manager','cashier','kitchen'].includes(role)) fail(400, 'Choose a valid staff role.')
     const isActive = input.isActive === false || input.isActive === 'false' ? 0 : 1
+    if (!staff.is_active && isActive) {
+      const restaurant = await getRestaurant(env, user.restaurant_id)
+      const activeStaff = await dbFirst(env, 'SELECT COUNT(*) AS count FROM restaurant_staff WHERE restaurant_id=? AND is_active=1', user.restaurant_id)
+      if (restaurant.plan_max_staff > 0 && activeStaff.count >= restaurant.plan_max_staff) {
+        fail(403, `Your subscription plan allows up to ${restaurant.plan_max_staff} active staff members. Contact the platform administrator to change your plan.`)
+      }
+    }
     await dbRun(env, 'UPDATE restaurant_staff SET branch_id=?,role=?,is_active=?,updated_at=? WHERE id=? AND restaurant_id=?',
       branch.id, role, isActive, new Date().toISOString(), staff.id, user.restaurant_id)
     return json({ staff: await dbFirst(env, `SELECT id,branch_id,full_name,phone,role,is_active,created_at
@@ -1227,7 +1264,7 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/owner/plans' && method === 'GET') {
     const user = await ensureOwner()
     const [plans, paymentMethods, payments, storePaymentMethods] = await Promise.all([
-      dbAll(env, `SELECT id,name,description,monthly_price,currency,trial_days,max_products,daily_view_limit,daily_order_limit
+      dbAll(env, `SELECT id,name,description,monthly_price,currency,trial_days,max_products,max_branches,max_staff,daily_view_limit,daily_order_limit
         FROM plans WHERE is_active=1 ORDER BY monthly_price ASC,name ASC`),
       dbAll(env, `SELECT id,name,platform_receive_number FROM mfs_providers
         WHERE is_active=1 ORDER BY name`),
@@ -1974,10 +2011,12 @@ async function handleApi(request, env, ctx) {
     const monthlyPrice = Number(input.monthlyPrice)
     if (!Number.isSafeInteger(monthlyPrice) || monthlyPrice < 0 || monthlyPrice > 10000000) fail(400, 'Enter a valid monthly price in BDT.')
     const maxProducts = cleanLimit(input.maxProducts ?? 0, 'Maximum products')
+    const maxBranches = cleanLimit(input.maxBranches ?? 0, 'Maximum branches')
+    const maxStaff = cleanLimit(input.maxStaff ?? 0, 'Maximum staff')
     const dailyOrderLimit = cleanLimit(input.dailyOrderLimit ?? 0, 'Daily order limit')
     const id = crypto.randomUUID()
-    await dbRun(env, `INSERT INTO plans (id,name,description,monthly_price,trial_days,max_products,daily_view_limit,monthly_order_limit,daily_order_limit,created_at)
-      VALUES (?,?,?, ?,0,?,0,0,?,?)`, id, name, description, monthlyPrice, maxProducts, dailyOrderLimit, new Date().toISOString())
+    await dbRun(env, `INSERT INTO plans (id,name,description,monthly_price,trial_days,max_products,max_branches,max_staff,daily_view_limit,monthly_order_limit,daily_order_limit,created_at)
+      VALUES (?,?,?, ?,0,?,?,?,0,0,?,?)`, id, name, description, monthlyPrice, maxProducts, maxBranches, maxStaff, dailyOrderLimit, new Date().toISOString())
     return json({ plan: await dbFirst(env, 'SELECT * FROM plans WHERE id=?', id) }, 201)
   }
   const planRoute = route('/api/admin/plans/:id')
@@ -1990,11 +2029,13 @@ async function handleApi(request, env, ctx) {
     const monthlyPrice = Number(input.monthlyPrice)
     if (!Number.isSafeInteger(monthlyPrice) || monthlyPrice < 0 || monthlyPrice > 10000000) fail(400, 'Enter a valid monthly price in BDT.')
     const maxProducts = input.maxProducts === undefined ? existing.max_products : cleanLimit(input.maxProducts, 'Maximum products')
+    const maxBranches = input.maxBranches === undefined ? existing.max_branches : cleanLimit(input.maxBranches, 'Maximum branches')
+    const maxStaff = input.maxStaff === undefined ? existing.max_staff : cleanLimit(input.maxStaff, 'Maximum staff')
     const dailyOrderLimit = input.dailyOrderLimit === undefined ? existing.daily_order_limit : cleanLimit(input.dailyOrderLimit, 'Daily order limit')
     const isActive = input.isActive === false || input.isActive === 'false' ? 0 : 1
     if (existing.id === 'free' && monthlyPrice !== 0) fail(400, 'The Free plan price must remain zero.')
-    await dbRun(env, 'UPDATE plans SET name=?,description=?,monthly_price=?,trial_days=0,max_products=?,daily_view_limit=0,daily_order_limit=?,is_active=? WHERE id=?',
-      name, description, monthlyPrice, maxProducts, dailyOrderLimit, isActive, planRoute.id)
+    await dbRun(env, 'UPDATE plans SET name=?,description=?,monthly_price=?,trial_days=0,max_products=?,max_branches=?,max_staff=?,daily_view_limit=0,daily_order_limit=?,is_active=? WHERE id=?',
+      name, description, monthlyPrice, maxProducts, maxBranches, maxStaff, dailyOrderLimit, isActive, planRoute.id)
     return json({ plan: await dbFirst(env, 'SELECT * FROM plans WHERE id=?', planRoute.id) })
   }
   if (path === '/api/admin/referrals' && method === 'GET') {

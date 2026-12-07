@@ -27,6 +27,8 @@ db.exec(`
     monthly_price INTEGER NOT NULL CHECK (monthly_price >= 0),
     trial_days INTEGER NOT NULL DEFAULT 14 CHECK (trial_days >= 0),
     max_products INTEGER NOT NULL DEFAULT 0 CHECK (max_products >= 0),
+    max_branches INTEGER NOT NULL DEFAULT 0 CHECK (max_branches >= 0),
+    max_staff INTEGER NOT NULL DEFAULT 0 CHECK (max_staff >= 0),
     daily_view_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_view_limit >= 0),
     monthly_order_limit INTEGER NOT NULL DEFAULT 0 CHECK (monthly_order_limit >= 0),
     daily_order_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_order_limit >= 0),
@@ -374,6 +376,8 @@ addColumnIfMissing('restaurants', 'payment_qr_path', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('restaurants', 'promotion_text', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('restaurants', 'trial_started_at', 'TEXT')
 addColumnIfMissing('plans', 'max_products', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('plans', 'max_branches', 'INTEGER NOT NULL DEFAULT 0 CHECK (max_branches >= 0)')
+addColumnIfMissing('plans', 'max_staff', 'INTEGER NOT NULL DEFAULT 0 CHECK (max_staff >= 0)')
 addColumnIfMissing('plans', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('plans', 'monthly_order_limit', 'INTEGER NOT NULL DEFAULT 0')
 const addedDailyOrderLimit = addColumnIfMissing('plans', 'daily_order_limit', 'INTEGER NOT NULL DEFAULT 0 CHECK (daily_order_limit >= 0)')

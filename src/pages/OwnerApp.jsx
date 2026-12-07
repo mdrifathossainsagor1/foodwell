@@ -632,7 +632,7 @@ function OwnerOrders({ orders, onChange, compact = false }) {
 }
 
 function BranchOperations({ request, restaurant }) {
-  const [data, setData] = useState({ branches: [], tables: [], staff: [] })
+  const [data, setData] = useState({ branches: [], tables: [], staff: [], quotas: { maxBranches: 0, maxStaff: 0 } })
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -700,6 +700,8 @@ function BranchOperations({ request, restaurant }) {
   }
 
   const tableUrl = (table) => `${window.location.origin}/store/${restaurant.slug}?table=${encodeURIComponent(table.qr_token)}`
+  const branchLimitReached = data.quotas.maxBranches > 0 && data.quotas.activeBranches >= data.quotas.maxBranches
+  const staffLimitReached = data.quotas.maxStaff > 0 && data.quotas.activeStaff >= data.quotas.maxStaff
   const copyTableLink = async (table) => {
     try {
       await navigator.clipboard.writeText(tableUrl(table))
@@ -715,9 +717,9 @@ function BranchOperations({ request, restaurant }) {
       {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button type="button" onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
       {loading ? <div className="empty-state">Loading branch and team settings…</div> : <>
         <div className="branch-summary-grid">
-          <article><span>Active branches</span><strong>{data.branches.filter((branch) => branch.is_active).length}</strong></article>
+          <article><span>Active branches</span><strong>{data.quotas.activeBranches} / {data.quotas.maxBranches || 'unlimited'}</strong></article>
           <article><span>Active dining tables</span><strong>{data.tables.filter((table) => table.is_active).length}</strong></article>
-          <article><span>Active staff members</span><strong>{data.staff.filter((staff) => staff.is_active).length}</strong></article>
+          <article><span>Active staff members</span><strong>{data.quotas.activeStaff} / {data.quotas.maxStaff || 'unlimited'}</strong></article>
         </div>
         <div className="section-heading"><div><h2>Restaurant branches</h2><p>Sales and order counts are reported separately for each location.</p></div></div>
         <form className="branch-create-form" onSubmit={(event) => submit(event, '/api/owner/branches', 'POST', 'Branch added.')}>
@@ -725,8 +727,9 @@ function BranchOperations({ request, restaurant }) {
           <label>Branch code<input name="code" required maxLength="32" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="dhanmondi" /></label>
           <label>Address<input name="address" maxLength="500" placeholder="Street address" /></label>
           <label>Phone<input name="phone" type="tel" maxLength="40" placeholder="Branch phone" /></label>
-          <button className="primary-button" disabled={busy}><Building2 size={15} /> Add branch</button>
+          <button className="primary-button" disabled={busy || branchLimitReached}><Building2 size={15} /> Add branch</button>
         </form>
+        {branchLimitReached && <p className="subtle-copy">Your current subscription plan has reached its active branch limit. Contact the platform administrator to change your plan.</p>}
         <div className="branch-card-list">{data.branches.map((branch) => <form className="branch-card" key={branch.id} onSubmit={(event) => updateBranch(event, branch)}>
           <div className="branch-card-heading"><div><strong>{branch.name}</strong>{branch.is_primary && <span className="branch-primary-tag">MAIN</span>}</div><span className={`subscription-chip ${branch.is_active ? 'active' : 'expired'}`}>{branch.is_active ? 'active' : 'inactive'}</span></div>
           <div className="branch-card-stats"><span>{branch.orders_today} orders today</span><span>{money(branch.sales_today)} paid sales today</span><span>{branch.active_tables} active tables</span><span>{branch.active_staff} active staff</span></div>
@@ -758,8 +761,9 @@ function BranchOperations({ request, restaurant }) {
           <label>6–12 digit PIN<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="new-password" /></label>
           <label>Role<select name="role"><option value="manager">Manager</option><option value="cashier">Cashier</option><option value="kitchen">Kitchen</option></select></label>
           <label>Branch<select name="branchId" required>{data.branches.filter((branch) => branch.is_active).map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
-          <button className="primary-button" disabled={busy}><Users size={15} /> Add staff</button>
+          <button className="primary-button" disabled={busy || staffLimitReached}><Users size={15} /> Add staff</button>
         </form>
+        {staffLimitReached && <p className="subtle-copy">Your current subscription plan has reached its active staff limit. Contact the platform administrator to change your plan.</p>}
         <div className="staff-access-list">{data.staff.map((staff) => <form className="staff-access-card" key={staff.id} onSubmit={(event) => updateStaff(event, staff)}>
           <div><strong>{staff.full_name}</strong><small>{staff.phone} · added {displayDate(staff.created_at)}</small></div>
           <label>Branch<select name="branchId" defaultValue={staff.branch_id}>{data.branches.filter((branch) => branch.is_active).map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
@@ -887,7 +891,7 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
     : Number(selectedPlan?.monthly_price || 0)
   const paidMonths = selectedMonths === 12 ? 10 : selectedMonths
   const amountDue = monthlyAmount * paidMonths
-  const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.daily_order_limit ? `${Number(plan.daily_order_limit).toLocaleString(getLocale())} orders/day` : 'Unlimited orders'}`
+  const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.max_branches ? `${plan.max_branches} branches` : 'Unlimited branches'} · ${plan.max_staff ? `${plan.max_staff} staff` : 'Unlimited staff'} · ${plan.daily_order_limit ? `${Number(plan.daily_order_limit).toLocaleString(getLocale())} orders/day` : 'Unlimited orders'}`
   return (
     <section className="owner-page">
       <div className="section-heading"><div><h2>Monthly subscription</h2><p>Choose a plan. The platform administrator reviews requests and confirms payments manually.</p></div></div>
