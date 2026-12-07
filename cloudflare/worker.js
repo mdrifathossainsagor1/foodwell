@@ -865,7 +865,10 @@ async function handleApi(request, env, ctx) {
     }
     return json({ csrfToken: ctx.session.csrfToken })
   }
-  if (path.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(method)) assertCsrf(request, ctx.session)
+  const isPublicStorePresence = method === 'POST' && /^\/api\/store\/[^/]+\/presence$/.test(path)
+  if (path.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(method) && !isPublicStorePresence) {
+    assertCsrf(request, ctx.session)
+  }
 
   if (path === '/api/auth/credential' && method === 'GET') {
     const email = url.searchParams.get('email')

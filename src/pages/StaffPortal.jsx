@@ -234,7 +234,7 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
         {error && <div className="notice-banner error" role="alert">{error}</div>}
         {notice && <div className="notice-banner success" role="status">{notice}</div>}
         {staff.role === 'waiter' && <section className="staff-order-composer">
-          <div className="staff-composer-heading"><div><h2>Take a table order</h2><p>Select the table and add the customer’s items.</p></div></div>
+          <div className="staff-composer-heading"><div><h2>Waiter POS · Take a table order</h2><p>Select the table and add the customer’s items.</p></div></div>
           {!serviceData ? <p className="staff-service-loading">Loading tables and menu…</p> : serviceData.tables.length ? (
             <form onSubmit={submitTableOrder}>
               <label>Dining table<select value={selectedTableId} onChange={(event) => setSelectedTableId(event.target.value)} required>

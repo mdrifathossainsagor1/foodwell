@@ -110,7 +110,9 @@ app.use(session({
 
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
 app.use('/api', (req, res, next) => {
-  if (safeMethods.has(req.method)) return next()
+  const isPublicStorePresence = req.method === 'POST'
+    && /^\/api\/store\/[^/]+\/presence(?:\?.*)?$/.test(req.originalUrl)
+  if (safeMethods.has(req.method) || isPublicStorePresence) return next()
   if (!req.session.csrfToken || req.get('x-csrf-token') !== req.session.csrfToken) {
     return res.status(403).json({ error: 'Your session expired. Refresh the page and try again.' })
   }

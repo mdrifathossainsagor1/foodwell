@@ -143,6 +143,7 @@ const orderStatuses = {
   completed: 'Completed',
   cancelled: 'Cancelled',
 }
+const isCustomerSessionExpired = (error) => /\b401\b|sign in/i.test(error?.message || '')
 
 export default function Storefront({ request, language, onChangeLanguage }) {
   const { slug } = useParams()
@@ -191,7 +192,14 @@ export default function Storefront({ request, language, onChangeLanguage }) {
           setCustomerOrders([])
         }
       } catch (error) {
-        if (active) setAccountError(error.message)
+        if (!active) return
+        if (isCustomerSessionExpired(error)) {
+          setCustomer(null)
+          setCustomerOrders([])
+          setAccountError('')
+        } else {
+          setAccountError(error.message)
+        }
       }
     }
     loadCustomer()
@@ -211,7 +219,15 @@ export default function Storefront({ request, language, onChangeLanguage }) {
           setAccountError('')
         }
       } catch (error) {
-        if (active) setAccountError(error.message)
+        if (active) {
+          if (isCustomerSessionExpired(error)) {
+            setCustomer(null)
+            setCustomerOrders([])
+            setAccountError('')
+          } else {
+            setAccountError(error.message)
+          }
+        }
       } finally {
         loading = false
       }
