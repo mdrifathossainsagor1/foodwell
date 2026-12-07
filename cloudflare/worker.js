@@ -917,6 +917,9 @@ async function handleApi(request, env, ctx) {
   if (method === 'POST' && /^\/api\/store\/[^/]+\/presence$/.test(path)) {
     await enforceRateLimit(request, env, 'presence', 300, 60 * 1000, 'Live visitor updates are temporarily limited. Try again shortly.')
   }
+  if (method === 'GET' && /^\/api\/store\/[^/]+\/seats$/.test(path)) {
+    await enforceRateLimit(request, env, 'seatAvailability', 300, 60 * 1000, 'Seat availability is being requested too often. Try again shortly.')
+  }
   const body = ['GET', 'HEAD'].includes(method) ? {} : await readBody(request)
   const input = Object.fromEntries(Object.entries(body).map(([key, value]) => [
     key,
@@ -1133,13 +1136,20 @@ async function handleApi(request, env, ctx) {
         ? { pending: ['confirmed', 'cancelled'], confirmed: ['preparing', 'cancelled'], preparing: ['ready', 'cancelled'], ready: ['completed', 'cancelled'] }
         : {}
     if (!roleStatuses[order.status]?.includes(nextStatus)) fail(403, 'This staff role cannot make that order status change.')
+    if (nextStatus === 'completed' && order.source === 'store' && order.requires_prepayment && order.payment_status !== 'paid') {
+      fail(409, 'Verify the customer payment before completing this order.')
+    }
     const estimatedReadyAt = nextStatus === 'preparing'
       ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60000).toISOString()
       : order.estimated_ready_at
+    const paymentStatus = nextStatus === 'completed' ? 'paid' : order.payment_status
+    const paymentMethod = nextStatus === 'completed'
+      ? order.payment_status === 'paid' && order.payment_method ? order.payment_method : 'Cash'
+      : order.payment_method
     try {
       await env.DB.batch([
-        env.DB.prepare('UPDATE orders SET status=?,estimated_ready_at=? WHERE id=? AND restaurant_id=? AND branch_id=?')
-          .bind(nextStatus, estimatedReadyAt, order.id, staff.restaurant_id, staff.branch_id),
+        env.DB.prepare('UPDATE orders SET status=?,estimated_ready_at=?,payment_status=?,payment_method=? WHERE id=? AND restaurant_id=? AND branch_id=?')
+          .bind(nextStatus, estimatedReadyAt, paymentStatus, paymentMethod, order.id, staff.restaurant_id, staff.branch_id),
         env.DB.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
           .bind(['completed', 'cancelled'].includes(nextStatus) ? 0 : 1, order.id),
       ])
@@ -1645,9 +1655,18 @@ async function handleApi(request, env, ctx) {
     if (!order) fail(404, 'Order not found.')
     const status = cleanText(input.status, 'Order status', 20, { required: true })
     if (!['pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'].includes(status)) fail(400, 'Choose a valid order status.')
-    const paymentStatus = input.paymentStatus === undefined ? order.payment_status : cleanText(input.paymentStatus, 'Payment status', 20)
-    if (!['unpaid', 'paid', 'refunded'].includes(paymentStatus)) fail(400, 'Choose a valid payment status.')
-    const paymentMethod = input.paymentMethod === undefined ? order.payment_method : cleanText(input.paymentMethod, 'Payment method', 30)
+    const requestedPaymentStatus = input.paymentStatus === undefined ? order.payment_status : cleanText(input.paymentStatus, 'Payment status', 20)
+    if (!['unpaid', 'paid', 'refunded'].includes(requestedPaymentStatus)) fail(400, 'Choose a valid payment status.')
+    const requestedPaymentMethod = input.paymentMethod === undefined ? order.payment_method : cleanText(input.paymentMethod, 'Payment method', 30)
+    const autoCashCompletion = status === 'completed' && !order.requires_prepayment && order.payment_status !== 'paid'
+    const paymentStatus = autoCashCompletion || status === 'completed' && order.payment_status === 'paid'
+      ? 'paid'
+      : requestedPaymentStatus
+    const paymentMethod = autoCashCompletion
+      ? 'Cash'
+      : status === 'completed' && order.payment_status === 'paid'
+        ? order.payment_method || 'Cash'
+        : requestedPaymentMethod
     if (paymentStatus === 'paid' && !paymentMethod) fail(400, 'Choose how the payment was received.')
     if (order.source === 'store' && order.requires_prepayment && paymentStatus !== 'paid' && !['pending', 'cancelled'].includes(status)) {
       fail(409, 'Verify the customer payment before confirming or preparing this order.')
@@ -1672,6 +1691,18 @@ async function handleApi(request, env, ctx) {
     return json({ order: await dbFirst(env, 'SELECT * FROM orders WHERE id=? AND restaurant_id=?', ownerOrderRoute.id, user.restaurant_id) })
   }
 
+  const storeSeatsRoute = route('/api/store/:slug/seats')
+  if (storeSeatsRoute && method === 'GET') {
+    const restaurant = await findAvailableStore(env, storeSeatsRoute.slug)
+    if (!restaurant) fail(404, 'This restaurant store is not available.')
+    const branchId = cleanText(url.searchParams.get('branch') || '', 'Branch', 80, { required: true })
+    const branch = await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1',
+      branchId, restaurant.id)
+    if (!branch) fail(404, 'Choose an active restaurant branch.')
+    const tables = await dbAll(env, `SELECT id,branch_id,table_number,name,capacity FROM dining_tables
+      WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`, restaurant.id, branch.id)
+    return json({ tables: await addTableSeatAvailability(env, restaurant.id, tables) })
+  }
   const storeRoute = route('/api/store/:slug')
   if (storeRoute && method === 'GET') {
     const restaurant = await findAvailableStore(env, storeRoute.slug)

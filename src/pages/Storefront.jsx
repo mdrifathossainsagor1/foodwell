@@ -171,6 +171,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const [accountMode, setAccountMode] = useState('login')
   const [accountError, setAccountError] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
+  const [seatAvailabilityError, setSeatAvailabilityError] = useState('')
 
   useEffect(() => {
     let active = true
@@ -184,6 +185,47 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const isCurrentStoreContext = loadResult.slug === slug && loadResult.context === storeContext
   const record = isCurrentStoreContext ? loadResult.record : null
   const storeError = isCurrentStoreContext ? loadResult.error : ''
+  const selectedBranchId = record?.selectedBranch?.id
+  const qrTableId = record?.selectedTable?.id
+  const hasRecord = Boolean(record)
+  useEffect(() => {
+    if (!hasRecord || !selectedBranchId) return undefined
+    let active = true
+    const refreshSeats = async () => {
+      if (document.visibilityState === 'hidden') return
+      try {
+        const result = await request(`/api/store/${encodeURIComponent(slug)}/seats?branch=${encodeURIComponent(selectedBranchId)}`)
+        if (!active) return
+        setSeatAvailabilityError('')
+        const currentTableId = qrTableId || selectedTableId
+        const reservedSeats = new Set(result.tables.find((table) => table.id === currentTableId)?.reserved_seats || [])
+        setSelectedSeatNumbers((current) => {
+          const availableSelections = current.filter((seatNumber) => !reservedSeats.has(seatNumber))
+          return availableSelections.length === current.length ? current : availableSelections
+        })
+        setLoadResult((current) => {
+          if (current.slug !== slug || current.context !== storeContext || !current.record) return current
+          const currentTableId = current.record.selectedTable?.id
+          const selectedTable = currentTableId
+            ? result.tables.find((table) => table.id === currentTableId) || current.record.selectedTable
+            : null
+          return {
+            ...current,
+            record: { ...current.record, tables: result.tables, selectedTable },
+          }
+        })
+      } catch (error) {
+        if (active) setSeatAvailabilityError(error.message)
+      }
+    }
+    const interval = window.setInterval(refreshSeats, 20000)
+    document.addEventListener('visibilitychange', refreshSeats)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', refreshSeats)
+    }
+  }, [hasRecord, qrTableId, request, selectedBranchId, selectedTableId, slug, storeContext])
   const customerId = customer?.id
   useEffect(() => {
     if (!record) return undefined
@@ -322,6 +364,23 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         ...(isDineIn && orderTable ? { tableId: orderTable.id, seatNumbers: selectedSeatNumbers } : {}),
       }
       const result = await request(`/api/store/${encodeURIComponent(slug)}/orders`, { method: 'POST', body: requestBody })
+      if (isDineIn && orderTable) {
+        const reservedSeats = result.order.seat_numbers || selectedSeatNumbers
+        setLoadResult((current) => {
+          if (current.slug !== slug || current.context !== storeContext || !current.record) return current
+          const updateTable = (table) => table?.id === orderTable.id
+            ? { ...table, reserved_seats: [...new Set([...(table.reserved_seats || []), ...reservedSeats])] }
+            : table
+          return {
+            ...current,
+            record: {
+              ...current.record,
+              tables: current.record.tables.map(updateTable),
+              selectedTable: updateTable(current.record.selectedTable),
+            },
+          }
+        })
+      }
       setSuccess({
         ...result.order,
         table_number: orderTable?.table_number,
@@ -482,6 +541,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
                 <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => { setFulfillmentChoice(event.target.value); setSelectedTableId(record.selectedTable?.id || ''); setSelectedSeatNumbers([]) }}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}{canDineIn && <option value="dine_in">Dine in</option>}<option value="pickup">Pickup</option></select></label>
                 {fulfillment === 'dine_in' && <label>Dining table{isQrTable ? <input value={`${record.selectedTable.table_number}${record.selectedTable.name ? ` · ${record.selectedTable.name}` : ''}`} readOnly /> : <select required value={selectedTableId} onChange={(event) => { setSelectedTableId(event.target.value); setSelectedSeatNumbers([]) }}><option value="" disabled>Choose your table</option>{record.tables.map((table) => <option key={table.id} value={table.id}>Table {table.table_number}{table.name ? ` · ${table.name}` : ''} · up to {table.capacity}</option>)}</select>}</label>}
                 {fulfillment === 'dine_in' && selectedOrderTable && <SeatPicker table={selectedOrderTable} limit={seatLimit} selected={selectedSeatNumbers} onChange={setSelectedSeatNumbers} className="fs-seat-picker" />}
+                {fulfillment === 'dine_in' && seatAvailabilityError && <div className="fs-error" role="alert">Could not refresh seat availability: {seatAvailabilityError}</div>}
                 {fulfillment === 'delivery' && <label>Delivery address<input name="deliveryAddress" required maxLength="500" autoComplete="street-address" /></label>}
                 <label>Order note (optional)<textarea name="notes" rows="2" maxLength="500" /></label>
                 {Boolean(restaurant.prepayment_required) && <><div className="fs-pay"><strong>Pay before sending your order</strong><p>Choose an MFS number configured by this restaurant, then enter the transaction ID and the phone number you paid from.</p></div><label>Payment provider<select name="paymentMethodId" required defaultValue=""><option value="" disabled>Choose a provider</option>{record.paymentMethods.map((method) => <option value={method.id} key={method.id}>{method.name} · {method.receive_number}</option>)}</select></label><label>Number you paid from<input name="paymentSenderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label><label>Transaction ID<input name="paymentReference" required maxLength="100" placeholder="Enter the transfer transaction ID" /></label></>}

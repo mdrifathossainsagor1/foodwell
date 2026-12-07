@@ -1243,13 +1243,20 @@ app.patch('/api/staff/orders/:id', authenticateStaff, (req, res) => {
       ? { pending: ['confirmed', 'cancelled'], confirmed: ['preparing', 'cancelled'], preparing: ['ready', 'cancelled'], ready: ['completed', 'cancelled'] }
       : {}
   if (!roleStatuses[order.status]?.includes(nextStatus)) throw httpError(403, 'This staff role cannot make that order status change.')
+  if (nextStatus === 'completed' && order.source === 'store' && order.requires_prepayment && order.payment_status !== 'paid') {
+    throw httpError(409, 'Verify the customer payment before completing this order.')
+  }
   const estimatedReadyAt = nextStatus === 'preparing'
     ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60_000).toISOString()
     : order.estimated_ready_at
+  const paymentStatus = nextStatus === 'completed' ? 'paid' : order.payment_status
+  const paymentMethod = nextStatus === 'completed'
+    ? order.payment_status === 'paid' && order.payment_method ? order.payment_method : 'Cash'
+    : order.payment_method
   try {
     db.transaction(() => {
-      db.prepare('UPDATE orders SET status=?,estimated_ready_at=? WHERE id=? AND restaurant_id=? AND branch_id=?')
-        .run(nextStatus, estimatedReadyAt, order.id, req.staff.restaurant_id, req.staff.branch_id)
+      db.prepare('UPDATE orders SET status=?,estimated_ready_at=?,payment_status=?,payment_method=? WHERE id=? AND restaurant_id=? AND branch_id=?')
+        .run(nextStatus, estimatedReadyAt, paymentStatus, paymentMethod, order.id, req.staff.restaurant_id, req.staff.branch_id)
       db.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
         .run(['completed', 'cancelled'].includes(nextStatus) ? 0 : 1, order.id)
     })()
@@ -1751,13 +1758,22 @@ app.patch('/api/owner/orders/:id', authenticate, requireOwner, (req, res) => {
   const allowedStatuses = new Set(['pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled'])
   const status = cleanText(req.body.status, 'Order status', 20, { required: true })
   if (!allowedStatuses.has(status)) throw httpError(400, 'Choose a valid order status.')
-  const paymentStatus = req.body.paymentStatus === undefined
+  const requestedPaymentStatus = req.body.paymentStatus === undefined
     ? order.payment_status
     : cleanText(req.body.paymentStatus, 'Payment status', 20)
-  if (!['unpaid', 'paid', 'refunded'].includes(paymentStatus)) throw httpError(400, 'Choose a valid payment status.')
-  const paymentMethod = req.body.paymentMethod === undefined
+  if (!['unpaid', 'paid', 'refunded'].includes(requestedPaymentStatus)) throw httpError(400, 'Choose a valid payment status.')
+  const requestedPaymentMethod = req.body.paymentMethod === undefined
     ? order.payment_method
     : cleanText(req.body.paymentMethod, 'Payment method', 30)
+  const autoCashCompletion = status === 'completed' && !order.requires_prepayment && order.payment_status !== 'paid'
+  const paymentStatus = autoCashCompletion || (status === 'completed' && order.payment_status === 'paid')
+    ? 'paid'
+    : requestedPaymentStatus
+  const paymentMethod = autoCashCompletion
+    ? 'Cash'
+    : status === 'completed' && order.payment_status === 'paid'
+      ? order.payment_method || 'Cash'
+      : requestedPaymentMethod
   if (paymentStatus === 'paid' && !paymentMethod) throw httpError(400, 'Choose how the payment was received.')
   if (order.source === 'store' && order.requires_prepayment
     && paymentStatus !== 'paid' && !['pending', 'cancelled'].includes(status)) {
@@ -1783,6 +1799,18 @@ app.patch('/api/owner/orders/:id', authenticate, requireOwner, (req, res) => {
     throw error
   }
   res.json({ order: db.prepare('SELECT * FROM orders WHERE id = ? AND restaurant_id = ?').get(req.params.id, req.restaurantId) })
+})
+
+app.get('/api/store/:slug/seats', presenceLimiter, (req, res) => {
+  const restaurant = findAvailableStore(req.params.slug)
+  if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
+  const branchId = cleanText(req.query.branch, 'Branch', 80, { required: true })
+  const branch = db.prepare('SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1')
+    .get(branchId, restaurant.id)
+  if (!branch) throw httpError(404, 'Choose an active restaurant branch.')
+  const tables = db.prepare(`SELECT id,branch_id,table_number,name,capacity FROM dining_tables
+    WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`).all(restaurant.id, branch.id)
+  res.set('Cache-Control', 'no-store').json({ tables: addTableSeatAvailability(restaurant.id, tables) })
 })
 
 app.get('/api/store/:slug', (req, res) => {
