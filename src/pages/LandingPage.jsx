@@ -1,7 +1,7 @@
 import { memo, useEffect, useState } from 'react'
 import {
   ArrowDown, ArrowRight, BarChart3, Building2, Check, ChevronRight,
-  ClipboardList, QrCode, ShieldCheck, ShoppingBag, Users,
+  ClipboardList, LogIn, QrCode, ShieldCheck, ShoppingBag, Users,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -53,6 +53,7 @@ const css = `
 .fw-nav-links { display: flex; gap: 32px; font-size: .9rem; }
 .fw .fw-nav-links a, .fw .fw-login { color: rgba(255, 255, 255, .72); }
 .fw .fw-nav-links a:hover, .fw .fw-login:hover { color: #fff; }
+.fw .fw-login svg { display: none; }
 .fw-nav-actions { display: flex; align-items: center; gap: 20px; font-size: .9rem; }
 /* Hero */
 .fw-hero { background: radial-gradient(ellipse at 82% 25%, rgba(54, 128, 94, .38), transparent 52%), radial-gradient(ellipse at 5% 100%, rgba(228, 189, 117, .13), transparent 45%), var(--deep); color: #fff; padding: 88px 0 28px; }
@@ -174,7 +175,9 @@ const css = `
 @media (max-width: 600px) {
   .fw-nav-inner { height: auto; min-height: 74px; padding-block: 8px; flex-wrap: wrap; }
   .fw-nav-actions { margin-left: auto; gap: 8px; }
-  .fw-login { display: none; }
+  .fw .fw-login { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid rgba(228, 189, 117, .55); border-radius: 999px; background: rgba(228, 189, 117, .1); color: #f3d89f; font-size: .78rem; font-weight: 700; white-space: nowrap; transition: background-color .18s, transform .18s; }
+  .fw .fw-login svg { display: block; }
+  .fw .fw-login:hover { transform: translateY(-1px); background: rgba(228, 189, 117, .18); }
   .fw-brand { font-size: 1.15rem; }
   .fw h1 { font-size: clamp(1.75rem, 8vw, 2.2rem); line-height: 1.08; }
   .fw h2 { font-size: clamp(1.6rem, 6.5vw, 2rem); }
@@ -202,6 +205,7 @@ const css = `
   .fw-brand { font-size: 1rem; }
   .fw-brand > :first-child { width: 29px; height: 29px; }
   .fw-nav-actions { gap: 8px; }
+  .fw .fw-login { min-height: 36px; padding-inline: 9px; font-size: .72rem; }
   .fw .fw-btn-sm { padding: 0 10px; font-size: .72rem; }
   .fw-calc-card { padding: 16px; }
   .fw-row { align-items: flex-start; gap: 8px; font-size: .78rem; }
@@ -249,7 +253,7 @@ const Nav = memo(function Nav({ language, onChangeLanguage }) {
         </nav>
         <div className="fw-nav-actions">
           <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
-          <a className="fw-login" href="/login">Sign in</a>
+          <a className="fw-login" href="/login"><LogIn size={15} aria-hidden="true" /><span>Sign in</span></a>
           <a className="fw-btn fw-btn-gold fw-btn-sm" href="/signup">Create your store <ArrowRight size={15} /></a>
         </div>
       </div>
