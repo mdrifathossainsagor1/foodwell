@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
+import LanguageControl from '../components/LanguageControl'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
 
-export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, cloudflareRuntime, mode }) {
+export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, cloudflareRuntime, mode, language, onChangeLanguage }) {
   const [signup, setSignup] = useState(mode === 'signup')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -57,7 +58,10 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
   return (
     <main className="auth-page">
       <section className="auth-hero">
-        <div className="auth-brand"><BrandLogo className="auth-brand-logo" /><strong>Foodwell</strong></div>
+        <div className="auth-topbar">
+          <div className="auth-brand"><BrandLogo className="auth-brand-logo" /><strong>Foodwell</strong></div>
+          <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
+        </div>
         <div className="auth-hero-copy">
           <span className="eyebrow">RESTAURANT COMMERCE PLATFORM</span>
           <h1>Your restaurant.<br />Your own online store.</h1>

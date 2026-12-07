@@ -2,6 +2,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } fro
 import { useParams, useSearchParams } from 'react-router-dom'
 import { Minus, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
+import LanguageControl from '../components/LanguageControl'
 import { getLocale } from '../i18n'
 
 const css = `
@@ -21,6 +22,7 @@ const css = `
 .fs .fs-eyebrow{display:block;font-size:.68rem;font-weight:750;letter-spacing:.17em;color:var(--gold-dark)}
 .fs-header{background:var(--deep);color:#fff;border-bottom:1px solid rgba(255,255,255,.09)}
 .fs-header-inner{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:78px}
+.fs-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .fs-brand{display:flex;align-items:center;gap:13px;min-width:0}
 .fs-logo{position:relative;flex:none;display:grid;place-items:center;width:48px;height:48px;overflow:hidden;border-radius:14px;background:#fff}
 .fs-logo>*{width:34px;height:34px}
@@ -119,7 +121,7 @@ const css = `
 @keyframes fs-spin{to{transform:rotate(1turn)}}
 @media(max-width:960px){.fs-layout{grid-template-columns:minmax(0,1fr)}.fs-seal{display:none}.fs .fs-cartbar{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px;border-radius:99px;background:var(--green);color:#fff;box-shadow:0 14px 34px rgba(0,0,0,.3);font-weight:700;font-size:.9rem}.fs.has-cartbar .fs-footer{padding-bottom:100px}}
 @media(max-width:600px){.fs-hero{padding:38px 0 44px}.fs-layout{padding-top:30px}.fs .fs-search{width:100%}.fs-grid{gap:12px}.fs-product{flex-direction:row;contain-intrinsic-size:auto 150px}.fs-image{flex:none;width:108px;aspect-ratio:auto;align-self:stretch}.fs-details{min-width:0;padding:13px}.fs-panel,.fs-account{padding:18px}.fs .fs-phone{padding:9px 13px;font-size:.74rem}.fs .fs-brand h1{font-size:1.08rem}}
-@media(max-width:420px){.fs-wrap{width:calc(100% - 24px)}.fs-header-inner{min-height:66px;gap:8px}.fs-logo{width:40px;height:40px;border-radius:12px}.fs .fs-brand h1{font-size:.98rem;line-height:1.25}.fs-brand small{font-size:.66rem}.fs .fs-phone{max-width:112px;padding:7px 9px;font-size:.68rem;white-space:normal;text-align:center}.fs-hero{padding:30px 0 35px}.fs .fs-hero h2{font-size:clamp(1.7rem,8vw,2rem)}.fs-layout{padding:22px 0 45px}.fs .fs-menu-head h2{font-size:1.65rem}.fs-grid{gap:9px}.fs-image{width:84px}.fs-details{gap:5px;padding:9px}.fs .fs-details h3{font-size:.92rem}.fs-details p{font-size:.74rem;line-height:1.4}.fs-buy{gap:5px}.fs-buy strong{font-size:1.15rem}.fs .fs-buy button{min-height:36px;padding:0 10px;font-size:.74rem}.fs-panel,.fs-account{padding:14px;border-radius:18px}.fs .fs-panel h2,.fs .fs-account h2{font-size:1.35rem}.fs .fs-cartbar{left:10px;right:10px;bottom:calc(9px + env(safe-area-inset-bottom));gap:8px;padding:12px 15px;font-size:.82rem}.fs-serial{font-size:2.8rem}.fs-success{font-size:.82rem}}
+@media(max-width:420px){.fs-wrap{width:calc(100% - 24px)}.fs-header-inner{min-height:66px;gap:8px;flex-wrap:wrap;padding-block:8px}.fs-header-actions{margin-left:auto}.fs-logo{width:40px;height:40px;border-radius:12px}.fs .fs-brand h1{font-size:.98rem;line-height:1.25}.fs-brand small{font-size:.66rem}.fs .fs-phone{max-width:112px;padding:7px 9px;font-size:.68rem;white-space:normal;text-align:center}.fs-hero{padding:30px 0 35px}.fs .fs-hero h2{font-size:clamp(1.7rem,8vw,2rem)}.fs-layout{padding:22px 0 45px}.fs .fs-menu-head h2{font-size:1.65rem}.fs-grid{gap:9px}.fs-image{width:84px}.fs-details{gap:5px;padding:9px}.fs .fs-details h3{font-size:.92rem}.fs-details p{font-size:.74rem;line-height:1.4}.fs-buy{gap:5px}.fs-buy strong{font-size:1.15rem}.fs .fs-buy button{min-height:36px;padding:0 10px;font-size:.74rem}.fs-panel,.fs-account{padding:14px;border-radius:18px}.fs .fs-panel h2,.fs .fs-account h2{font-size:1.35rem}.fs .fs-cartbar{left:10px;right:10px;bottom:calc(9px + env(safe-area-inset-bottom));gap:8px;padding:12px 15px;font-size:.82rem}.fs-serial{font-size:2.8rem}.fs-success{font-size:.82rem}}
 `
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
@@ -141,11 +143,11 @@ const orderStatuses = {
   cancelled: 'Cancelled',
 }
 
-export default function Storefront({ request }) {
+export default function Storefront({ request, language, onChangeLanguage }) {
   const { slug } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const storeContext = searchParams.toString()
-  const [loadResult, setLoadResult] = useState({ slug: '', record: null, error: '' })
+  const [loadResult, setLoadResult] = useState({ slug: '', context: '', record: null, error: '' })
   const [cart, setCart] = useState([])
   const [category, setCategory] = useState('All')
   const [search, setSearch] = useState('')
@@ -164,13 +166,14 @@ export default function Storefront({ request }) {
     let active = true
     const query = storeContext ? `?${storeContext}` : ''
     request(`/api/store/${encodeURIComponent(slug)}${query}`)
-      .then((result) => { if (active) setLoadResult({ slug, record: result, error: '' }) })
-      .catch((requestError) => { if (active) setLoadResult({ slug, record: null, error: requestError.message }) })
+      .then((result) => { if (active) setLoadResult({ slug, context: storeContext, record: result, error: '' }) })
+      .catch((requestError) => { if (active) setLoadResult({ slug, context: storeContext, record: null, error: requestError.message }) })
     return () => { active = false }
   }, [request, slug, storeContext])
 
-  const record = loadResult.slug === slug ? loadResult.record : null
-  const storeError = loadResult.slug === slug ? loadResult.error : ''
+  const isCurrentStoreContext = loadResult.slug === slug && loadResult.context === storeContext
+  const record = isCurrentStoreContext ? loadResult.record : null
+  const storeError = isCurrentStoreContext ? loadResult.error : ''
   const customerId = customer?.id
   useEffect(() => {
     if (!record) return undefined
@@ -271,6 +274,7 @@ export default function Storefront({ request }) {
     setBusy(true)
     setOrderError('')
     const formData = new FormData(form)
+    const orderTable = record.selectedTable || record.tables.find((table) => table.id === selectedTableId) || null
     try {
       const requestBody = {
         customerName: formData.get('customerName'),
@@ -282,8 +286,10 @@ export default function Storefront({ request }) {
         paymentReference: formData.get('paymentReference'),
         paymentMethodId: formData.get('paymentMethodId'),
         paymentSenderNumber: formData.get('paymentSenderNumber'),
-        branchId: record.selectedBranch?.id,
-        tableId: fulfillment === 'dine_in' ? selectedTableId || record.selectedTable?.id : null,
+        branchId: fulfillment === 'dine_in'
+          ? orderTable?.branch_id || record.selectedBranch?.id
+          : record.selectedBranch?.id,
+        tableId: fulfillment === 'dine_in' ? orderTable?.id || null : null,
         items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
       }
       const result = await request(`/api/store/${encodeURIComponent(slug)}/orders`, { method: 'POST', body: requestBody })
@@ -359,6 +365,9 @@ export default function Storefront({ request }) {
   const fulfillment = record.selectedTable
     ? 'dine_in'
     : restaurant.fulfillment_mode === 'pickup_only' ? 'pickup' : fulfillmentChoice
+  const selectedOrderTable = record.selectedTable
+    || record.tables.find((table) => table.id === selectedTableId)
+    || null
   const orderUsage = record.orderUsage
   const orderLimitReached = Boolean(orderUsage?.orderLimitReached)
   const isQrTable = Boolean(record.selectedTable)
@@ -373,7 +382,10 @@ export default function Storefront({ request }) {
           <span className="fs-logo"><BrandLogo />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
           <div><h1>{restaurant.name}</h1><small>{restaurant.address || 'Restaurant · Online ordering'}</small></div>
         </div>
-        {restaurant.phone && <a className="fs-phone" href={`tel:${restaurant.phone}`}>Call {restaurant.phone}</a>}
+        <div className="fs-header-actions">
+          {restaurant.phone && <a className="fs-phone" href={`tel:${restaurant.phone}`}>Call {restaurant.phone}</a>}
+          <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
+        </div>
         </div>
       </header>
       <section className="fs-hero">
@@ -436,7 +448,7 @@ export default function Storefront({ request }) {
               </div>
               {orderError && <div className="fs-error" role="alert">{orderError}</div>}
               <div className="fs-hint">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
-              <button className="fs-primary" disabled={!cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && !record.selectedTable && !selectedTableId)}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : `Send order request · ${money(subtotal + tax)}`}</button>
+              <button className="fs-primary" disabled={!cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && !selectedOrderTable)}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : `Send order request · ${money(subtotal + tax)}`}</button>
             </form>
           )}
         </aside>

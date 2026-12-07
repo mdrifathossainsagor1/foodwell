@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import BrandLogo from '../components/BrandLogo'
+import LanguageControl from '../components/LanguageControl'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 import { getLocale } from '../i18n'
@@ -120,7 +121,7 @@ async function downloadMenuCard(restaurant, items) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export default function OwnerApp({ request, user, onLogout }) {
+export default function OwnerApp({ request, user, onLogout, language, onChangeLanguage }) {
   const [section, setSection] = useState('dashboard')
   const [overview, setOverview] = useState(null)
   const [menu, setMenu] = useState([])
@@ -568,7 +569,7 @@ export default function OwnerApp({ request, user, onLogout }) {
             </div>
           </section>
         )}
-        {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} />}
+        {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} language={language} onChangeLanguage={onChangeLanguage} />}
         {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} paymentMethods={paymentMethods} payments={subscriptionPayments} onSubmit={requestSubscription} busy={busy} />}
       </main>
 
@@ -824,7 +825,7 @@ function CustomerRow({ customer, onBlock, onUnblock, busy }) {
   )
 }
 
-function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy }) {
+function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy, language, onChangeLanguage }) {
   const [preview, setPreview] = useState(restaurant.logo_path ? `${window.location.origin}${restaurant.logo_path}` : '')
   const [error, setError] = useState('')
   const submit = async (event) => {
@@ -833,6 +834,7 @@ function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubm
   }
   return (
     <section className="owner-page">
+      <div className="language-settings-card"><div><strong>Language</strong><small>Choose the language used across Foodwell on this device.</small></div><LanguageControl language={language} onChange={onChangeLanguage} /></div>
       <div className="section-heading"><div><h2>Public store details</h2><p>Customers see these details on your online restaurant store.</p></div></div>
       <form className="settings-form" onSubmit={submit}>
         <div className="settings-fields">

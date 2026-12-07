@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
-import { MoreVertical } from 'lucide-react'
 import { apiRequest } from './api'
+import LanguageControl from './components/LanguageControl'
 import AuthPage from './pages/AuthPage'
 import OwnerApp from './pages/OwnerApp'
 import PlatformAdmin from './pages/PlatformAdmin'
@@ -61,9 +61,9 @@ function App() {
     return () => { active = false }
   }, [])
 
-  if (loading) return <><LanguageSwitcher language={language} onChange={changeLanguage} /><main className="loading-view">Connecting to restaurant platform…</main></>
+  if (loading) return <main className="loading-view"><LanguageControl language={language} onChange={changeLanguage} />Connecting to restaurant platform…</main>
   if (serverError) {
-    return <><LanguageSwitcher language={language} onChange={changeLanguage} /><main className="loading-view"><h1>Restaurant platform unavailable</h1><p>{serverError}</p><p>Start the API and frontend with <code>npm run dev</code>. If they use different ports or hosts, set <code>VITE_API_PROXY_TARGET</code> in <code>.env</code> to the backend origin and restart the frontend.</p><p>Check that <code>/api/health</code> responds from the same origin as this page.</p></main></>
+    return <main className="loading-view"><LanguageControl language={language} onChange={changeLanguage} /><h1>Restaurant platform unavailable</h1><p>{serverError}</p><p>Start the API and frontend with <code>npm run dev</code>. If they use different ports or hosts, set <code>VITE_API_PROXY_TARGET</code> in <code>.env</code> to the backend origin and restart the frontend.</p><p>Check that <code>/api/health</code> responds from the same origin as this page.</p></main>
   }
 
   const logout = async (navigate, destination = '/login') => {
@@ -81,67 +81,28 @@ function App() {
   const hashRoute = window.location.hash.startsWith('#/')
   if (hashRoute) {
     return (
-      <>
-        <LanguageSwitcher language={language} onChange={changeLanguage} />
-        <HashRouter>
-          <Routes>
-            <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} cloudflareRuntime={cloudflareRuntime} />} />
-            <Route path="/store/:slug" element={<Storefront request={request} />} />
-            <Route path="*" element={<Navigate to="/admin" replace />} />
-          </Routes>
-        </HashRouter>
-      </>
+      <HashRouter>
+        <Routes>
+          <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} cloudflareRuntime={cloudflareRuntime} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
+        </Routes>
+      </HashRouter>
     )
   }
 
   return (
     <BrowserRouter>
-      <>
-        <LanguageSwitcher language={language} onChange={changeLanguage} />
-        <Routes>
-          <Route path="/store/:slug" element={<Storefront request={request} />} />
-          <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" />} />
-          <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="signup" />} />
-          <Route path="/staff" element={<StaffPortal request={request} setCsrfToken={setCsrfToken} />} />
-          <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
-          <Route path="/" element={user ? <HomeRedirect user={user} /> : <LandingPage request={request} />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </>
+      <Routes>
+        <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
+        <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" language={language} onChangeLanguage={changeLanguage} />} />
+        <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="signup" language={language} onChangeLanguage={changeLanguage} />} />
+        <Route path="/staff" element={<StaffPortal request={request} setCsrfToken={setCsrfToken} language={language} onChangeLanguage={changeLanguage} />} />
+        <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} language={language} onChangeLanguage={changeLanguage} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
+        <Route path="/" element={user ? <HomeRedirect user={user} /> : <LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </BrowserRouter>
-  )
-}
-
-function LanguageSwitcher({ language, onChange }) {
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    if (!open) return undefined
-    const closeOnEscape = (event) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [open])
-
-  return (
-    <div className="language-menu">
-      <button
-        className="language-menu-trigger"
-        type="button"
-        aria-label={language === 'bn' ? 'ভাষার বিকল্প' : 'Language options'}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={language === 'bn' ? 'ভাষা পরিবর্তন' : 'Change language'}
-        onClick={() => setOpen((current) => !current)}
-      >
-        <MoreVertical size={19} />
-      </button>
-      {open && <div className="language-menu-popover" role="menu">
-        <span>{language === 'bn' ? 'ভাষা নির্বাচন করুন' : 'Choose language'}</span>
-        <button type="button" role="menuitemradio" aria-checked={language === 'bn'} onClick={() => { onChange('bn'); setOpen(false) }}>বাংলা {language === 'bn' ? '✓' : ''}</button>
-        <button type="button" role="menuitemradio" aria-checked={language === 'en'} onClick={() => { onChange('en'); setOpen(false) }}>English {language === 'en' ? '✓' : ''}</button>
-      </div>}
-    </div>
   )
 }
 
@@ -155,22 +116,22 @@ function PlatformAdminRedirect() {
   return <main className="loading-view">Opening platform administration…</main>
 }
 
-function OwnerRoute({ request, user, logout }) {
+function OwnerRoute({ request, user, logout, language, onChangeLanguage }) {
   const navigate = useNavigate()
-  return <OwnerApp request={request} user={user} onLogout={() => logout(navigate)} />
+  return <OwnerApp request={request} user={user} onLogout={() => logout(navigate)} language={language} onChangeLanguage={onChangeLanguage} />
 }
 
-function AdminRoute({ request, user, logout, cloudflareRuntime }) {
+function AdminRoute({ request, user, logout, cloudflareRuntime, language, onChangeLanguage }) {
   const navigate = useNavigate()
-  return <PlatformAdmin request={request} user={user} onLogout={() => logout(navigate, '/admin')} cloudflareRuntime={cloudflareRuntime} />
+  return <PlatformAdmin request={request} user={user} onLogout={() => logout(navigate, '/admin')} cloudflareRuntime={cloudflareRuntime} language={language} onChangeLanguage={onChangeLanguage} />
 }
 
-function AdminEntry({ user, adminExists, setAdminExists, request, setUser, setCsrfToken, logout, cloudflareRuntime }) {
+function AdminEntry({ user, adminExists, setAdminExists, request, setUser, setCsrfToken, logout, cloudflareRuntime, language, onChangeLanguage }) {
   const navigate = useNavigate()
   if (!adminExists) {
-    return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} setAdminExists={setAdminExists} cloudflareRuntime={cloudflareRuntime} mode="admin-setup" />
+    return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} setAdminExists={setAdminExists} cloudflareRuntime={cloudflareRuntime} mode="admin-setup" language={language} onChangeLanguage={onChangeLanguage} />
   }
-  if (user?.role === 'platform_admin') return <AdminRoute request={request} user={user} logout={logout} cloudflareRuntime={cloudflareRuntime} />
+  if (user?.role === 'platform_admin') return <AdminRoute request={request} user={user} logout={logout} cloudflareRuntime={cloudflareRuntime} language={language} onChangeLanguage={onChangeLanguage} />
   if (user) {
     return (
       <main className="loading-view">
@@ -180,7 +141,7 @@ function AdminEntry({ user, adminExists, setAdminExists, request, setUser, setCs
       </main>
     )
   }
-  return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="admin" />
+  return <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="admin" language={language} onChangeLanguage={onChangeLanguage} />
 }
 
 export default App

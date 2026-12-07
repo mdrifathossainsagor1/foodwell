@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, LogOut, Minus, Plus, RefreshCw, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
+import LanguageControl from '../components/LanguageControl'
 import { getLocale } from '../i18n'
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
@@ -13,7 +14,7 @@ const statuses = {
   cancelled: 'Cancelled',
 }
 
-export default function StaffPortal({ request, setCsrfToken }) {
+export default function StaffPortal({ request, setCsrfToken, language, onChangeLanguage }) {
   const [staff, setStaff] = useState(null)
   const [orders, setOrders] = useState([])
   const [serviceData, setServiceData] = useState(null)
@@ -206,7 +207,7 @@ export default function StaffPortal({ request, setCsrfToken }) {
     return (
       <main className="staff-login-page">
         <form className="staff-login-card" onSubmit={login}>
-          <a className="staff-brand" href="/"><BrandLogo /><span>Foodwell<small>STAFF PORTAL</small></span></a>
+          <div className="staff-login-topbar"><a className="staff-brand" href="/"><BrandLogo /><span>Foodwell<small>STAFF PORTAL</small></span></a><LanguageControl language={language} onChange={onChangeLanguage} compact /></div>
           <h1>Sign in to your shift</h1>
           <p>Use your restaurant address, registered phone number and private staff PIN.</p>
           <label>Restaurant address<input name="store" required maxLength="50" placeholder="your-restaurant" autoComplete="organization" /></label>
@@ -224,6 +225,7 @@ export default function StaffPortal({ request, setCsrfToken }) {
     <main className="staff-workspace">
       <header className="staff-header">
         <a className="staff-brand" href="/"><BrandLogo /><span>Foodwell<small>STAFF PORTAL</small></span></a>
+        <LanguageControl language={language} onChange={onChangeLanguage} compact />
         <div><strong>{staff.name}</strong><span>{roleLabels[staff.role] || staff.role}</span><small>{staff.phone}</small></div>
         <button className="secondary-button" disabled={busy} onClick={logout}><LogOut size={15} /> Sign out</button>
       </header>

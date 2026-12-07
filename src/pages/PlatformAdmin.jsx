@@ -4,6 +4,7 @@ import {
   LogOut, Plus, Star, Store, Trash2, X,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
+import LanguageControl from '../components/LanguageControl'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
@@ -12,7 +13,7 @@ import { getLocale } from '../i18n'
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
 const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium' }) : '—'
 
-export default function PlatformAdmin({ request, user, onLogout, cloudflareRuntime }) {
+export default function PlatformAdmin({ request, user, onLogout, cloudflareRuntime, language, onChangeLanguage }) {
   const [section, setSection] = useState('overview')
   const [overview, setOverview] = useState(null)
   const [restaurants, setRestaurants] = useState([])
@@ -491,7 +492,10 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
         {section === 'payments' && <PaymentManagement data={paymentData} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} onReview={reviewSubscriptionPayment} busy={busy} onRefresh={loadPayments} />}
         {section === 'referrals' && <ReferralManagement data={referralData} onCreate={createReferral} onUpdate={updateReferral} onUpdateCommission={updateCommission} busy={busy} onRefresh={loadReferrals} />}
         {section === 'old-orders' && <OrderRetentionManagement data={oldOrderData} loading={oldOrdersLoading} busy={busy} onDelete={deleteOldOrder} onPurge={purgeOldOrders} onRefresh={loadOldOrders} />}
-        {section === 'security' && <AdminSecurity onSubmit={changePassword} busy={busy} />}
+        {section === 'security' && <>
+          <div className="language-settings-card"><div><strong>Language</strong><small>Choose the language used across Foodwell on this device.</small></div><LanguageControl language={language} onChange={onChangeLanguage} /></div>
+          <AdminSecurity onSubmit={changePassword} busy={busy} />
+        </>}
       </main>
 
       {selectedOrders && <RestaurantOrdersModal record={selectedOrders} onClose={() => setSelectedOrders(null)} />}

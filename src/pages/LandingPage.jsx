@@ -4,6 +4,7 @@ import {
   ClipboardList, QrCode, ShieldCheck, ShoppingBag, Users,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
+import LanguageControl from '../components/LanguageControl'
 import { getLocale } from '../i18n'
 
 const css = `
@@ -171,6 +172,8 @@ const css = `
   .fw-cta { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 600px) {
+  .fw-nav-inner { height: auto; min-height: 74px; padding-block: 8px; flex-wrap: wrap; }
+  .fw-nav-actions { margin-left: auto; gap: 8px; }
   .fw-login { display: none; }
   .fw-brand { font-size: 1.15rem; }
   .fw h1 { font-size: clamp(1.75rem, 8vw, 2.2rem); line-height: 1.08; }
@@ -232,7 +235,7 @@ const Brand = () => (
   <a className="fw-brand" href="/" aria-label="Foodwell home"><BrandLogo /><span>Foodwell</span></a>
 )
 
-const Nav = memo(function Nav() {
+const Nav = memo(function Nav({ language, onChangeLanguage }) {
   return (
     <header className="fw-nav">
       <div className="fw-wrap fw-nav-inner">
@@ -243,6 +246,7 @@ const Nav = memo(function Nav() {
           <a href="#pricing">Plans</a>
         </nav>
         <div className="fw-nav-actions">
+          <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
           <a className="fw-login" href="/login">Sign in</a>
           <a className="fw-btn fw-btn-gold fw-btn-sm" href="/signup">Create your store <ArrowRight size={15} /></a>
         </div>
@@ -434,7 +438,7 @@ const Closing = memo(function Closing() {
   )
 })
 
-export default function LandingPage({ request }) {
+export default function LandingPage({ request, language, onChangeLanguage }) {
   const [plans, setPlans] = useState([])
   const [loading, setLoading] = useState(true)
   const [planError, setPlanError] = useState('')
@@ -457,7 +461,7 @@ export default function LandingPage({ request }) {
   return (
     <main className="fw">
       <style>{css}</style>
-      <Nav />
+      <Nav language={language} onChangeLanguage={onChangeLanguage} />
       <Hero />
       <Story />
       <Calculator plans={plans} loading={loading} selectedPlanId={selectedPlanId} onSelect={setSelectedPlanId} />

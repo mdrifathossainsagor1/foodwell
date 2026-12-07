@@ -813,13 +813,19 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     : ['delivery', 'pickup', 'dine_in'].includes(fulfillment)
   if (!validFulfillment) throw httpError(400, 'Choose a valid order type.')
   const requestedBranchId = cleanText(input.branchId || '', 'Branch', 80)
-  const branch = requestedBranchId
+  const requestedTableId = cleanText(input.tableId || '', 'Dining table', 80)
+  const tableBranchId = source === 'store' && fulfillment === 'dine_in' && requestedTableId
+    ? db.prepare(`SELECT t.branch_id FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+      WHERE t.id=? AND t.restaurant_id=? AND t.is_active=1 AND b.is_active=1`)
+      .get(requestedTableId, restaurant.id)?.branch_id
+    : ''
+  const branchId = tableBranchId || requestedBranchId
+  const branch = branchId
     ? db.prepare('SELECT id FROM restaurant_branches WHERE id = ? AND restaurant_id = ? AND is_active = 1')
-      .get(requestedBranchId, restaurant.id)
+      .get(branchId, restaurant.id)
     : db.prepare('SELECT id FROM restaurant_branches WHERE restaurant_id = ? AND is_primary = 1 AND is_active = 1')
       .get(restaurant.id)
   if (!branch) throw httpError(400, 'Choose an active restaurant branch.')
-  const requestedTableId = cleanText(input.tableId || '', 'Dining table', 80)
   const table = requestedTableId
     ? db.prepare('SELECT id FROM dining_tables WHERE id = ? AND restaurant_id = ? AND branch_id = ? AND is_active = 1')
       .get(requestedTableId, restaurant.id, branch.id)
@@ -1721,7 +1727,7 @@ app.get('/api/store/:slug', (req, res) => {
     : []
   const branches = db.prepare(`SELECT id,name,code FROM restaurant_branches
     WHERE restaurant_id=? AND is_active=1 ORDER BY is_primary DESC,name`).all(restaurant.id)
-  const tables = db.prepare(`SELECT id,table_number,name,capacity FROM dining_tables
+  const tables = db.prepare(`SELECT id,branch_id,table_number,name,capacity FROM dining_tables
     WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`).all(restaurant.id, branch.id)
   const orderUsage = getDailyOrderUsage(restaurant.id, restaurant.plan_daily_order_limit)
   res.json({
@@ -1731,7 +1737,7 @@ app.get('/api/store/:slug', (req, res) => {
     branches,
     selectedBranch: branch,
     tables,
-    selectedTable: qrTable ? { id: qrTable.id, table_number: qrTable.table_number, name: qrTable.name } : null,
+    selectedTable: qrTable ? { id: qrTable.id, branch_id: qrTable.branch_id, table_number: qrTable.table_number, name: qrTable.name } : null,
     orderUsage,
   })
 })

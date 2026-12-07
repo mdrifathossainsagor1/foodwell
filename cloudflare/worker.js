@@ -612,11 +612,16 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
   const address = cleanText(input.deliveryAddress || '', 'Delivery address', 500, { required: source === 'store' && fulfillment === 'delivery' })
   const notes = cleanText(input.notes || '', 'Order note', 500)
   const requestedBranchId = cleanText(input.branchId || '', 'Branch', 80)
-  const branch = requestedBranchId
-    ? await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1', requestedBranchId, restaurant.id)
+  const requestedTableId = cleanText(input.tableId || '', 'Dining table', 80)
+  const tableBranch = source === 'store' && fulfillment === 'dine_in' && requestedTableId
+    ? await dbFirst(env, `SELECT t.branch_id FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+      WHERE t.id=? AND t.restaurant_id=? AND t.is_active=1 AND b.is_active=1`, requestedTableId, restaurant.id)
+    : null
+  const branchId = tableBranch?.branch_id || requestedBranchId
+  const branch = branchId
+    ? await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1', branchId, restaurant.id)
     : await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE restaurant_id=? AND is_primary=1 AND is_active=1', restaurant.id)
   if (!branch) fail(400, 'Choose an active restaurant branch.')
-  const requestedTableId = cleanText(input.tableId || '', 'Dining table', 80)
   const table = requestedTableId
     ? await dbFirst(env, 'SELECT id FROM dining_tables WHERE id=? AND restaurant_id=? AND branch_id=? AND is_active=1', requestedTableId, restaurant.id, branch.id)
     : null
@@ -1568,7 +1573,7 @@ async function handleApi(request, env, ctx) {
     if (!selectedBranch) fail(404, 'Choose an active restaurant branch.')
     const branches = await dbAll(env, `SELECT id,name,code FROM restaurant_branches
       WHERE restaurant_id=? AND is_active=1 ORDER BY is_primary DESC,name`, restaurant.id)
-    const tables = await dbAll(env, `SELECT id,table_number,name,capacity FROM dining_tables
+    const tables = await dbAll(env, `SELECT id,branch_id,table_number,name,capacity FROM dining_tables
       WHERE restaurant_id=? AND branch_id=? AND is_active=1 ORDER BY table_number`, restaurant.id, selectedBranch.id)
     const date = dhakaDate()
     await dbRun(env, `INSERT INTO store_daily_views (restaurant_id,view_date,view_count)
@@ -1596,7 +1601,7 @@ async function handleApi(request, env, ctx) {
       branches,
       selectedBranch,
       tables,
-      selectedTable: qrTable ? { id: qrTable.id, table_number: qrTable.table_number, name: qrTable.name } : null,
+      selectedTable: qrTable ? { id: qrTable.id, branch_id: qrTable.branch_id, table_number: qrTable.table_number, name: qrTable.name } : null,
       orderUsage: await getDailyOrderUsage(env, restaurant.id, restaurant.plan_daily_order_limit),
     }, 200, { 'cache-control': 'no-store' })
   }

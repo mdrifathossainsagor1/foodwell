@@ -1,5 +1,7 @@
 const bn = {
   'Foodwell Restaurant POS': 'Foodwell রেস্টুরেন্ট POS',
+  'Language': 'ভাষা',
+  'Choose the language used across Foodwell on this device.': 'এই ডিভাইসে Foodwell ব্যবহারের ভাষা বেছে নিন।',
   'Restaurant management, point of sale, and online ordering with Foodwell.': 'Foodwell দিয়ে রেস্টুরেন্ট পরিচালনা, বিক্রয় এবং অনলাইন অর্ডার ব্যবস্থাপনা করুন।',
   'Restaurant platform unavailable': 'রেস্টুরেন্ট প্ল্যাটফর্ম চালু নেই',
   'Connecting to restaurant platform…': 'রেস্টুরেন্ট প্ল্যাটফর্মে সংযোগ করা হচ্ছে…',
