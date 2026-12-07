@@ -291,23 +291,27 @@ export default function Storefront({ request, language, onChangeLanguage }) {
     setBusy(true)
     setOrderError('')
     const formData = new FormData(form)
-    const orderTable = record.selectedTable || record.tables.find((table) => table.id === selectedTableId) || null
+    const fulfillmentType = String(formData.get('fulfillmentType') || '')
+    const isDineIn = fulfillmentType === 'dine_in'
+    const orderTable = isDineIn
+      ? record.selectedTable || record.tables.find((table) => table.id === selectedTableId) || null
+      : null
     try {
       const requestBody = {
         customerName: formData.get('customerName'),
         customerPhone: formData.get('customerPhone'),
         customerPin: formData.get('customerPin'),
-        fulfillmentType: formData.get('fulfillmentType'),
+        fulfillmentType,
         deliveryAddress: formData.get('deliveryAddress'),
         notes: formData.get('notes'),
         paymentReference: formData.get('paymentReference'),
         paymentMethodId: formData.get('paymentMethodId'),
         paymentSenderNumber: formData.get('paymentSenderNumber'),
-        branchId: fulfillment === 'dine_in'
+        branchId: isDineIn
           ? orderTable?.branch_id || record.selectedBranch?.id
           : record.selectedBranch?.id,
-        tableId: fulfillment === 'dine_in' ? orderTable?.id || null : null,
         items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
+        ...(isDineIn && orderTable ? { tableId: orderTable.id } : {}),
       }
       const result = await request(`/api/store/${encodeURIComponent(slug)}/orders`, { method: 'POST', body: requestBody })
       setSuccess(result.order)

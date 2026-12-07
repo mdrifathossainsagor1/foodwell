@@ -612,19 +612,21 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
   const address = cleanText(input.deliveryAddress || '', 'Delivery address', 500, { required: source === 'store' && fulfillment === 'delivery' })
   const notes = cleanText(input.notes || '', 'Order note', 500)
   const requestedBranchId = cleanText(input.branchId || '', 'Branch', 80)
-  const requestedTableId = cleanText(input.tableId || '', 'Dining table', 80)
-  const tableBranch = source === 'store' && fulfillment === 'dine_in' && requestedTableId
-    ? await dbFirst(env, `SELECT t.branch_id FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+  const requestedTableId = fulfillment === 'dine_in'
+    ? cleanText(input.tableId || '', 'Dining table', 80)
+    : ''
+  const requestedTable = requestedTableId
+    ? await dbFirst(env, `SELECT t.id,t.branch_id FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
       WHERE t.id=? AND t.restaurant_id=? AND t.is_active=1 AND b.is_active=1`, requestedTableId, restaurant.id)
     : null
-  const branchId = tableBranch?.branch_id || requestedBranchId
+  const branchId = source === 'store' && fulfillment === 'dine_in' && requestedTable
+    ? requestedTable.branch_id
+    : requestedBranchId
   const branch = branchId
     ? await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1', branchId, restaurant.id)
     : await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE restaurant_id=? AND is_primary=1 AND is_active=1', restaurant.id)
   if (!branch) fail(400, 'Choose an active restaurant branch.')
-  const table = requestedTableId
-    ? await dbFirst(env, 'SELECT id FROM dining_tables WHERE id=? AND restaurant_id=? AND branch_id=? AND is_active=1', requestedTableId, restaurant.id, branch.id)
-    : null
+  const table = requestedTable?.branch_id === branch.id ? requestedTable : null
   if (requestedTableId && !table) fail(400, 'Choose an active table at the selected branch.')
   if (fulfillment === 'dine_in' && !table) fail(400, 'Choose a dining table for dine-in orders.')
   const items = await validateOrderItems(env, restaurant.id, input.items)
@@ -676,8 +678,8 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
       payment_receiver_number, requires_prepayment, order_day, daily_serial, subtotal, tax, total, created_at)
     SELECT ?, ?, nums.next_number,
       ?, ?, ?, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?, ?, ?, ?, ?, ?,
-      seq.last_serial, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+    seq.last_serial, ?, ?, ?, ?, ?
     FROM order_number_sequences nums JOIN order_daily_sequences seq ON seq.restaurant_id = nums.restaurant_id
       AND seq.order_day = ? WHERE nums.restaurant_id = ?
       AND EXISTS (SELECT 1 FROM restaurant_daily_order_usage usage

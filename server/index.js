@@ -815,26 +815,26 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     : ['delivery', 'pickup', 'dine_in'].includes(fulfillment)
   if (!validFulfillment) throw httpError(400, 'Choose a valid order type.')
   const requestedBranchId = cleanText(input.branchId || '', 'Branch', 80)
-  const requestedTableId = cleanText(input.tableId || '', 'Dining table', 80)
-  const tableBranchId = source === 'store' && fulfillment === 'dine_in' && requestedTableId
-    ? db.prepare(`SELECT t.branch_id FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
-      WHERE t.id=? AND t.restaurant_id=? AND t.is_active=1 AND b.is_active=1`)
-      .get(requestedTableId, restaurant.id)?.branch_id
+  const requestedTableId = fulfillment === 'dine_in'
+    ? cleanText(input.tableId || '', 'Dining table', 80)
     : ''
-  const branchId = tableBranchId || requestedBranchId
+  const requestedTable = requestedTableId
+    ? db.prepare(`SELECT t.id,t.branch_id FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
+      WHERE t.id=? AND t.restaurant_id=? AND t.is_active=1 AND b.is_active=1`)
+      .get(requestedTableId, restaurant.id)
+    : null
+  const branchId = source === 'store' && fulfillment === 'dine_in' && requestedTable
+    ? requestedTable.branch_id
+    : requestedBranchId
   const branch = branchId
     ? db.prepare('SELECT id FROM restaurant_branches WHERE id = ? AND restaurant_id = ? AND is_active = 1')
       .get(branchId, restaurant.id)
     : db.prepare('SELECT id FROM restaurant_branches WHERE restaurant_id = ? AND is_primary = 1 AND is_active = 1')
       .get(restaurant.id)
   if (!branch) throw httpError(400, 'Choose an active restaurant branch.')
-  const table = requestedTableId
-    ? db.prepare('SELECT id FROM dining_tables WHERE id = ? AND restaurant_id = ? AND branch_id = ? AND is_active = 1')
-      .get(requestedTableId, restaurant.id, branch.id)
-    : null
+  const table = requestedTable?.branch_id === branch.id ? requestedTable : null
   if (requestedTableId && !table) throw httpError(400, 'Choose an active table at the selected branch.')
   if (fulfillment === 'dine_in' && !table) throw httpError(400, 'Choose a dining table for dine-in orders.')
-  if (fulfillment !== 'dine_in' && requestedTableId) throw httpError(400, 'Tables can only be selected for dine-in orders.')
   const address = cleanText(input.deliveryAddress || '', 'Delivery address', 500, {
     required: source === 'store' && fulfillment === 'delivery',
   })
