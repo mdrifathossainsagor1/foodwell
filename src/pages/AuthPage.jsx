@@ -204,8 +204,12 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
               </a>}
               {googleEnabled && <div className="auth-divider"><span>{language === 'bn' ? 'অথবা ইমেইল ব্যবহার করুন' : 'OR CONTINUE WITH EMAIL'}</span></div>}
               {googleEnabled === false && <p className="auth-google-setup-note">{language === 'bn'
-                ? 'Google লগইন চালু করতে backend-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET সেট করুন।'
-                : 'To enable Google sign-in, configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the backend.'}</p>}
+                ? cloudflareRuntime
+                  ? 'Cloudflare Worker-এর active environment-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET secret সেট করে deploy করুন। GOOGLE_REDIRECT_URI Google Console-এর callback URI-এর সঙ্গে মিলতে হবে।'
+                  : 'লোকাল চালাতে project-এর .env ফাইলে GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET দিন, Google Console-এ http://127.0.0.1:5173/api/auth/google/callback যোগ করুন, তারপর npm run dev আবার চালান।'
+                : cloudflareRuntime
+                  ? 'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET as secrets in the active Cloudflare Worker environment and deploy it. GOOGLE_REDIRECT_URI must match the callback URI authorized in Google Console.'
+                  : 'For local development, set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the project .env, add http://127.0.0.1:5173/api/auth/google/callback in Google Console, then restart npm run dev.'}</p>}
               {googleProfile && <p className="auth-google-profile-note" role="status">{language === 'bn'
                 ? 'Google ইমেইল যাচাই হয়েছে। স্টোর তৈরির তথ্য পূরণ করুন।'
                 : 'Google email verified. Complete the store details below.'}</p>}

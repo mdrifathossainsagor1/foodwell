@@ -209,7 +209,7 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
           <p>Sign in with the Google account matching the work email added by your restaurant owner.</p>
           {error && <div className="form-error" role="alert">{error}</div>}
           {googleEnabled && <a className="staff-google-button" href="/api/auth/google/start?flow=staff"><span aria-hidden="true">G</span>Continue with Google</a>}
-          {googleEnabled === false && <p className="staff-google-note">Google sign-in is not configured for this application yet.</p>}
+          {googleEnabled === false && <p className="staff-google-note">Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the project .env, add the local callback URI in Google Console, then restart npm run dev.</p>}
           <Link className="staff-owner-link" to="/login">Restaurant owner sign in</Link>
         </section>
       </main>

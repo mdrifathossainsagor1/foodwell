@@ -405,7 +405,7 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
             <p>{bn ? 'একবার Google দিয়ে লগইন করে যেকোনো FoodWell স্টোরে অর্ডার দিন এবং ৩০ দিনের অর্ডার ইতিহাস দেখুন।' : 'Sign in once with Google to order from any FoodWell restaurant and view your 30-day order history.'}</p>
             {customerError && <div className="dp-modal-error" role="alert">{customerError}</div>}
             {googleEnabled && <a className="dp-google-button" href="/api/auth/google/start?flow=customer"><span aria-hidden="true">G</span>{bn ? 'Google দিয়ে চালিয়ে যান' : 'Continue with Google'}</a>}
-            {googleEnabled === false && <div className="dp-modal-error" role="status">{bn ? 'Google লগইন এখনো কনফিগার করা হয়নি।' : 'Google sign-in is not configured yet.'}</div>}
+            {googleEnabled === false && <div className="dp-modal-error" role="status">{bn ? 'লোকাল Google লগইনের জন্য project .env-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET দিন, Google Console-এ local callback URI যোগ করে npm run dev আবার চালান।' : 'For local Google sign-in, set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the project .env, add the local callback URI in Google Console, then restart npm run dev.'}</div>}
           </section>
         </div>
       )}

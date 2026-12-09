@@ -163,7 +163,7 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
             <p>Use your Google account to view orders from all FoodWell restaurants from the last 30 days.</p>
             {error && <div className="form-error" role="alert">{error}</div>}
             {googleEnabled && <a className="auth-google-button" href="/api/auth/google/start?flow=customer"><span className="auth-google-mark" aria-hidden="true">G</span>Continue with Google</a>}
-            {googleEnabled === false && <p className="auth-google-setup-note">Google sign-in is not configured for this application yet.</p>}
+            {googleEnabled === false && <p className="auth-google-setup-note">Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the project .env, add the local callback URI in Google Console, then restart npm run dev.</p>}
           </section>
         )}
         {customer && error && <div className="form-error customer-profile-error" role="alert">{error}</div>}
