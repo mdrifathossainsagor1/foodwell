@@ -5,7 +5,7 @@ import LanguageControl from '../components/LanguageControl'
 
 const faq = {
   en: [
-    ['How do I find stores near me?', 'Choose a division, district and area on the FoodWell home page. You can also allow location access to fill the area automatically.'],
+    ['How do I find stores near me?', 'Browse the stores on the FoodWell home page, filter by division or district, or allow location access to find stores near your current location. Each store page shows its address and menu.'],
     ['How do I open a store?', 'Choose Open a store, select a plan, complete the location and account details, then accept the terms. Paid-plan owners submit a payment request from the subscription page.'],
     ['When does a paid store become public?', 'The store becomes public after the platform administrator verifies the subscription payment.'],
     ['How do yearly subscriptions work?', 'A 12-month subscription is charged for 10 months. Two months are free; the platform extends service for the full 12 months after approval.'],
@@ -16,7 +16,7 @@ const faq = {
     ['Are subscription payments refundable?', 'No. FoodWell does not provide refunds for subscriptions or services. Read the Refund Policy before paying.'],
   ],
   bn: [
-    ['কাছের স্টোর কীভাবে খুঁজব?', 'FoodWell হোমপেজে বিভাগ, জেলা ও এলাকা নির্বাচন করুন। লোকেশন পারমিশন দিলে ঠিকানার তথ্য স্বয়ংক্রিয়ভাবে পূরণ করাও যাবে।'],
+    ['কাছের স্টোর কীভাবে খুঁজব?', 'FoodWell হোমপেজে স্টোরগুলো দেখুন, বিভাগ বা জেলা দিয়ে ফিল্টার করুন, অথবা বর্তমান লোকেশনের কাছের স্টোর খুঁজতে লোকেশন পারমিশন দিন। প্রতিটি স্টোর পেজে ঠিকানা ও মেনু দেখা যাবে।'],
     ['স্টোর কীভাবে খুলব?', 'স্টোর খুলুন নির্বাচন করে প্ল্যান বাছাই করুন, লোকেশন ও অ্যাকাউন্টের তথ্য পূরণ করে শর্তে সম্মতি দিন। পেইড প্ল্যানের মালিকরা সাবস্ক্রিপশন পেজ থেকে পেমেন্ট জমা দেবেন।'],
     ['পেইড স্টোর কখন পাবলিক হবে?', 'প্ল্যাটফর্ম অ্যাডমিন সাবস্ক্রিপশন পেমেন্ট যাচাই করার পর স্টোর পাবলিক হবে।'],
     ['বার্ষিক সাবস্ক্রিপশন কীভাবে কাজ করে?', '১২ মাসের সাবস্ক্রিপশনে ১০ মাসের টাকা দিতে হয়। ২ মাস ফ্রি; অনুমোদনের পর পূর্ণ ১২ মাসের সেবা চালু হবে।'],
@@ -30,12 +30,12 @@ const faq = {
 
 const policies = {
   terms: {
-    en: ['Store owners must provide accurate account, business and area-location details.', 'Owners are responsible for menu items, prices, order fulfillment and customer service.', 'Paid features and public listing begin only after payment verification.', 'Owners must review the selected plan, payment number and amount before paying.', 'Customers must submit accurate order details and may review only eligible orders.', 'FoodWell may restrict access for misuse, fraud or violation of these terms.', 'All subscription and service payments are non-refundable. No refund is provided.'],
-    bn: ['স্টোর মালিককে অ্যাকাউন্ট, ব্যবসা ও এলাকার সঠিক তথ্য দিতে হবে।', 'মেনু, মূল্য, অর্ডার পূরণ এবং গ্রাহকসেবার দায়িত্ব স্টোর মালিকের।', 'পেমেন্ট যাচাইয়ের পর পেইড সুবিধা ও পাবলিক স্টোর চালু হবে।', 'টাকা দেওয়ার আগে নির্বাচিত প্ল্যান, পেমেন্ট নম্বর ও পরিমাণ যাচাই করুন।', 'গ্রাহককে অর্ডারের সঠিক তথ্য দিতে হবে এবং কেবল যোগ্য অর্ডারেই রিভিউ দেওয়া যাবে।', 'অপব্যবহার, জালিয়াতি বা শর্ত ভঙ্গ হলে FoodWell অ্যাক্সেস সীমিত করতে পারে।', 'সাবস্ক্রিপশন ও সেবার কোনো পেমেন্ট ফেরতযোগ্য নয়। কোনো রিফান্ড দেওয়া হবে না।'],
+    en: ['Store owners must provide accurate account, business and address details.', 'Owners are responsible for menu items, prices, order fulfillment and customer service.', 'Paid features and public listing begin only after payment verification.', 'Owners must review the selected plan, payment number and amount before paying.', 'Customers must submit accurate order details and may review only eligible orders.', 'FoodWell may restrict access for misuse, fraud or violation of these terms.', 'All subscription and service payments are non-refundable. No refund is provided.'],
+    bn: ['স্টোর মালিককে অ্যাকাউন্ট, ব্যবসা ও ঠিকানার সঠিক তথ্য দিতে হবে।', 'মেনু, মূল্য, অর্ডার পূরণ এবং গ্রাহকসেবার দায়িত্ব স্টোর মালিকের।', 'পেমেন্ট যাচাইয়ের পর পেইড সুবিধা ও পাবলিক স্টোর চালু হবে।', 'টাকা দেওয়ার আগে নির্বাচিত প্ল্যান, পেমেন্ট নম্বর ও পরিমাণ যাচাই করুন।', 'গ্রাহককে অর্ডারের সঠিক তথ্য দিতে হবে এবং কেবল যোগ্য অর্ডারেই রিভিউ দেওয়া যাবে।', 'অপব্যবহার, জালিয়াতি বা শর্ত ভঙ্গ হলে FoodWell অ্যাক্সেস সীমিত করতে পারে।', 'সাবস্ক্রিপশন ও সেবার কোনো পেমেন্ট ফেরতযোগ্য নয়। কোনো রিফান্ড দেওয়া হবে না।'],
   },
   privacy: {
-    en: ['FoodWell stores account, business, menu, order and payment-verification data to operate the service.', 'A store address and its division, district and area are used to show local stores to customers.', 'If you grant browser location permission and choose automatic address lookup, your coordinates are sent to OpenStreetMap Nominatim to identify the address. You may instead enter the location manually.', 'Customer names, phone numbers and delivery addresses are shared with the store only to process an order.', 'Never share account passwords, customer PINs or payment credentials.'],
-    bn: ['সেবা চালাতে FoodWell অ্যাকাউন্ট, ব্যবসা, মেনু, অর্ডার ও পেমেন্ট যাচাইয়ের তথ্য সংরক্ষণ করে।', 'গ্রাহককে এলাকার স্টোর দেখাতে স্টোরের ঠিকানা, বিভাগ, জেলা ও এলাকা ব্যবহার করা হয়।', 'ব্রাউজারের লোকেশন পারমিশন দিয়ে স্বয়ংক্রিয় ঠিকানা খুঁজলে আপনার কোঅর্ডিনেট ঠিকানা শনাক্ত করার জন্য OpenStreetMap Nominatim-এ পাঠানো হয়। চাইলে নিজে লোকেশন লিখতে পারবেন।', 'অর্ডার পূরণ করতে গ্রাহকের নাম, ফোন ও ডেলিভারি ঠিকানা শুধু সংশ্লিষ্ট স্টোরের সঙ্গে শেয়ার করা হয়।', 'অ্যাকাউন্ট পাসওয়ার্ড, গ্রাহক PIN বা পেমেন্টের গোপন তথ্য কাউকে দেবেন না।'],
+    en: ['FoodWell stores account, business, menu, order and payment-verification data to operate the service.', 'A store address, division and district are used to help customers discover stores.', 'If you grant browser location permission and choose automatic address lookup, your coordinates are sent to OpenStreetMap Nominatim to identify the address. You may instead enter the location manually.', 'Customer names, phone numbers and delivery addresses are shared with the store only to process an order.', 'Never share account passwords, customer PINs or payment credentials.'],
+    bn: ['সেবা চালাতে FoodWell অ্যাকাউন্ট, ব্যবসা, মেনু, অর্ডার ও পেমেন্ট যাচাইয়ের তথ্য সংরক্ষণ করে।', 'গ্রাহককে স্টোর খুঁজে পেতে সাহায্য করতে স্টোরের ঠিকানা, বিভাগ ও জেলা ব্যবহার করা হয়।', 'ব্রাউজারের লোকেশন পারমিশন দিয়ে স্বয়ংক্রিয় ঠিকানা খুঁজলে আপনার কোঅর্ডিনেট ঠিকানা শনাক্ত করার জন্য OpenStreetMap Nominatim-এ পাঠানো হয়। চাইলে নিজে লোকেশন লিখতে পারবেন।', 'অর্ডার পূরণ করতে গ্রাহকের নাম, ফোন ও ডেলিভারি ঠিকানা শুধু সংশ্লিষ্ট স্টোরের সঙ্গে শেয়ার করা হয়।', 'অ্যাকাউন্ট পাসওয়ার্ড, গ্রাহক PIN বা পেমেন্টের গোপন তথ্য কাউকে দেবেন না।'],
   },
   refund: {
     en: ['FoodWell has a no-refund policy.', 'Subscription, renewal and service payments are non-refundable after submission or verification.', 'Please confirm your plan, billing period, amount and receiving number before sending payment.', 'If you need help with a payment, contact FoodWell support; a support request does not create refund eligibility.'],

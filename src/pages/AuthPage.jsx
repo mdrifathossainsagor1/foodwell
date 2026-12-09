@@ -5,7 +5,6 @@ import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
 import { divisions, districtsByDivision, reverseGeocodeBangladesh } from '../locationData'
-import { areasByDistrict } from '../bangladeshAreas'
 
 export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, cloudflareRuntime, mode, language, onChangeLanguage }) {
   const [signup, setSignup] = useState(mode === 'signup')
@@ -14,7 +13,6 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
   const [division, setDivision] = useState('')
   const [district, setDistrict] = useState('')
   const [locationBusy, setLocationBusy] = useState(false)
-  const [area, setArea] = useState('')
   const [detailLocation, setDetailLocation] = useState('')
   const [coordinates, setCoordinates] = useState({ latitude: '', longitude: '' })
   const [availablePlans, setAvailablePlans] = useState([])
@@ -50,11 +48,9 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
         if (result.division && result.district) {
           setDivision(result.division)
           setDistrict(result.district)
-          setArea(result.area)
           setDetailLocation(result.detailLocation)
-          if (!result.area) setError('Choose an area from the list; this location could not be matched automatically.')
         } else {
-          setError('We saved your coordinates, but could not identify the area. Please select division, district and area manually.')
+          setError('We saved your coordinates, but could not identify the division and district. Please select them manually.')
         }
       } catch (locationError) {
         setError(locationError.message)
@@ -171,10 +167,9 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
               </div>
               <label>Referral code (optional)<input name="referralCode" autoComplete="off" maxLength="32" placeholder="Enter a referral code" /></label>
               <div className="form-columns">
-                <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict(''); setArea('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
-                <label>District<select name="district" required value={district} onChange={(event) => { setDistrict(event.target.value); setArea('') }} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
+                <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
+                <label>District<select name="district" required value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
               </div>
-              <label>Area / Thana<select name="area" required value={area} onChange={(event) => setArea(event.target.value)} disabled={!district}><option value="" disabled>{district ? 'Select area / thana' : 'Select district first'}</option>{area && !areasByDistrict[district]?.includes(area) && <option value={area}>{area}</option>}{(areasByDistrict[district] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
               <label>Detailed location / address<textarea name="detailLocation" rows="2" maxLength="500" value={detailLocation} onChange={(event) => setDetailLocation(event.target.value)} placeholder="House, road, landmark or shop address" /></label>
               <input type="hidden" name="latitude" value={coordinates.latitude} />
               <input type="hidden" name="longitude" value={coordinates.longitude} />

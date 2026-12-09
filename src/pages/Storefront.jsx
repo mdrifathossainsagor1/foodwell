@@ -416,7 +416,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
     setAccountError('')
     try {
       const action = accountMode === 'register' ? 'register' : 'login'
-      const result = await request(`/api/store/${encodeURIComponent(slug)}/customer/${action}`, {
+      const result = await request(`/api/customer/${action}`, {
         method: 'POST',
         body: {
           ...(accountMode === 'register' ? { name: formData.get('accountName') } : {}),
@@ -439,7 +439,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
     setAccountBusy(true)
     setAccountError('')
     try {
-      await request(`/api/store/${encodeURIComponent(slug)}/customer/logout`, { method: 'POST', body: {} })
+      await request('/api/customer/logout', { method: 'POST', body: {} })
       setCustomer(null)
       setCustomerOrders([])
     } catch (error) {
@@ -476,6 +476,10 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const isQrTable = Boolean(record.selectedTable)
   const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0)
   const showCartBar = itemCount > 0 && !success
+  const restaurantLocation = [restaurant.detail_location || restaurant.address, restaurant.district, restaurant.division]
+    .filter(Boolean)
+    .filter((part, index, parts) => !parts.slice(0, index).some((previous) => previous.toLowerCase().includes(part.toLowerCase())))
+    .join(', ')
   return (
     <main className={`fs${showCartBar ? ' has-cartbar' : ''}`}>
       <style>{css}</style>
@@ -483,7 +487,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         <div className="fs-wrap fs-header-inner">
         <div className="fs-brand">
           <span className="fs-logo"><BrandLogo />{restaurant.logo_path && <img src={restaurant.logo_path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
-          <div><h1>{restaurant.name}</h1><small>{restaurant.address || 'Restaurant · Online ordering'}</small></div>
+          <div><h1>{restaurant.name}</h1><small>{restaurantLocation || 'Restaurant · Online ordering'}</small></div>
         </div>
         <div className="fs-header-actions">
           {restaurant.phone && <a className="fs-phone" href={`tel:${restaurant.phone}`}>Call {restaurant.phone}</a>}
@@ -535,7 +539,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
               <div className="fs-total"><span>Subtotal</span><b>{money(subtotal)}</b><span>Tax ({taxRate}%)</span><b>{money(tax)}</b><strong>Total</strong><strong>{money(subtotal + tax)}</strong></div>
               <div className="fs-note"><strong>Typical preparation: about {restaurant.preparation_time_minutes || 20} minutes</strong><span>The restaurant will confirm your order before preparation starts.</span></div>
               <div className="fs-fields">
-                {customer ? <><input type="hidden" name="customerName" value={customer.name} /><input type="hidden" name="customerPhone" value={customer.phone} /><div className="fs-signed">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div></> : <><label>Your name<input name="customerName" autoComplete="name" required maxLength="100" /></label><label>Phone number<input name="customerPhone" type="tel" autoComplete="tel" required maxLength="40" /></label><label>Customer PIN<input name="customerPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete="new-password" required /><small>Set a private 6–12 digit PIN for secure order history access.</small></label></>}
+                {customer ? <div className="fs-signed">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div> : <div className="fs-signed">Sign in or create your FoodWell customer account above to place an order at any store.</div>}
                 <label>Restaurant branch<select value={record.selectedBranch?.id || ''} disabled={record.branches.length <= 1} onChange={(event) => {
                   setSelectedTableId('')
                   setSelectedSeatNumbers([])
@@ -554,7 +558,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
               </div>
               {orderError && <div className="fs-error" role="alert">{orderError}</div>}
               <div className="fs-hint">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
-              <button className="fs-primary" disabled={!cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && (!selectedOrderTable || !selectedSeatNumbers.length))}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : `Send order request · ${money(subtotal + tax)}`}</button>
+              <button className="fs-primary" disabled={!customer || !cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && (!selectedOrderTable || !selectedSeatNumbers.length))}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : !customer ? 'Sign in to order' : `Send order request · ${money(subtotal + tax)}`}</button>
             </form>
           )}
         </aside>
@@ -587,7 +591,7 @@ function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmi
   }, [hasPendingCountdown])
 
   return (
-    <section className={`fs-account${customer ? '' : ' is-guest'}`}>
+    <section className={`fs-account${customer ? '' : ' is-guest'}`} id="customer-account">
       <div className="fs-account-head"><div><span className="fs-eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <button className="fs-link" disabled={busy} onClick={onSignOut}>Sign out</button>}</div>
       {customer ? orders.length ? <div className="fs-history">{orders.map((order) => <article className="fs-order" key={order.id}>
         <div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`fs-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>
@@ -602,7 +606,7 @@ function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmi
         {order.status === 'completed' && (order.has_review
           ? <span className="fs-meta">Thanks — your feedback has been sent to the restaurant.</span>
           : <OrderReviewForm order={order} onSubmit={onReview} />)}
-      </article>)}</div> : <p className="fs-copy">Your past and current orders will appear here.</p> : <><p className="fs-copy">Sign in to find your order status and place future orders faster. New customers can create an account here or securely during checkout.</p><div className="fs-tabs"><button type="button" className={mode === 'login' ? 'is-selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'is-selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="fs-account-form" onSubmit={onSubmit}>{mode === 'register' && <label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label>}<label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /><small>Use the 6–12 digit PIN you set when registering.</small></label><button className="fs-secondary" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in and view orders'}</button></form></>}
+      </article>)}</div> : <p className="fs-copy">Your orders at this store will appear here.</p> : <><p className="fs-copy">Sign in once with your FoodWell customer account to order from any store and track your orders.</p><div className="fs-tabs"><button type="button" className={mode === 'login' ? 'is-selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'is-selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="fs-account-form" onSubmit={onSubmit}>{mode === 'register' && <label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label>}<label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete={mode === 'register' ? 'new-password' : 'current-password'} /><small>{mode === 'register' ? 'Create a private 6–12 digit PIN for your FoodWell account.' : 'Use your FoodWell customer PIN.'}</small></label><button className="fs-secondary" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in to FoodWell'}</button></form></>}
       {error && <div className="fs-error" role="alert">{error}</div>}
     </section>
   )

@@ -211,6 +211,38 @@ function setStoreCustomerSession(req, restaurantId, customer) {
   }
 }
 
+function getGlobalCustomer(req) {
+  const customerId = req.session.globalCustomerId
+  if (!customerId) return null
+  return db.prepare('SELECT id, full_name, phone, pin_hash, created_at FROM global_customers WHERE id = ?')
+    .get(customerId) || null
+}
+
+function getGlobalStoreCustomer(req, restaurant, globalCustomer = getGlobalCustomer(req)) {
+  if (!globalCustomer) return null
+  let customer = db.prepare(`SELECT id, restaurant_id, global_customer_id, full_name, phone
+    FROM customers WHERE restaurant_id = ? AND global_customer_id = ?`)
+    .get(restaurant.id, globalCustomer.id)
+  if (!customer) {
+    const id = crypto.randomUUID()
+    db.prepare(`INSERT OR IGNORE INTO customers
+      (id, restaurant_id, global_customer_id, full_name, phone, pin_hash, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, restaurant.id, globalCustomer.id, globalCustomer.full_name, globalCustomer.phone,
+        globalCustomer.pin_hash, globalCustomer.created_at)
+    customer = db.prepare(`SELECT id, restaurant_id, global_customer_id, full_name, phone
+      FROM customers WHERE restaurant_id = ? AND global_customer_id = ?`)
+      .get(restaurant.id, globalCustomer.id)
+    if (!customer) throw new Error('Unable to create the customer profile for this store.')
+  }
+  if (db.prepare('SELECT 1 FROM customer_blocks WHERE restaurant_id = ? AND customer_id = ?')
+    .get(restaurant.id, customer.id)) {
+    throw httpError(403, 'This customer cannot place online orders at this store. Contact the restaurant.')
+  }
+  setStoreCustomerSession(req, restaurant.id, customer)
+  return customer
+}
+
 function createSlug(value) {
   return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48)
@@ -800,29 +832,6 @@ async function createStoreCustomer(req, restaurant, input) {
   return customer
 }
 
-async function ensureStoreCustomer(req, restaurant, input) {
-  const name = cleanText(input.customerName, 'Customer name', 100, { required: true })
-  const phone = normalizePhone(input.customerPhone)
-  let customer = db.prepare('SELECT * FROM customers WHERE restaurant_id = ? AND phone = ?')
-    .get(restaurant.id, phone)
-  if (!customer) return createStoreCustomer(req, restaurant, { ...input, customerName: name, customerPhone: phone })
-  const sessionCustomer = getStoreCustomer(req, restaurant.id)
-  const nameMatches = customer.full_name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()
-  if (!nameMatches) throw httpError(401, 'Customer name, phone, or PIN is incorrect.')
-  if (sessionCustomer?.id !== customer.id) {
-    const pin = cleanText(input.customerPin, 'Customer PIN', 12, { required: true })
-    if (!/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
-      throw httpError(401, 'Customer name, phone, or PIN is incorrect.')
-    }
-  }
-  if (db.prepare('SELECT 1 FROM customer_blocks WHERE restaurant_id = ? AND customer_id = ?')
-    .get(restaurant.id, customer.id)) {
-    throw httpError(403, 'This customer cannot place online orders at this store. Contact the restaurant.')
-  }
-  setStoreCustomerSession(req, restaurant.id, customer)
-  return { id: customer.id, full_name: customer.full_name, phone: customer.phone }
-}
-
 function validateSeatNumbers(input, table, restaurant) {
   if (!table) return []
   if (!Array.isArray(input.seatNumbers) || input.seatNumbers.length === 0 || input.seatNumbers.length > 100) {
@@ -1065,7 +1074,6 @@ app.get('/api/public/tutorials', (_req, res) => {
 app.get('/api/public/stores', (req, res) => {
   const division = cleanText(req.query.division || '', 'Division', 80)
   const district = cleanText(req.query.district || '', 'District', 80)
-  const area = cleanText(req.query.area || '', 'Area', 120)
   const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 60)
   const offset = Math.max(Number(req.query.offset) || 0, 0)
   if (!Number.isInteger(limit) || !Number.isInteger(offset)) throw httpError(400, 'Store page is invalid.')
@@ -1077,7 +1085,6 @@ app.get('/api/public/stores', (req, res) => {
   const params = []
   if (division) { sql += ' AND LOWER(r.division)=LOWER(?)'; params.push(division) }
   if (district) { sql += ' AND LOWER(r.district)=LOWER(?)'; params.push(district) }
-  if (area) { sql += ' AND LOWER(r.area) LIKE LOWER(?)'; params.push(`%${area}%`) }
   sql += ' ORDER BY average_rating DESC,r.name ASC LIMIT ? OFFSET ?'
   params.push(limit, offset)
   const stores = db.prepare(sql).all(...params)
@@ -1174,7 +1181,7 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   const phone = cleanText(req.body.phone || '', 'Phone number', 40)
   const division = cleanText(req.body.division || '', 'Division', 80)
   const district = cleanText(req.body.district || '', 'District', 80)
-  const area = cleanText(req.body.area || '', 'Area', 120)
+  const area = ''
   const detailLocation = cleanText(req.body.detailLocation || '', 'Detailed location', 500)
   const latitude = req.body.latitude === '' || req.body.latitude == null ? null : Number(req.body.latitude)
   const longitude = req.body.longitude === '' || req.body.longitude == null ? null : Number(req.body.longitude)
@@ -1186,7 +1193,7 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   const referralCode = cleanText(req.body.referralCode || '', 'Referral code', 32).toUpperCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw httpError(400, 'Enter a valid email address.')
   if (!termsAccepted) throw httpError(400, 'Accept the Terms and Conditions to create a store.')
-  if (!division || !district || !area) throw httpError(400, 'Select division, district, and area.')
+  if (!division || !district) throw httpError(400, 'Select division and district.')
   if (!selectedPlan || !selectedPlan.is_active) throw httpError(400, 'That subscription plan is unavailable.')
   if (typeof password !== 'string' || password.length < 12 || password.length > 128) {
     throw httpError(400, 'Password must be between 12 and 128 characters.')
@@ -1580,7 +1587,7 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   const detailLocation = cleanText(req.body.detailLocation ?? current.detail_location ?? req.body.address ?? '', 'Detailed location', 500)
   const latitudeValue = req.body.latitude === undefined ? current.latitude : req.body.latitude === '' ? null : Number(req.body.latitude)
   const longitudeValue = req.body.longitude === undefined ? current.longitude : req.body.longitude === '' ? null : Number(req.body.longitude)
-  if (!division || !district || !area) throw httpError(400, 'Select division, district, and area.')
+  if (!division || !district) throw httpError(400, 'Select division and district.')
   if ((latitudeValue !== null && latitudeValue !== undefined && (!Number.isFinite(latitudeValue) || latitudeValue < -90 || latitudeValue > 90))
     || (longitudeValue !== null && longitudeValue !== undefined && (!Number.isFinite(longitudeValue) || longitudeValue < -180 || longitudeValue > 180))) {
     throw httpError(400, 'Store coordinates are invalid.')
@@ -2035,10 +2042,55 @@ app.post('/api/store/:slug/presence', presenceLimiter, (req, res) => {
   res.json({ ok: true })
 })
 
+app.get('/api/customer/me', (req, res) => {
+  const customer = getGlobalCustomer(req)
+  res.json({ customer: customer ? { id: customer.id, name: customer.full_name, phone: customer.phone } : null })
+})
+
+app.post('/api/customer/register', authLimiter, async (req, res) => {
+  const name = cleanText(req.body.name, 'Customer name', 100, { required: true })
+  const phone = normalizePhone(req.body.phone)
+  const pin = cleanText(req.body.pin, 'Customer PIN', 12, { required: true })
+  if (!/^\d{6,12}$/.test(pin)) throw httpError(400, 'Set a customer PIN with 6 to 12 digits.')
+  const id = crypto.randomUUID()
+  const pinHash = await bcrypt.hash(pin, 12)
+  try {
+    db.prepare(`INSERT INTO global_customers (id, full_name, phone, pin_hash, created_at)
+      VALUES (?, ?, ?, ?, ?)`).run(id, name, phone, pinHash, new Date().toISOString())
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'An account already uses this phone number. Sign in instead.')
+    throw error
+  }
+  req.session.globalCustomerId = id
+  req.session.storeCustomers = {}
+  res.status(201).json({ customer: { id, name, phone } })
+})
+
+app.post('/api/customer/login', authLimiter, async (req, res) => {
+  const phone = normalizePhone(req.body.phone)
+  const pin = cleanText(req.body.pin, 'Customer PIN', 12, { required: true })
+  const customer = db.prepare('SELECT id, full_name, phone, pin_hash FROM global_customers WHERE phone = ?')
+    .get(phone)
+  if (!customer || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
+    throw httpError(401, 'Customer phone or PIN is incorrect.')
+  }
+  req.session.globalCustomerId = customer.id
+  req.session.storeCustomers = {}
+  res.json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
+})
+
+app.post('/api/customer/logout', (req, res) => {
+  delete req.session.globalCustomerId
+  req.session.storeCustomers = {}
+  res.json({ ok: true })
+})
+
 app.get('/api/store/:slug/customer/me', (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const customer = getStoreCustomer(req, restaurant.id)
+  const customer = getGlobalCustomer(req)
+    ? getGlobalStoreCustomer(req, restaurant)
+    : getStoreCustomer(req, restaurant.id)
   res.json({ customer: customer ? { id: customer.id, name: customer.full_name, phone: customer.phone } : null })
 })
 
@@ -2070,7 +2122,9 @@ app.post('/api/store/:slug/customer/login', authLimiter, async (req, res) => {
 app.get('/api/store/:slug/customer/orders', (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const customer = getStoreCustomer(req, restaurant.id)
+  const customer = getGlobalCustomer(req)
+    ? getGlobalStoreCustomer(req, restaurant)
+    : getStoreCustomer(req, restaurant.id)
   if (!customer) throw httpError(401, 'Sign in with your phone number and PIN to view orders.')
   const orders = db.prepare(`
     SELECT o.id, o.order_number, o.daily_serial, o.order_day, o.status,
@@ -2102,7 +2156,9 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
 app.post('/api/store/:slug/customer/orders/:orderId/review', (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const customer = getStoreCustomer(req, restaurant.id)
+  const customer = getGlobalCustomer(req)
+    ? getGlobalStoreCustomer(req, restaurant)
+    : getStoreCustomer(req, restaurant.id)
   if (!customer) throw httpError(401, 'Sign in with your phone number and PIN to leave feedback.')
   const order = db.prepare(`SELECT id FROM orders WHERE id=? AND restaurant_id=? AND customer_id=?
     AND source='store' AND status='completed'`).get(req.params.orderId, restaurant.id, customer.id)
@@ -2183,7 +2239,9 @@ app.post('/api/store/:slug/orders', async (req, res) => {
     cleanText(req.body.paymentSenderNumber, 'Sender mobile number', 40, { required: true })
     cleanText(req.body.paymentMethodId, 'Payment method', 80, { required: true })
   }
-  const customer = await ensureStoreCustomer(req, restaurant, req.body)
+  const globalCustomer = getGlobalCustomer(req)
+  if (!globalCustomer) throw httpError(401, 'Sign in with your FoodWell customer account to place an order.')
+  const customer = getGlobalStoreCustomer(req, restaurant, globalCustomer)
   const order = createOrder(restaurant, {
     ...req.body,
     customerName: customer.full_name,

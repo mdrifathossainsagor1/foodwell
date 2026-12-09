@@ -568,6 +568,38 @@ async function storeCustomer(env, session, restaurantId) {
   return id ? dbFirst(env, 'SELECT id, restaurant_id, full_name, phone FROM customers WHERE id = ? AND restaurant_id = ?', id, restaurantId) : null
 }
 
+async function findGlobalCustomer(env, session) {
+  return session.globalCustomerId
+    ? dbFirst(env, 'SELECT id,full_name,phone,pin_hash,created_at FROM global_customers WHERE id=?', session.globalCustomerId)
+    : null
+}
+
+async function currentStoreCustomer(env, session, restaurant) {
+  const globalCustomer = await findGlobalCustomer(env, session)
+  return globalCustomer
+    ? globalStoreProfile(env, restaurant, globalCustomer)
+    : storeCustomer(env, session, restaurant.id)
+}
+
+async function globalStoreProfile(env, restaurant, globalCustomer) {
+  if (!globalCustomer) return null
+  let customer = await dbFirst(env, `SELECT id,restaurant_id,global_customer_id,full_name,phone
+    FROM customers WHERE restaurant_id=? AND global_customer_id=?`, restaurant.id, globalCustomer.id)
+  if (!customer) {
+    await dbRun(env, `INSERT OR IGNORE INTO customers
+      (id,restaurant_id,global_customer_id,full_name,phone,pin_hash,created_at) VALUES (?,?,?,?,?,?,?)`,
+    crypto.randomUUID(), restaurant.id, globalCustomer.id, globalCustomer.full_name, globalCustomer.phone,
+    globalCustomer.pin_hash, globalCustomer.created_at)
+    customer = await dbFirst(env, `SELECT id,restaurant_id,global_customer_id,full_name,phone
+      FROM customers WHERE restaurant_id=? AND global_customer_id=?`, restaurant.id, globalCustomer.id)
+    if (!customer) throw new Error('Unable to create the customer profile for this store.')
+  }
+  const blocked = await dbFirst(env, 'SELECT 1 AS blocked FROM customer_blocks WHERE restaurant_id=? AND customer_id=?',
+    restaurant.id, customer.id)
+  if (blocked) fail(403, 'This customer cannot place online orders at this store. Contact the restaurant.')
+  return customer
+}
+
 async function authorizeStaff(env, session) {
   if (!session.staffId) fail(401, 'Please sign in with your staff account.')
   const staff = await dbFirst(env, `SELECT s.id,s.restaurant_id,s.branch_id,s.full_name,s.phone,s.role,
@@ -846,48 +878,6 @@ async function updateSession(session, values, env) {
   return { session: next, token }
 }
 
-async function customerAccount(env, session, restaurant, input, create = false) {
-  const name = cleanText(input.customerName, 'Customer name', 100, { required: true })
-  const phone = normalizePhone(input.customerPhone)
-  let customer = await dbFirst(env, 'SELECT * FROM customers WHERE restaurant_id = ? AND phone = ?', restaurant.id, phone)
-  if (!customer && !create) return null
-  if (!customer) {
-    const pin = cleanText(input.customerPin, 'Customer PIN', 12, { required: true })
-    if (!/^\d{6,12}$/.test(pin)) fail(400, 'Set a customer PIN with 6 to 12 digits.')
-    const id = crypto.randomUUID()
-    const pinHash = await customerPinHash(env, id, pin)
-    const createdAt = new Date().toISOString()
-    try {
-      await dbRun(env, 'INSERT INTO customers (id, restaurant_id, full_name, phone, pin_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-        id, restaurant.id, name, phone, pinHash, createdAt)
-    } catch (error) {
-      if (String(error.message).includes('UNIQUE')) fail(409, 'An account already uses this phone. Sign in with its customer PIN.')
-      throw error
-    }
-    customer = { id, restaurant_id: restaurant.id, full_name: name, phone, pin_hash: pinHash, created_at: createdAt }
-    const legacy = await dbAll(env, 'SELECT id, customer_phone FROM orders WHERE restaurant_id = ? AND customer_id IS NULL AND customer_phone != \'\'', restaurant.id)
-    const attach = legacy.filter((order) => phoneDigits(order.customer_phone) === phoneDigits(phone))
-    if (attach.length) {
-      await env.DB.batch(attach.map((order) => env.DB.prepare(
-        'UPDATE orders SET customer_id = ? WHERE id = ? AND customer_id IS NULL',
-      ).bind(id, order.id)))
-    }
-  } else {
-    const sameName = customer.full_name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase()
-    if (!sameName) fail(401, 'Customer name, phone, or PIN is incorrect.')
-    const sessionId = session.storeCustomers?.[restaurant.id]
-    if (sessionId !== customer.id) {
-      const pin = cleanText(input.customerPin, 'Customer PIN', 12, { required: true })
-      if (!/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
-        fail(401, 'Customer name, phone, or PIN is incorrect.')
-      }
-    }
-  }
-  const blocked = await dbFirst(env, 'SELECT 1 AS blocked FROM customer_blocks WHERE restaurant_id = ? AND customer_id = ?', restaurant.id, customer.id)
-  if (blocked) fail(403, 'This customer cannot place online orders at this store. Contact the restaurant.')
-  return customer
-}
-
 function isSubscriptionActive(restaurant) {
   return Boolean(restaurant?.is_active
     && restaurant.subscription_status === 'active'
@@ -923,7 +913,7 @@ async function handleApi(request, env, ctx) {
   const path = url.pathname
   const route = (pattern) => matchPath(path, pattern)
   const authLimited = method === 'POST' && (
-    ['/api/auth/admin/bootstrap', '/api/auth/signup', '/api/auth/login', '/api/staff/login'].includes(path)
+    ['/api/auth/admin/bootstrap', '/api/auth/signup', '/api/auth/login', '/api/staff/login', '/api/customer/register', '/api/customer/login'].includes(path)
     || /^\/api\/store\/[^/]+\/customer\/(?:register|login)$/.test(path)
   )
   if (authLimited) {
@@ -961,7 +951,6 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/public/stores' && method === 'GET') {
     const division = cleanText(url.searchParams.get('division') || '', 'Division', 80)
     const district = cleanText(url.searchParams.get('district') || '', 'District', 80)
-    const area = cleanText(url.searchParams.get('area') || '', 'Area', 120)
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 24, 1), 60)
     const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0)
     if (!Number.isInteger(limit) || !Number.isInteger(offset)) fail(400, 'Store page is invalid.')
@@ -973,7 +962,6 @@ async function handleApi(request, env, ctx) {
     const params = []
     if (division) { sql += ' AND LOWER(r.division)=LOWER(?)'; params.push(division) }
     if (district) { sql += ' AND LOWER(r.district)=LOWER(?)'; params.push(district) }
-    if (area) { sql += ' AND LOWER(r.area) LIKE LOWER(?)'; params.push(`%${area}%`) }
     sql += ' ORDER BY average_rating DESC,r.name ASC LIMIT ? OFFSET ?'
     params.push(limit, offset)
     const stores = await dbAll(env, sql, ...params)
@@ -1031,6 +1019,42 @@ async function handleApi(request, env, ctx) {
     assertCsrf(request, ctx.session)
   }
 
+  if (path === '/api/customer/me' && method === 'GET') {
+    const customer = await findGlobalCustomer(env, ctx.session)
+    return json({ customer: customer ? { id: customer.id, name: customer.full_name, phone: customer.phone } : null })
+  }
+  if (path === '/api/customer/register' && method === 'POST') {
+    const name = cleanText(input.name, 'Customer name', 100, { required: true })
+    const phone = normalizePhone(input.phone)
+    const pin = cleanText(input.pin, 'Customer PIN', 12, { required: true })
+    if (!/^\d{6,12}$/.test(pin)) fail(400, 'Set a customer PIN with 6 to 12 digits.')
+    const id = crypto.randomUUID()
+    const pinHash = await customerPinHash(env, id, pin)
+    try {
+      await dbRun(env, `INSERT INTO global_customers (id,full_name,phone,pin_hash,created_at) VALUES (?,?,?,?,?)`,
+        id, name, phone, pinHash, new Date().toISOString())
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE')) fail(409, 'An account already uses this phone number. Sign in instead.')
+      throw error
+    }
+    await setSession({ globalCustomerId: id, storeCustomers: {} })
+    return json({ customer: { id, name, phone } }, 201)
+  }
+  if (path === '/api/customer/login' && method === 'POST') {
+    const phone = normalizePhone(input.phone)
+    const pin = cleanText(input.pin, 'Customer PIN', 12, { required: true })
+    const customer = await dbFirst(env, 'SELECT id,full_name,phone,pin_hash FROM global_customers WHERE phone=?', phone)
+    if (!customer || !/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
+      fail(401, 'Customer phone or PIN is incorrect.')
+    }
+    await setSession({ globalCustomerId: customer.id, storeCustomers: {} })
+    return json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
+  }
+  if (path === '/api/customer/logout' && method === 'POST') {
+    await setSession({ globalCustomerId: null, storeCustomers: {} })
+    return json({ ok: true })
+  }
+
   if (path === '/api/auth/credential' && method === 'GET') {
     const email = url.searchParams.get('email')
     const user = email === null
@@ -1073,7 +1097,7 @@ async function handleApi(request, env, ctx) {
     const address = cleanText(input.address || '', 'Address', 500)
     const division = cleanText(input.division || '', 'Division', 80)
     const district = cleanText(input.district || '', 'District', 80)
-    const area = cleanText(input.area || '', 'Area', 120)
+    const area = ''
     const detailLocation = cleanText(input.detailLocation || '', 'Detailed location', 500)
     const latitude = input.latitude === '' || input.latitude == null ? null : Number(input.latitude)
     const longitude = input.longitude === '' || input.longitude == null ? null : Number(input.longitude)
@@ -1085,7 +1109,7 @@ async function handleApi(request, env, ctx) {
     const referralCode = cleanText(input.referralCode || '', 'Referral code', 32).toUpperCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.')
     if (!termsAccepted) fail(400, 'Accept the Terms and Conditions to create a store.')
-    if (!division || !district || !area) fail(400, 'Select division, district, and area.')
+    if (!division || !district) fail(400, 'Select division and district.')
     if (!selectedPlan || !selectedPlan.is_active) fail(400, 'That subscription plan is unavailable.')
     const passwordLength = Number(input.passwordLength)
     if (!Number.isInteger(passwordLength) || passwordLength < 12 || passwordLength > 128) fail(400, 'Password must be between 12 and 128 characters.')
@@ -1467,7 +1491,7 @@ async function handleApi(request, env, ctx) {
     const detailLocation = cleanText(input.detailLocation ?? current.detail_location ?? input.address ?? '', 'Detailed location', 500)
     const latitudeValue = input.latitude === undefined ? current.latitude : input.latitude === '' ? null : Number(input.latitude)
     const longitudeValue = input.longitude === undefined ? current.longitude : input.longitude === '' ? null : Number(input.longitude)
-    if (!division || !district || !area) fail(400, 'Select division, district, and area.')
+    if (!division || !district) fail(400, 'Select division and district.')
     if ((latitudeValue !== null && latitudeValue !== undefined && (!Number.isFinite(latitudeValue) || latitudeValue < -90 || latitudeValue > 90))
       || (longitudeValue !== null && longitudeValue !== undefined && (!Number.isFinite(longitudeValue) || longitudeValue < -180 || longitudeValue > 180))) {
       fail(400, 'Store coordinates are invalid.')
@@ -1915,7 +1939,7 @@ async function handleApi(request, env, ctx) {
   if (customerMeRoute && method === 'GET') {
     const restaurant = await findAvailableStore(env, customerMeRoute.slug)
     if (!restaurant) fail(404, 'This restaurant store is not available.')
-    const customer = await storeCustomer(env, ctx.session, restaurant.id)
+    const customer = await currentStoreCustomer(env, ctx.session, restaurant)
     return json({ customer: customer ? { id: customer.id, name: customer.full_name, phone: customer.phone } : null })
   }
   const customerRegisterRoute = route('/api/store/:slug/customer/register')
@@ -1956,7 +1980,7 @@ async function handleApi(request, env, ctx) {
   if (customerOrdersRoute && method === 'GET') {
     const restaurant = await findAvailableStore(env, customerOrdersRoute.slug)
     if (!restaurant) fail(404, 'This restaurant store is not available.')
-    const customer = await storeCustomer(env, ctx.session, restaurant.id)
+    const customer = await currentStoreCustomer(env, ctx.session, restaurant)
     if (!customer) fail(401, 'Sign in with your phone number and PIN to view orders.')
     return json({ orders: await readCustomerOrders(env, restaurant, customer) })
   }
@@ -1964,7 +1988,7 @@ async function handleApi(request, env, ctx) {
   if (customerReviewRoute && method === 'POST') {
     const restaurant = await findAvailableStore(env, customerReviewRoute.slug)
     if (!restaurant) fail(404, 'This restaurant store is not available.')
-    const customer = await storeCustomer(env, ctx.session, restaurant.id)
+    const customer = await currentStoreCustomer(env, ctx.session, restaurant)
     if (!customer) fail(401, 'Sign in with your phone number and PIN to leave feedback.')
     const order = await dbFirst(env, `SELECT id FROM orders WHERE id=? AND restaurant_id=? AND customer_id=?
       AND source='store' AND status='completed'`, customerReviewRoute.orderId, restaurant.id, customer.id)
@@ -2034,11 +2058,10 @@ async function handleApi(request, env, ctx) {
       cleanText(input.paymentSenderNumber, 'Sender mobile number', 40, { required: true })
       cleanText(input.paymentMethodId, 'Payment method', 80, { required: true })
     }
-    const customer = await customerAccount(env, ctx.session, restaurant, {
-      customerName: input.customerName, customerPhone: input.customerPhone, customerPin: input.customerPin,
-    }, true)
+    const globalCustomer = await findGlobalCustomer(env, ctx.session)
+    if (!globalCustomer) fail(401, 'Sign in with your FoodWell customer account to place an order.')
+    const customer = await globalStoreProfile(env, restaurant, globalCustomer)
     const order = await createOrder(env, restaurant, { ...input, customerName: customer.full_name, customerPhone: customer.phone }, 'store', customer.id)
-    await setSession({ storeCustomers: { ...(ctx.session.storeCustomers || {}), [restaurant.id]: customer.id } })
     const ahead = await dbFirst(env, `SELECT COUNT(*) AS count FROM orders WHERE restaurant_id=? AND order_day=?
       AND daily_serial<? AND status NOT IN ('completed','cancelled')`, restaurant.id, order.order_day, order.daily_serial)
     return json({
