@@ -1,8 +1,159 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { ArrowRight, MapPin, Search, Star, Store, Navigation } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
+
+/* Static CSS: defined once outside the component, mobile-first, no external fonts or requests. */
+const CSS = `
+.dp{--ink:#0b1a14;--deep:#08211a;--forest:#0f3a2b;--gold:#c9a24f;--gold2:#e6cf94;--paper:#f5f4ee;--muted:#5f6d66;--line:#e2e4da;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Noto Serif Bengali","Kohinoor Bangla",serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali","Kohinoor Bangla","Nirmala UI",sans-serif;
+  min-height:100vh;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+.dp *{box-sizing:border-box}
+.dp a:focus-visible,.dp button:focus-visible,.dp select:focus-visible,.dp input:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.dp-wrap{width:calc(100% - 28px);max-width:1180px;margin:0 auto}
+
+.dp-top{background:radial-gradient(520px 300px at 100% 0,rgba(201,162,79,.26),transparent 70%),linear-gradient(165deg,#06180f,#0f3a2b 60%,#08211a);color:#fff}
+.dp-nav{position:sticky;top:0;z-index:20;background:var(--deep);border-bottom:1px solid rgba(255,255,255,.06)}
+.dp-nav-in{height:60px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dp-brand{display:flex;align-items:center;gap:8px;color:inherit;text-decoration:none;font:600 1.2rem var(--serif);letter-spacing:.01em}
+.dp-brand img{width:30px;height:30px;border-radius:9px;object-fit:cover}
+.dp-actions{display:flex;align-items:center;gap:6px}
+.dp-btn{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:transparent;color:#fff;font:600 .8rem var(--sans);white-space:nowrap;cursor:pointer}
+.dp-btn.gold{background:var(--gold);border-color:var(--gold);color:#1e1606}
+.dp-greet{max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--gold2);font-size:.76rem;font-weight:600}
+
+.dp-hero{padding:34px 0 0}
+.dp-hero h1{margin:0 0 14px;font:500 clamp(2.15rem,9.5vw,4.8rem)/1.05 var(--serif);letter-spacing:-.02em;max-width:14ch;text-wrap:balance}
+.dp-hero p{margin:0;max-width:34rem;color:rgba(255,255,255,.74);font-size:1rem;line-height:1.6}
+
+.dp-panel{position:relative;z-index:2;margin:28px 0 -44px;padding:10px;border-radius:22px;background:#fff;box-shadow:0 0 0 1px rgba(201,162,79,.35),0 24px 48px -22px rgba(0,0,0,.55)}
+.dp-search{display:grid;grid-template-columns:1fr;gap:8px}
+.dp-field{display:grid;gap:2px;padding:9px 14px 2px;border-radius:14px;background:#f6f6f1;border:1px solid var(--line);color:var(--muted);font-size:.72rem;font-weight:600}
+.dp-field:focus-within{border-color:var(--gold);background:#fff}
+.dp-field select{width:100%;height:36px;border:0;background:transparent;color:var(--ink);font:600 1rem var(--sans);padding:0;outline:0;cursor:pointer}
+.dp-field select:disabled{opacity:.5}
+.dp-go-btn{min-height:52px;border:0;border-radius:14px;background:linear-gradient(135deg,#0f3a2b,#176048);color:#fff;font:700 .95rem var(--sans);display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+.dp-go-btn:active{transform:scale(.98)}
+.dp-loc{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:10px 6px 4px}
+.dp-loc button{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--forest);font:600 .82rem var(--sans);cursor:pointer}
+.dp-loc small{color:var(--muted);font-size:.74rem;line-height:1.45}
+
+.dp-results{padding:68px 0 72px}
+.dp-chips{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 26px;padding:2px 14px 6px;scroll-snap-type:x proximity;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.dp-chips::-webkit-scrollbar{display:none}
+.dp-chip{flex:none;scroll-snap-align:start;min-height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--forest);font:600 .84rem var(--sans);cursor:pointer}
+.dp-chip[aria-pressed="true"]{background:var(--forest);border-color:var(--forest);color:#fff}
+.dp-heading{display:flex;flex-direction:column;gap:4px;margin-bottom:20px}
+.dp-heading h2{margin:0;font:500 clamp(1.7rem,6vw,2.7rem)/1.15 var(--serif);letter-spacing:-.015em}
+.dp-heading small{color:var(--muted);font-size:.86rem}
+.dp-error{padding:12px 14px;border-radius:12px;background:#fff1ee;color:#a12d22;font-size:.9rem;margin:0 0 18px}
+.dp-grid{display:grid;grid-template-columns:1fr;gap:18px}
+
+.dp-card{display:flex;flex-direction:column;color:inherit;text-decoration:none;background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 0 0 1px var(--line);content-visibility:auto;contain-intrinsic-size:auto 380px}
+.dp-media{position:relative;aspect-ratio:16/10;overflow:hidden;background:linear-gradient(135deg,#dde5da,#c3d2c6);display:grid;place-items:center;color:#5a7667}
+.dp-media img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.dp-media::after{content:"";position:absolute;inset:auto 0 0;height:40%;background:linear-gradient(to top,rgba(6,24,15,.5),transparent);pointer-events:none}
+.dp-badge{position:absolute;z-index:2;top:12px;right:12px;display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;background:#fff;color:#6e5014;font-size:.8rem;font-weight:700;box-shadow:0 4px 12px -4px rgba(0,0,0,.35)}
+.dp-body{display:flex;flex-direction:column;flex:1;padding:18px 18px 16px}
+.dp-body h3{margin:0;font:600 1.22rem/1.25 var(--serif);letter-spacing:-.01em}
+.dp-addr{display:flex;gap:7px;margin-top:8px;color:var(--muted);font-size:.86rem;line-height:1.5}
+.dp-addr svg{flex:none;margin-top:3px;color:var(--gold)}
+.dp-foods{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.dp-foods span{padding:6px 10px;border-radius:999px;background:#f3efe1;color:#5e4818;font-size:.76rem;font-weight:600}
+.dp-review{margin-top:14px;padding:12px 14px;border-radius:12px;background:#f5f6f0;border-left:3px solid var(--gold);color:#4a5a52;font-size:.84rem;line-height:1.55}
+.dp-review strong{display:block;margin-bottom:3px;color:var(--forest);font-size:.8rem}
+.dp-foot{display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:16px}
+.dp-foot span:first-child{color:var(--muted);font-size:.8rem}
+.dp-view{display:inline-flex;align-items:center;gap:6px;color:var(--forest);font-size:.86rem;font-weight:700}
+
+.dp-skel{border-radius:22px;background:#fff;box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.dp-skel i{display:block;position:relative;overflow:hidden;background:#e9ece4}
+.dp-skel i::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(255,255,255,.65),transparent);animation:dpShim 1.3s infinite}
+.dp-skel .a{aspect-ratio:16/10}.dp-skel .b{height:16px;width:60%;margin:18px 18px 10px;border-radius:8px}.dp-skel .c{height:12px;width:82%;margin:0 18px 22px;border-radius:8px}
+@keyframes dpShim{to{transform:translateX(100%)}}
+.dp-empty{grid-column:1/-1;text-align:center;padding:56px 20px;border:1px dashed #cdd3c5;border-radius:22px;color:var(--muted)}
+.dp-empty h3{margin:10px 0 4px;color:var(--ink);font-family:var(--serif)}
+.dp-empty p{margin:0}
+.dp-more{display:flex;justify-content:center;margin-top:30px}
+.dp-more button{min-height:50px;padding:0 30px;border-radius:999px;border:1px solid var(--forest);background:transparent;color:var(--forest);font:700 .92rem var(--sans);cursor:pointer}
+.dp-more button:disabled{opacity:.6}
+
+.dp-footer{background:linear-gradient(165deg,#06180f,#0f3a2b);color:#fff;padding:36px 0 calc(36px + env(safe-area-inset-bottom,0px));border-top:1px solid rgba(201,162,79,.45)}
+.dp-footer-in{display:flex;flex-direction:column;gap:20px}
+.dp-footer-copy{display:grid;gap:8px}
+.dp-footer-copy span{color:rgba(255,255,255,.64);font-size:.9rem}
+.dp-open{display:flex;align-items:center;justify-content:center;gap:9px;min-height:52px;padding:0 26px;border-radius:999px;background:var(--gold);color:#1e1606;text-decoration:none;font-weight:700;font-size:.95rem}
+.dp-open:active{transform:scale(.98)}
+
+.dp-backdrop{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center;background:rgba(5,18,12,.72)}
+.dp-modal{width:100%;max-height:92vh;overflow:auto;padding:24px 20px calc(24px + env(safe-area-inset-bottom,0px));border-radius:26px 26px 0 0;background:#fff;color:var(--ink);animation:dpUp .22s ease-out}
+@keyframes dpUp{from{transform:translateY(24px);opacity:.6}}
+.dp-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.dp-modal h2{margin:0;font:500 1.5rem/1.2 var(--serif)}
+.dp-modal p{margin:10px 0 18px;color:var(--muted);font-size:.9rem;line-height:1.55}
+.dp-close{flex:none;border:0;background:#f0f2eb;border-radius:50%;width:40px;height:40px;font-size:1.3rem;color:var(--forest);cursor:pointer}
+.dp-form{display:grid;gap:14px}
+.dp-form label{display:grid;gap:6px;color:#33443b;font-size:.82rem;font-weight:600}
+.dp-form input{width:100%;min-height:50px;padding:10px 14px;border:1px solid #d9dfd6;border-radius:14px;background:#fafbf8;color:var(--ink);font:inherit;font-size:16px}
+.dp-form input:focus{outline:0;border-color:var(--gold);background:#fff;box-shadow:0 0 0 3px rgba(201,162,79,.25)}
+.dp-form button{min-height:52px;border:0;border-radius:14px;background:linear-gradient(135deg,#0f3a2b,#176048);color:#fff;font:700 .95rem var(--sans);cursor:pointer}
+.dp-form button:disabled{opacity:.65}
+.dp-modal-error{padding:11px 14px;border-radius:12px;background:#fff1ee;color:#9e3129;font-size:.85rem}
+
+@media(min-width:640px){
+  .dp-wrap{width:calc(100% - 56px)}
+  .dp-nav-in{height:68px}.dp-brand{font-size:1.35rem}.dp-brand img{width:34px;height:34px}
+  .dp-btn{padding:0 18px;font-size:.84rem}.dp-greet{max-width:200px;font-size:.86rem}
+  .dp-hero{padding-top:56px}.dp-hero p{font-size:1.08rem}
+  .dp-panel{margin:40px 0 -52px;padding:14px;border-radius:26px}
+  .dp-search{grid-template-columns:1fr 1fr}.dp-go-btn{grid-column:1/-1}
+  .dp-loc{flex-direction:row;align-items:center;gap:12px;padding:12px 6px 2px}
+  .dp-results{padding:92px 0 88px}.dp-chips{margin:0 0 30px;padding:2px 0 6px}
+  .dp-heading{flex-direction:row;justify-content:space-between;align-items:flex-end}
+  .dp-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+  .dp-footer-in{flex-direction:row;align-items:center;justify-content:space-between}
+  .dp-open{display:inline-flex}
+  .dp-backdrop{align-items:center;padding:18px}
+  .dp-modal{width:min(480px,100%);border-radius:26px;padding:30px}
+}
+@media(min-width:1000px){
+  .dp-wrap{width:calc(100% - 80px)}
+  .dp-search{grid-template-columns:1fr 1fr auto}.dp-go-btn{grid-column:auto;min-width:176px;padding:0 26px}
+  .dp-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:26px}
+  .dp-card{transition:box-shadow .2s,transform .2s}
+  .dp-card:hover{transform:translateY(-4px);box-shadow:0 0 0 1px rgba(201,162,79,.6),0 26px 46px -26px rgba(15,58,43,.45)}
+  .dp-btn:hover{background:rgba(255,255,255,.12)}.dp-btn.gold:hover{background:#d6b261}
+  .dp-open:hover{background:#d8b366}
+}
+@media(max-width:359px){.dp-nav .dp-brand span{display:none}}
+@media(prefers-reduced-motion:reduce){.dp *{animation:none!important;transition:none!important}}
+`
+
+const StoreCard = memo(function StoreCard({ store, bn, index }) {
+  const hasRating = Number(store.review_count) > 0
+  const review = store.recent_reviews?.[0]
+  return (
+    <a className="dp-card" href={`/store/${store.slug}`}>
+      <div className="dp-media">
+        {store.logo_path
+          ? <img src={store.logo_path} alt="" width="640" height="400" decoding="async" loading={index < 3 ? 'eager' : 'lazy'} fetchPriority={index === 0 ? 'high' : 'auto'} />
+          : <Store size={34} />}
+        <span className="dp-badge"><Star size={14} fill="currentColor" /> {hasRating ? Number(store.average_rating || 0).toFixed(1) : bn ? 'নতুন' : 'New'}</span>
+      </div>
+      <div className="dp-body">
+        <h3>{store.name}</h3>
+        <div className="dp-addr"><MapPin size={15} /><span>{[store.detail_location || store.address, store.district, store.division].filter(Boolean).join(', ') || (bn ? 'ঠিকানা পাওয়া যায়নি' : 'Location unavailable')}</span></div>
+        {store.food_ratings?.length > 0 && <div className="dp-foods" aria-label="Food ratings">{store.food_ratings.slice(0, 3).map((food) => <span key={food.product_name}>{food.product_name} · ★ {Number(food.average_rating).toFixed(1)} ({food.rating_count})</span>)}</div>}
+        {review?.note && <div className="dp-review"><strong>{bn ? 'সাম্প্রতিক মতামত' : 'Recent feedback'} · ★ {review.service_rating}/5</strong>{review.note}</div>}
+        <div className="dp-foot"><span>{store.review_count || 0} {bn ? 'টি রিভিউ' : 'reviews'}</span><span className="dp-view">{bn ? 'স্টোর দেখুন' : 'View store'} <ArrowRight size={15} /></span></div>
+      </div>
+    </a>
+  )
+})
+
+const SkeletonCard = () => <div className="dp-skel" aria-hidden="true"><i className="a" /><i className="b" /><i className="c" /></div>
 
 export default function DiscoveryLanding({ request, language, onChangeLanguage }) {
   const [division, setDivision] = useState('')
@@ -34,14 +185,20 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
     return () => { active = false }
   }, [request])
 
-  const searchStores = async (event, location = null) => {
-    event?.preventDefault()
+  useEffect(() => {
+    if (!customerAccessMode) return undefined
+    const onKey = (event) => { if (event.key === 'Escape') setCustomerAccessMode('') }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [customerAccessMode])
+
+  const runSearch = async (div, dist) => {
     setLoading(true)
     setSearched(true)
     setError('')
     const params = new URLSearchParams()
-    if (location?.division || division) params.set('division', location?.division || division)
-    if (location?.district || district) params.set('district', location?.district || district)
+    if (div) params.set('division', div)
+    if (dist) params.set('district', dist)
     params.set('limit', '24')
     params.set('offset', '0')
     try {
@@ -55,6 +212,17 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
     }
   }
 
+  const searchStores = (event) => {
+    event.preventDefault()
+    return runSearch(division, district)
+  }
+
+  const pickDivision = (item) => {
+    setDivision(item)
+    setDistrict('')
+    runSearch(item, '')
+  }
+
   const useLocation = () => {
     if (!navigator.geolocation) return setError('Location access is not supported.')
     setLoading(true)
@@ -63,7 +231,7 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
         const location = await reverseGeocodeBangladesh(coords.latitude, coords.longitude)
         setDivision(location.division)
         setDistrict(location.district)
-        await searchStores(undefined, location)
+        await runSearch(location.division, location.district)
       } catch (locationError) {
         setError(locationError.message)
       } finally {
@@ -130,208 +298,78 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
   }
 
   const bn = language === 'bn'
+  const openAccess = (mode) => { setCustomerAccessMode(mode); setCustomerError('') }
+  const showSkeleton = loading && !stores.length
 
   return (
     <main className="dp">
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
-        .dp{--ink:#0c1b15;--forest:#0f3427;--forest2:#174a39;--gold:#c8a04f;--goldsoft:#ead9ab;--paper:#f4f6f1;--muted:#62706a;--line:#e1e5dc;
-          min-height:100vh;background:var(--paper);color:var(--ink);font-family:Inter,"Hind Siliguri",ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-        .dp *{box-sizing:border-box}
-        .dp a:focus-visible,.dp button:focus-visible,.dp select:focus-visible,.dp input:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
-        .dp-wrap{width:min(1180px,calc(100% - 40px));margin:auto}
-
-        /* Hero + nav share one surface */
-        .dp-top{position:relative;color:#fff;background:
-          radial-gradient(900px 420px at 85% -10%,rgba(200,160,79,.30),transparent 60%),
-          radial-gradient(700px 500px at -10% 110%,rgba(23,74,57,.9),transparent 60%),
-          linear-gradient(160deg,#0a261c 0%,#0f3427 55%,#0b2a1f 100%)}
-        .dp-nav{height:84px;display:flex;align-items:center;justify-content:space-between}
-        .dp-brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-family:Fraunces,Georgia,serif;font-size:1.45rem;font-weight:600;letter-spacing:.01em}
-        .dp-brand img{width:36px;height:36px;border-radius:10px;object-fit:cover}
-        .dp-actions{display:flex;align-items:center;gap:10px}
-        .dp-actions button{height:40px;padding:0 18px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);color:#fff;font:600 .84rem inherit;font-family:inherit;white-space:nowrap;cursor:pointer;backdrop-filter:blur(8px);transition:background .2s,border-color .2s}
-        .dp-actions button:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.4)}
-        .dp-actions button:last-child:not(:only-child){background:var(--gold);border-color:var(--gold);color:#1e1606}
-        .dp-actions button:last-child:not(:only-child):hover{background:#d6b061}
-        .dp-greet{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--goldsoft);font-size:.86rem;font-weight:600}
-
-        .dp-hero{padding:64px 0 0;position:relative}
-        .dp-hero h1{font-family:Fraunces,"Hind Siliguri",Georgia,serif;font-weight:500;font-size:clamp(2.5rem,6.4vw,5rem);line-height:1.04;letter-spacing:-.02em;margin:0 0 20px;max-width:820px}
-        .dp-hero p{margin:0;max-width:560px;color:rgba(255,255,255,.72);font-size:1.08rem;line-height:1.65}
-        .dp-rise{opacity:0;transform:translateY(14px);animation:dpRise .8s cubic-bezier(.2,.7,.2,1) forwards}
-        .dp-rise.d1{animation-delay:.12s}.dp-rise.d2{animation-delay:.26s}
-        @keyframes dpRise{to{opacity:1;transform:none}}
-
-        /* Floating search panel overlapping results */
-        .dp-panel{position:relative;z-index:3;margin:44px 0 -64px;padding:14px;border-radius:26px;background:rgba(255,255,255,.96);box-shadow:0 1px 0 rgba(255,255,255,.6) inset,0 30px 70px -20px rgba(4,20,14,.55),0 0 0 1px rgba(200,160,79,.25)}
-        .dp-search{display:grid;grid-template-columns:1fr 1fr auto;gap:10px}
-        .dp-search label{display:grid;gap:6px;padding:10px 14px 0;border-radius:16px;background:#f6f7f3;border:1px solid var(--line);color:var(--muted);font-size:.74rem;font-weight:600;transition:border-color .2s,background .2s}
-        .dp-search label:focus-within{border-color:var(--gold);background:#fff}
-        .dp-search select{width:100%;height:36px;border:0;background:transparent;color:var(--ink);font:600 .98rem inherit;font-family:inherit;padding:0;cursor:pointer;outline:0}
-        .dp-search select:disabled{opacity:.5;cursor:not-allowed}
-        .dp-search button{min-width:170px;height:auto;border:0;border-radius:16px;background:linear-gradient(135deg,#0f3427,#174a39);color:#fff;font:700 .95rem inherit;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;padding:0 26px;transition:transform .15s,box-shadow .2s;box-shadow:0 10px 24px -10px rgba(15,52,39,.8)}
-        .dp-search button:hover{box-shadow:0 14px 28px -10px rgba(15,52,39,.9)}
-        .dp-search button:active{transform:scale(.98)}
-        .dp-loc{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 8px 4px}
-        .dp-loc button{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--forest);font:600 .82rem inherit;font-family:inherit;cursor:pointer;transition:border-color .2s,background .2s}
-        .dp-loc button:hover{border-color:var(--gold);background:#fbf7ec}
-        .dp-loc small{color:var(--muted);font-size:.76rem;line-height:1.4}
-
-        /* Results */
-        .dp-results{padding:120px 0 96px}
-        .dp-heading{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:30px}
-        .dp-heading h2{font-family:Fraunces,"Hind Siliguri",Georgia,serif;font-weight:500;font-size:clamp(1.9rem,4vw,2.8rem);letter-spacing:-.015em;margin:0}
-        .dp-heading small{color:var(--muted);font-size:.9rem;font-weight:500}
-        .dp-error{padding:12px 16px;border-radius:12px;background:#fff1ee;color:#a12d22;font-size:.9rem;margin:0 0 20px}
-        .dp-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px}
-        .dp-card{display:flex;flex-direction:column;color:inherit;text-decoration:none;background:#fff;border-radius:24px;overflow:hidden;box-shadow:0 0 0 1px var(--line),0 12px 30px -18px rgba(15,52,39,.25);transition:box-shadow .25s,transform .25s}
-        .dp-card:hover{transform:translateY(-4px);box-shadow:0 0 0 1px rgba(200,160,79,.55),0 28px 50px -24px rgba(15,52,39,.4)}
-        .dp-media{position:relative;height:210px;overflow:hidden;background:linear-gradient(135deg,#dfe6dc,#c4d3c7);display:grid;place-items:center;color:#5a7667}
-        .dp-media img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
-        .dp-card:hover .dp-media img{transform:scale(1.06)}
-        .dp-media::after{content:"";position:absolute;inset:auto 0 0 0;height:45%;background:linear-gradient(to top,rgba(8,26,19,.55),transparent);pointer-events:none}
-        .dp-badge{position:absolute;z-index:2;top:14px;right:14px;display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;background:rgba(255,255,255,.92);backdrop-filter:blur(6px);color:#6e5014;font-size:.82rem;font-weight:700;box-shadow:0 6px 16px -8px rgba(0,0,0,.4)}
-        .dp-body{display:flex;flex-direction:column;flex:1;padding:22px 22px 20px}
-        .dp-body h3{margin:0;font-family:Fraunces,"Hind Siliguri",Georgia,serif;font-weight:600;font-size:1.3rem;letter-spacing:-.01em;line-height:1.25}
-        .dp-addr{display:flex;gap:7px;margin-top:10px;color:var(--muted);font-size:.88rem;line-height:1.5}
-        .dp-addr svg{flex:none;margin-top:3px;color:var(--gold)}
-        .dp-foods{display:flex;flex-wrap:wrap;gap:7px;margin-top:16px}
-        .dp-foods span{padding:6px 11px;border-radius:999px;background:#f3efe2;color:#5e4818;font-size:.76rem;font-weight:600}
-        .dp-review{margin-top:16px;padding:14px 16px;border-radius:14px;background:#f5f7f2;border-left:3px solid var(--gold);color:#4a5a52;font-size:.84rem;line-height:1.55}
-        .dp-review strong{display:block;margin-bottom:4px;color:var(--forest);font-size:.8rem}
-        .dp-foot{display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:18px}
-        .dp-foot span:first-child{color:var(--muted);font-size:.8rem}
-        .dp-go{display:inline-flex;align-items:center;gap:6px;color:var(--forest);font-size:.85rem;font-weight:700}
-        .dp-go svg{transition:transform .2s}
-        .dp-card:hover .dp-go svg{transform:translateX(4px)}
-        .dp-empty{grid-column:1/-1;text-align:center;padding:80px 20px;border:1px dashed #cfd5c8;border-radius:24px;color:var(--muted);background:rgba(255,255,255,.5)}
-        .dp-empty h3{margin:12px 0 4px;color:var(--ink);font-family:Fraunces,"Hind Siliguri",Georgia,serif}
-        .dp-empty p{margin:0}
-        .dp-more{display:flex;justify-content:center;margin-top:40px}
-        .dp-more button{height:52px;padding:0 32px;border-radius:999px;border:1px solid var(--forest);background:transparent;color:var(--forest);font:700 .92rem inherit;font-family:inherit;cursor:pointer;transition:background .2s,color .2s}
-        .dp-more button:hover:not(:disabled){background:var(--forest);color:#fff}
-        .dp-more button:disabled{opacity:.6;cursor:wait}
-
-        /* Footer */
-        .dp-footer{background:linear-gradient(160deg,#0a261c,#0f3427);color:#fff;padding:44px 0;position:relative}
-        .dp-footer::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,var(--gold),transparent);opacity:.6}
-        .dp-footer-inner{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}
-        .dp-footer-copy{display:grid;gap:8px}
-        .dp-footer-copy span{color:rgba(255,255,255,.62);font-size:.9rem}
-        .dp-open{display:inline-flex;align-items:center;gap:9px;height:50px;padding:0 26px;border-radius:999px;background:var(--gold);color:#1e1606;text-decoration:none;font-weight:700;font-size:.92rem;box-shadow:0 14px 30px -14px rgba(200,160,79,.8);transition:background .2s,transform .15s}
-        .dp-open:hover{background:#d8b366}
-        .dp-open:active{transform:scale(.98)}
-
-        /* Modal */
-        .dp-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:18px;background:rgba(5,18,12,.7);backdrop-filter:blur(6px)}
-        .dp-modal{width:min(480px,100%);max-height:min(88vh,720px);overflow:auto;padding:30px;border-radius:26px;background:#fff;color:var(--ink);box-shadow:0 40px 100px -20px rgba(0,0,0,.5);animation:dpPop .25s cubic-bezier(.2,.7,.2,1)}
-        @keyframes dpPop{from{opacity:0;transform:translateY(10px) scale(.98)}}
-        .dp-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
-        .dp-modal h2{margin:0;font-family:Fraunces,"Hind Siliguri",Georgia,serif;font-weight:500;font-size:1.6rem;letter-spacing:-.01em}
-        .dp-modal p{margin:10px 0 20px;color:var(--muted);font-size:.92rem;line-height:1.55}
-        .dp-close{flex:none;border:0;background:#f1f3ed;border-radius:50%;width:38px;height:38px;font-size:1.3rem;color:var(--forest);cursor:pointer}
-        .dp-close:hover{background:#e6eadf}
-        .dp-form{display:grid;gap:14px}
-        .dp-form label{display:grid;gap:7px;color:#33443b;font-size:.82rem;font-weight:600}
-        .dp-form input{width:100%;min-height:50px;padding:10px 14px;border:1px solid #d9dfd6;border-radius:14px;background:#fafbf8;color:var(--ink);font:inherit;font-size:16px;transition:border-color .2s,background .2s}
-        .dp-form input:focus{outline:0;border-color:var(--gold);background:#fff;box-shadow:0 0 0 3px rgba(200,160,79,.22)}
-        .dp-form button{min-height:52px;border:0;border-radius:14px;background:linear-gradient(135deg,#0f3427,#174a39);color:#fff;font:700 .95rem inherit;font-family:inherit;cursor:pointer;box-shadow:0 12px 26px -12px rgba(15,52,39,.8)}
-        .dp-form button:disabled{opacity:.65;cursor:wait}
-        .dp-modal-error{padding:11px 14px;border-radius:12px;background:#fff1ee;color:#9e3129;font-size:.85rem}
-
-        @media(max-width:960px){.dp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dp-search{grid-template-columns:1fr 1fr}.dp-search button{grid-column:1/-1;min-height:54px}}
-        @media(max-width:600px){
-          .dp-wrap{width:calc(100% - 28px)}
-          .dp-nav{height:68px}.dp-brand{font-size:1.2rem}.dp-brand img{width:30px;height:30px}
-          .dp-actions{gap:6px}.dp-actions button{height:36px;padding:0 12px;font-size:.76rem}.dp-greet{max-width:90px;font-size:.74rem}
-          .dp-hero{padding-top:36px}.dp-hero p{font-size:.98rem}
-          .dp-panel{margin:30px 0 -48px;padding:10px;border-radius:22px}
-          .dp-search{grid-template-columns:1fr}
-          .dp-results{padding:92px 0 64px}
-          .dp-heading{flex-direction:column;align-items:flex-start;gap:6px}
-          .dp-grid{grid-template-columns:1fr;gap:20px}
-          .dp-media{height:190px}
-          .dp-footer-inner{flex-direction:column;align-items:flex-start}
-          .dp-open{width:100%;justify-content:center}
-          .dp-modal{padding:22px}
-        }
-        @media(max-width:360px){.dp-nav .dp-brand span{display:none}}
-        @media(prefers-reduced-motion:reduce){.dp *,.dp-rise{animation:none!important;transition:none!important}.dp-rise{opacity:1;transform:none}}
-      `}</style>
+      <style>{CSS}</style>
 
       <div className="dp-top">
-        <div className="dp-wrap">
-          <header className="dp-nav">
+        <header className="dp-nav">
+          <div className="dp-wrap dp-nav-in">
             <a className="dp-brand" href="/"><BrandLogo /><span>FoodWell</span></a>
             <div className="dp-actions">
               <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
               {customer ? (
                 <>
                   <span className="dp-greet">{bn ? `স্বাগতম, ${customer.name}` : `Hi, ${customer.name}`}</span>
-                  <button type="button" disabled={customerBusy} onClick={signOutCustomer}>{bn ? 'লগআউট' : 'Sign out'}</button>
+                  <button className="dp-btn" type="button" disabled={customerBusy} onClick={signOutCustomer}>{bn ? 'লগআউট' : 'Sign out'}</button>
                 </>
               ) : (
                 <>
-                  <button type="button" onClick={() => { setCustomerAccessMode('login'); setCustomerError('') }}>{bn ? 'লগইন' : 'Login'}</button>
-                  <button type="button" onClick={() => { setCustomerAccessMode('signup'); setCustomerError('') }}>{bn ? 'সাইন আপ' : 'Sign up'}</button>
+                  <button className="dp-btn" type="button" onClick={() => openAccess('login')}>{bn ? 'লগইন' : 'Login'}</button>
+                  <button className="dp-btn gold" type="button" onClick={() => openAccess('signup')}>{bn ? 'সাইন আপ' : 'Sign up'}</button>
                 </>
               )}
             </div>
-          </header>
+          </div>
+        </header>
 
-          <section className="dp-hero">
-            <h1 className="dp-rise">{bn ? 'আপনার কাছের সঠিক স্টোর খুঁজুন।' : 'Find the right store near you.'}</h1>
-            <p className="dp-rise d1">{bn ? 'কাছের স্টোর, রেটিং ও খাবারের রিভিউ দেখে বিশ্বাসযোগ্য জায়গা থেকে অর্ডার করুন।' : 'Compare local stores, ratings and food reviews, then order from the place you trust.'}</p>
+        <section className="dp-hero">
+          <div className="dp-wrap">
+            <h1>{bn ? 'আপনার কাছের সঠিক স্টোর খুঁজুন।' : 'Find the right store near you.'}</h1>
+            <p>{bn ? 'কাছের স্টোর, রেটিং ও খাবারের রিভিউ দেখে বিশ্বাসযোগ্য জায়গা থেকে অর্ডার করুন।' : 'Compare local stores, ratings and food reviews, then order from the place you trust.'}</p>
 
-            <div className="dp-panel dp-rise d2">
+            <div className="dp-panel">
               <form className="dp-search" onSubmit={searchStores}>
-                <label>{bn ? 'বিভাগ' : 'Division'}
+                <label className="dp-field">{bn ? 'বিভাগ' : 'Division'}
                   <select value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}>
                     <option value="">{bn ? 'সব বিভাগ' : 'All divisions'}</option>
                     {divisions.map((item) => <option key={item}>{item}</option>)}
                   </select>
                 </label>
-                <label>{bn ? 'জেলা' : 'District'}
+                <label className="dp-field">{bn ? 'জেলা' : 'District'}
                   <select value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}>
                     <option value="">{bn ? 'সব জেলা' : 'All districts'}</option>
                     {(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}
                   </select>
                 </label>
-                <button type="submit"><Search size={18} /> {loading ? (bn ? 'খোঁজা হচ্ছে...' : 'Searching...') : (bn ? 'স্টোর খুঁজুন' : 'Find stores')}</button>
+                <button className="dp-go-btn" type="submit"><Search size={18} /> {loading ? (bn ? 'খোঁজা হচ্ছে...' : 'Searching...') : (bn ? 'স্টোর খুঁজুন' : 'Find stores')}</button>
               </form>
               <div className="dp-loc">
                 <button type="button" onClick={useLocation}><Navigation size={14} /> {bn ? 'আমার বর্তমান লোকেশন ব্যবহার করুন' : 'Use my current location'}</button>
                 <small>{bn ? 'অনুমতি দিলে লোকেশন ঠিকানা জানতে OpenStreetMap-এ পাঠানো হবে।' : 'With your permission, location is sent to OpenStreetMap to look up the address.'}</small>
               </div>
             </div>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
 
       <section className="dp-results">
         <div className="dp-wrap">
+          <div className="dp-chips" role="group" aria-label={bn ? 'বিভাগ অনুযায়ী দেখুন' : 'Browse by division'}>
+            <button className="dp-chip" type="button" aria-pressed={!division} onClick={() => pickDivision('')}>{bn ? 'সব' : 'All'}</button>
+            {divisions.map((item) => <button key={item} className="dp-chip" type="button" aria-pressed={division === item} onClick={() => pickDivision(item)}>{item}</button>)}
+          </div>
           <div className="dp-heading">
             <h2>{searched ? (bn ? 'আপনার কাছের স্টোর' : 'Stores near you') : (bn ? 'জনপ্রিয় স্টোর' : 'Popular stores')}</h2>
-            <small>{stores.length} {bn ? 'টি স্টোর পাওয়া গেছে' : 'stores found'}</small>
+            {!showSkeleton && <small>{stores.length} {bn ? 'টি স্টোর পাওয়া গেছে' : 'stores found'}</small>}
           </div>
           {error && <p role="alert" className="dp-error">{error}</p>}
-          <div className="dp-grid">
-            {stores.map((store) => (
-              <a className="dp-card" href={`/store/${store.slug}`} key={store.id}>
-                <div className="dp-media">
-                  {store.logo_path ? <img src={store.logo_path} alt="" /> : <Store size={34} />}
-                  <span className="dp-badge"><Star size={14} fill="currentColor" /> {Number(store.review_count) > 0 ? Number(store.average_rating || 0).toFixed(1) : bn ? 'নতুন' : 'New'}</span>
-                </div>
-                <div className="dp-body">
-                  <h3>{store.name}</h3>
-                  <div className="dp-addr"><MapPin size={15} /><span>{[store.detail_location || store.address, store.district, store.division].filter(Boolean).join(', ') || (bn ? 'ঠিকানা পাওয়া যায়নি' : 'Location unavailable')}</span></div>
-                  {store.food_ratings?.length > 0 && <div className="dp-foods" aria-label="Food ratings">{store.food_ratings.slice(0, 3).map((food) => <span key={food.product_name}>{food.product_name} · ★ {Number(food.average_rating).toFixed(1)} ({food.rating_count})</span>)}</div>}
-                  {store.recent_reviews?.[0]?.note && <div className="dp-review"><strong>{bn ? 'সাম্প্রতিক মতামত' : 'Recent feedback'} · ★ {store.recent_reviews[0].service_rating}/5</strong>{store.recent_reviews[0].note}</div>}
-                  <div className="dp-foot"><span>{store.review_count || 0} {bn ? 'টি রিভিউ' : 'reviews'}</span><span className="dp-go">{bn ? 'স্টোর দেখুন' : 'View store'} <ArrowRight size={15} /></span></div>
-                </div>
-              </a>
-            ))}
+          <div className="dp-grid" aria-busy={loading}>
+            {showSkeleton && [0, 1, 2, 3, 4, 5].map((item) => <SkeletonCard key={item} />)}
+            {stores.map((store, index) => <StoreCard key={store.id} store={store} bn={bn} index={index} />)}
             {!stores.length && !loading && <div className="dp-empty"><Store size={30} /><h3>{bn ? 'কোনো স্টোর পাওয়া যায়নি' : 'No stores found'}</h3><p>{bn ? 'অন্য বিভাগ বা জেলা দিয়ে চেষ্টা করুন।' : 'Try another division or district.'}</p></div>}
           </div>
           {hasMore && <div className="dp-more"><button type="button" disabled={loadingMore} onClick={loadMore}>{loadingMore ? (bn ? 'লোড হচ্ছে...' : 'Loading...') : (bn ? 'আরও স্টোর দেখুন' : 'Load more stores')}</button></div>}
@@ -339,7 +377,7 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
       </section>
 
       <footer className="dp-footer">
-        <div className="dp-wrap dp-footer-inner">
+        <div className="dp-wrap dp-footer-in">
           <div className="dp-footer-copy">
             <a className="dp-brand" href="/"><BrandLogo /><span>FoodWell</span></a>
             <span>{bn ? 'আপনার এলাকার স্বাদ, এক জায়গায়।' : 'Taste around you, all in one place.'}</span>
