@@ -129,80 +129,243 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
     }
   }
 
+  const bn = language === 'bn'
+
   return (
-    <main className="discover-page">
+    <main className="dp">
       <style>{`
-        .discover-page{--ink:#112019;--cream:#f7f4ed;--green:#173d30;--gold:#dcb66e;min-height:100vh;background:var(--cream);color:var(--ink);font-family:ui-sans-serif,system-ui,"Noto Sans Bengali",sans-serif}
-        .discover-page *{box-sizing:border-box}.discover-nav{height:76px;background:#0a1712;color:#fff}.discover-wrap{width:min(1160px,calc(100% - 32px));margin:auto}.discover-nav-inner{height:76px;display:flex;align-items:center;justify-content:space-between}.discover-brand{display:flex;align-items:center;gap:9px;font-family:Georgia,serif;font-size:1.3rem;font-weight:700}.discover-brand img{width:34px;height:34px;flex:0 0 34px;object-fit:cover;border-radius:8px}.discover-actions{display:flex;align-items:center;gap:10px}.discover-actions a{color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:9px 14px;font-size:.82rem;font-weight:700}.discover-actions .owner-link{background:var(--gold);color:#1d1608;border:0}
-        .discover-hero{padding:78px 0 44px;background:radial-gradient(circle at 80% 20%,rgba(220,182,110,.22),transparent 30%),#0a1712;color:#fff}.discover-hero h1{font-family:Georgia,"Noto Serif Bengali",serif;font-size:clamp(2.2rem,6vw,4.6rem);line-height:1.08;margin:0 0 16px;max-width:760px}.discover-hero p{color:rgba(255,255,255,.72);font-size:1.05rem}        .discover-search{margin-top:32px;padding:16px;border-radius:22px;background:#fff;display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:10px;box-shadow:0 24px 60px rgba(0,0,0,.22)}.discover-search label{display:grid;gap:5px;color:#667069;font-size:.72rem;font-weight:800}        .discover-search select,.discover-search input{width:100%;height:48px;border:1px solid #ddd8cc;border-radius:12px;background:#fbfaf7;color:#112019;padding:0 12px;font:inherit}.discover-search button{align-self:end;height:48px;border:0;border-radius:12px;background:var(--gold);color:#241a09;font-weight:800;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}.discover-location{padding:14px 0 18px;text-align:right}.discover-location button{border:0;background:none;color:#fff;text-decoration:underline;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
-        .discover-results{padding:52px 0 80px}.discover-heading{display:flex;justify-content:space-between;align-items:end;margin-bottom:24px}.discover-heading h2{font-family:Georgia,"Noto Serif Bengali",serif;font-size:clamp(1.8rem,4vw,3rem);margin:0}.discover-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.discover-card{display:block;color:inherit;text-decoration:none;background:#fff;border:1px solid #e4dfd3;border-radius:20px;overflow:hidden;transition:.18s}.discover-card:hover{transform:translateY(-4px);box-shadow:0 18px 40px rgba(17,32,25,.10)}.discover-logo{height:180px;background:linear-gradient(135deg,#e8eadf,#cbd9ce);display:grid;place-items:center;color:#557264;font-size:2rem}.discover-logo img{width:100%;height:100%;object-fit:cover}.discover-card-body{padding:20px}.discover-card-name{display:flex;justify-content:space-between;gap:12px}.discover-card-name h3{margin:0;font-size:1.15rem}.discover-rating{display:flex;align-items:center;gap:5px;color:#80601e;font-weight:800}.discover-address{display:flex;gap:7px;margin-top:12px;color:#67736d;font-size:.88rem}.discover-card-footer{display:flex;justify-content:space-between;align-items:center;margin-top:16px;padding-top:14px;border-top:1px solid #ebe7de}.discover-card-footer span{font-size:.78rem;color:#67736d}.discover-foods{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}.discover-foods span{padding:5px 8px;border-radius:99px;background:#f1eee5;font-size:.72rem;color:#634d21}.discover-review{margin-top:12px;padding:12px;border-radius:12px;background:#f7f5ef;color:#536058;font-size:.8rem}.discover-review strong{display:block;margin-bottom:4px;color:#25382e}.discover-more{display:flex;justify-content:center;margin-top:28px}.discover-more button{min-height:48px;padding:0 22px;border:1px solid #d5cfbf;border-radius:99px;background:#fff;color:#173d30;font-weight:750;cursor:pointer}.discover-empty{grid-column:1/-1;text-align:center;padding:70px 20px;border:1px dashed #d7d1c2;border-radius:20px;color:#667069}.discover-footer{border-top:1px solid #ddd7c9;padding:28px 0}.discover-footer-inner{display:flex;align-items:center;justify-content:space-between;gap:16px}.discover-footer-links{display:flex;gap:16px;flex-wrap:wrap}.discover-footer a{color:inherit;text-decoration:none;font-size:.85rem}
-        @media(max-width:900px){.discover-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.discover-search{grid-template-columns:1fr 1fr}.discover-search button{width:100%}}
-        .discover-actions button{color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:9px 14px;background:transparent;font-size:.82rem;font-weight:700;white-space:nowrap}.discover-modal-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:18px;background:rgba(5,15,10,.72)}.discover-modal{width:min(520px,100%);max-height:min(80vh,680px);overflow:auto;padding:22px;border-radius:20px;background:#fff;color:#112019;box-shadow:0 24px 80px rgba(0,0,0,.28)}.discover-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.discover-modal h2{margin:0;font:700 1.4rem Georgia,serif}.discover-modal p{margin:9px 0 16px;color:#667069;font-size:.9rem}.discover-modal-close{border:0;background:#f1eee5;border-radius:50%;width:36px;height:36px;font-size:1.2rem}.discover-store-choice{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-top:1px solid #e8e4da}.discover-store-choice small{display:block;color:#667069;margin-top:3px}.discover-store-choice a{flex:none;padding:9px 12px;border-radius:99px;background:#173d30;color:#fff;text-decoration:none;font-size:.8rem;font-weight:700}.discover-modal-error{color:#9e3129!important}.discover-modal-empty{padding:18px;border-radius:12px;background:#f7f4ed;color:#667069;font-size:.9rem}.discover-footer nav{display:flex;gap:14px;flex-wrap:wrap}@media(max-width:600px){.discover-wrap{width:calc(100% - 24px)}.discover-nav,.discover-nav-inner{height:68px}.discover-brand{gap:6px;font-size:1.1rem}.discover-hero{padding:48px 0 28px}.discover-hero h1{font-size:2.2rem}.discover-search{grid-template-columns:1fr;padding:12px}.discover-location{text-align:left}.discover-grid{grid-template-columns:1fr}.discover-heading{align-items:flex-start;flex-direction:column}.discover-footer-inner{align-items:flex-start;flex-direction:column}.discover-actions{gap:5px}.discover-actions a,.discover-actions button{padding:7px 8px;font-size:.72rem}}@media(max-width:360px){.discover-nav .discover-brand span{display:none}.discover-actions button{padding-inline:6px}}
-        .customer-greeting{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f5e4bd;font-size:.8rem;font-weight:700}
-        .discover-account-form{display:grid;gap:12px}.discover-account-form label{display:grid;gap:6px;color:#314239;font-size:.82rem;font-weight:700}.discover-account-form input{width:100%;min-height:46px;padding:10px 12px;border:1px solid #d9dfd8;border-radius:10px;background:#fff;color:#112019;font:inherit;font-size:16px}.discover-account-form input:focus{outline:2px solid #3c7757;outline-offset:1px}.discover-account-form small{color:#69766e;font-weight:400}.discover-account-form button{min-height:48px;border:0;border-radius:11px;background:#173d30;color:#fff;font:inherit;font-weight:750;cursor:pointer}.discover-account-form button:disabled{opacity:.65;cursor:wait}.discover-modal-error{padding:10px 12px;border-radius:10px;background:#fff0ee;color:#9e3129!important;font-size:.85rem}
-        @media(max-width:600px){.customer-greeting{max-width:96px;font-size:.72rem}.discover-modal{padding:18px}}
+        @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap');
+        .dp{--ink:#0c1b15;--forest:#0f3427;--forest2:#174a39;--gold:#c8a04f;--goldsoft:#ead9ab;--paper:#f4f6f1;--muted:#62706a;--line:#e1e5dc;
+          min-height:100vh;background:var(--paper);color:var(--ink);font-family:Inter,"Hind Siliguri",ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+        .dp *{box-sizing:border-box}
+        .dp a:focus-visible,.dp button:focus-visible,.dp select:focus-visible,.dp input:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+        .dp-wrap{width:min(1180px,calc(100% - 40px));margin:auto}
+
+        /* Hero + nav share one surface */
+        .dp-top{position:relative;color:#fff;background:
+          radial-gradient(900px 420px at 85% -10%,rgba(200,160,79,.30),transparent 60%),
+          radial-gradient(700px 500px at -10% 110%,rgba(23,74,57,.9),transparent 60%),
+          linear-gradient(160deg,#0a261c 0%,#0f3427 55%,#0b2a1f 100%)}
+        .dp-nav{height:84px;display:flex;align-items:center;justify-content:space-between}
+        .dp-brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none;font-family:Fraunces,Georgia,serif;font-size:1.45rem;font-weight:600;letter-spacing:.01em}
+        .dp-brand img{width:36px;height:36px;border-radius:10px;object-fit:cover}
+        .dp-actions{display:flex;align-items:center;gap:10px}
+        .dp-actions button{height:40px;padding:0 18px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);color:#fff;font:600 .84rem inherit;font-family:inherit;white-space:nowrap;cursor:pointer;backdrop-filter:blur(8px);transition:background .2s,border-color .2s}
+        .dp-actions button:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.4)}
+        .dp-actions button:last-child:not(:only-child){background:var(--gold);border-color:var(--gold);color:#1e1606}
+        .dp-actions button:last-child:not(:only-child):hover{background:#d6b061}
+        .dp-greet{max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--goldsoft);font-size:.86rem;font-weight:600}
+
+        .dp-hero{padding:64px 0 0;position:relative}
+        .dp-hero h1{font-family:Fraunces,"Hind Siliguri",Georgia,serif;font-weight:500;font-size:clamp(2.5rem,6.4vw,5rem);line-height:1.04;letter-spacing:-.02em;margin:0 0 20px;max-width:820px}
+        .dp-hero p{margin:0;max-width:560px;color:rgba(255,255,255,.72);font-size:1.08rem;line-height:1.65}
+        .dp-rise{opacity:0;transform:translateY(14px);animation:dpRise .8s cubic-bezier(.2,.7,.2,1) forwards}
+        .dp-rise.d1{animation-delay:.12s}.dp-rise.d2{animation-delay:.26s}
+        @keyframes dpRise{to{opacity:1;transform:none}}
+
+        /* Floating search panel overlapping results */
+        .dp-panel{position:relative;z-index:3;margin:44px 0 -64px;padding:14px;border-radius:26px;background:rgba(255,255,255,.96);box-shadow:0 1px 0 rgba(255,255,255,.6) inset,0 30px 70px -20px rgba(4,20,14,.55),0 0 0 1px rgba(200,160,79,.25)}
+        .dp-search{display:grid;grid-template-columns:1fr 1fr auto;gap:10px}
+        .dp-search label{display:grid;gap:6px;padding:10px 14px 0;border-radius:16px;background:#f6f7f3;border:1px solid var(--line);color:var(--muted);font-size:.74rem;font-weight:600;transition:border-color .2s,background .2s}
+        .dp-search label:focus-within{border-color:var(--gold);background:#fff}
+        .dp-search select{width:100%;height:36px;border:0;background:transparent;color:var(--ink);font:600 .98rem inherit;font-family:inherit;padding:0;cursor:pointer;outline:0}
+        .dp-search select:disabled{opacity:.5;cursor:not-allowed}
+        .dp-search button{min-width:170px;height:auto;border:0;border-radius:16px;background:linear-gradient(135deg,#0f3427,#174a39);color:#fff;font:700 .95rem inherit;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;padding:0 26px;transition:transform .15s,box-shadow .2s;box-shadow:0 10px 24px -10px rgba(15,52,39,.8)}
+        .dp-search button:hover{box-shadow:0 14px 28px -10px rgba(15,52,39,.9)}
+        .dp-search button:active{transform:scale(.98)}
+        .dp-loc{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 8px 4px}
+        .dp-loc button{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--forest);font:600 .82rem inherit;font-family:inherit;cursor:pointer;transition:border-color .2s,background .2s}
+        .dp-loc button:hover{border-color:var(--gold);background:#fbf7ec}
+        .dp-loc small{color:var(--muted);font-size:.76rem;line-height:1.4}
+
+        /* Results */
+        .dp-results{padding:120px 0 96px}
+        .dp-heading{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:30px}
+        .dp-heading h2{font-family:Fraunces,"Hind Siliguri",Georgia,serif;font-weight:500;font-size:clamp(1.9rem,4vw,2.8rem);letter-spacing:-.015em;margin:0}
+        .dp-heading small{color:var(--muted);font-size:.9rem;font-weight:500}
+        .dp-error{padding:12px 16px;border-radius:12px;background:#fff1ee;color:#a12d22;font-size:.9rem;margin:0 0 20px}
+        .dp-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px}
+        .dp-card{display:flex;flex-direction:column;color:inherit;text-decoration:none;background:#fff;border-radius:24px;overflow:hidden;box-shadow:0 0 0 1px var(--line),0 12px 30px -18px rgba(15,52,39,.25);transition:box-shadow .25s,transform .25s}
+        .dp-card:hover{transform:translateY(-4px);box-shadow:0 0 0 1px rgba(200,160,79,.55),0 28px 50px -24px rgba(15,52,39,.4)}
+        .dp-media{position:relative;height:210px;overflow:hidden;background:linear-gradient(135deg,#dfe6dc,#c4d3c7);display:grid;place-items:center;color:#5a7667}
+        .dp-media img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+        .dp-card:hover .dp-media img{transform:scale(1.06)}
+        .dp-media::after{content:"";position:absolute;inset:auto 0 0 0;height:45%;background:linear-gradient(to top,rgba(8,26,19,.55),transparent);pointer-events:none}
+        .dp-badge{position:absolute;z-index:2;top:14px;right:14px;display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:999px;background:rgba(255,255,255,.92);backdrop-filter:blur(6px);color:#6e5014;font-size:.82rem;font-weight:700;box-shadow:0 6px 16px -8px rgba(0,0,0,.4)}
+        .dp-body{display:flex;flex-direction:column;flex:1;padding:22px 22px 20px}
+        .dp-body h3{margin:0;font-family:Fraunces,"Hind Siliguri",Georgia,serif;font-weight:600;font-size:1.3rem;letter-spacing:-.01em;line-height:1.25}
+        .dp-addr{display:flex;gap:7px;margin-top:10px;color:var(--muted);font-size:.88rem;line-height:1.5}
+        .dp-addr svg{flex:none;margin-top:3px;color:var(--gold)}
+        .dp-foods{display:flex;flex-wrap:wrap;gap:7px;margin-top:16px}
+        .dp-foods span{padding:6px 11px;border-radius:999px;background:#f3efe2;color:#5e4818;font-size:.76rem;font-weight:600}
+        .dp-review{margin-top:16px;padding:14px 16px;border-radius:14px;background:#f5f7f2;border-left:3px solid var(--gold);color:#4a5a52;font-size:.84rem;line-height:1.55}
+        .dp-review strong{display:block;margin-bottom:4px;color:var(--forest);font-size:.8rem}
+        .dp-foot{display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:18px}
+        .dp-foot span:first-child{color:var(--muted);font-size:.8rem}
+        .dp-go{display:inline-flex;align-items:center;gap:6px;color:var(--forest);font-size:.85rem;font-weight:700}
+        .dp-go svg{transition:transform .2s}
+        .dp-card:hover .dp-go svg{transform:translateX(4px)}
+        .dp-empty{grid-column:1/-1;text-align:center;padding:80px 20px;border:1px dashed #cfd5c8;border-radius:24px;color:var(--muted);background:rgba(255,255,255,.5)}
+        .dp-empty h3{margin:12px 0 4px;color:var(--ink);font-family:Fraunces,"Hind Siliguri",Georgia,serif}
+        .dp-empty p{margin:0}
+        .dp-more{display:flex;justify-content:center;margin-top:40px}
+        .dp-more button{height:52px;padding:0 32px;border-radius:999px;border:1px solid var(--forest);background:transparent;color:var(--forest);font:700 .92rem inherit;font-family:inherit;cursor:pointer;transition:background .2s,color .2s}
+        .dp-more button:hover:not(:disabled){background:var(--forest);color:#fff}
+        .dp-more button:disabled{opacity:.6;cursor:wait}
+
+        /* Footer */
+        .dp-footer{background:linear-gradient(160deg,#0a261c,#0f3427);color:#fff;padding:44px 0;position:relative}
+        .dp-footer::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,var(--gold),transparent);opacity:.6}
+        .dp-footer-inner{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}
+        .dp-footer-copy{display:grid;gap:8px}
+        .dp-footer-copy span{color:rgba(255,255,255,.62);font-size:.9rem}
+        .dp-open{display:inline-flex;align-items:center;gap:9px;height:50px;padding:0 26px;border-radius:999px;background:var(--gold);color:#1e1606;text-decoration:none;font-weight:700;font-size:.92rem;box-shadow:0 14px 30px -14px rgba(200,160,79,.8);transition:background .2s,transform .15s}
+        .dp-open:hover{background:#d8b366}
+        .dp-open:active{transform:scale(.98)}
+
+        /* Modal */
+        .dp-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:18px;background:rgba(5,18,12,.7);backdrop-filter:blur(6px)}
+        .dp-modal{width:min(480px,100%);max-height:min(88vh,720px);overflow:auto;padding:30px;border-radius:26px;background:#fff;color:var(--ink);box-shadow:0 40px 100px -20px rgba(0,0,0,.5);animation:dpPop .25s cubic-bezier(.2,.7,.2,1)}
+        @keyframes dpPop{from{opacity:0;transform:translateY(10px) scale(.98)}}
+        .dp-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+        .dp-modal h2{margin:0;font-family:Fraunces,"Hind Siliguri",Georgia,serif;font-weight:500;font-size:1.6rem;letter-spacing:-.01em}
+        .dp-modal p{margin:10px 0 20px;color:var(--muted);font-size:.92rem;line-height:1.55}
+        .dp-close{flex:none;border:0;background:#f1f3ed;border-radius:50%;width:38px;height:38px;font-size:1.3rem;color:var(--forest);cursor:pointer}
+        .dp-close:hover{background:#e6eadf}
+        .dp-form{display:grid;gap:14px}
+        .dp-form label{display:grid;gap:7px;color:#33443b;font-size:.82rem;font-weight:600}
+        .dp-form input{width:100%;min-height:50px;padding:10px 14px;border:1px solid #d9dfd6;border-radius:14px;background:#fafbf8;color:var(--ink);font:inherit;font-size:16px;transition:border-color .2s,background .2s}
+        .dp-form input:focus{outline:0;border-color:var(--gold);background:#fff;box-shadow:0 0 0 3px rgba(200,160,79,.22)}
+        .dp-form button{min-height:52px;border:0;border-radius:14px;background:linear-gradient(135deg,#0f3427,#174a39);color:#fff;font:700 .95rem inherit;font-family:inherit;cursor:pointer;box-shadow:0 12px 26px -12px rgba(15,52,39,.8)}
+        .dp-form button:disabled{opacity:.65;cursor:wait}
+        .dp-modal-error{padding:11px 14px;border-radius:12px;background:#fff1ee;color:#9e3129;font-size:.85rem}
+
+        @media(max-width:960px){.dp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dp-search{grid-template-columns:1fr 1fr}.dp-search button{grid-column:1/-1;min-height:54px}}
+        @media(max-width:600px){
+          .dp-wrap{width:calc(100% - 28px)}
+          .dp-nav{height:68px}.dp-brand{font-size:1.2rem}.dp-brand img{width:30px;height:30px}
+          .dp-actions{gap:6px}.dp-actions button{height:36px;padding:0 12px;font-size:.76rem}.dp-greet{max-width:90px;font-size:.74rem}
+          .dp-hero{padding-top:36px}.dp-hero p{font-size:.98rem}
+          .dp-panel{margin:30px 0 -48px;padding:10px;border-radius:22px}
+          .dp-search{grid-template-columns:1fr}
+          .dp-results{padding:92px 0 64px}
+          .dp-heading{flex-direction:column;align-items:flex-start;gap:6px}
+          .dp-grid{grid-template-columns:1fr;gap:20px}
+          .dp-media{height:190px}
+          .dp-footer-inner{flex-direction:column;align-items:flex-start}
+          .dp-open{width:100%;justify-content:center}
+          .dp-modal{padding:22px}
+        }
+        @media(max-width:360px){.dp-nav .dp-brand span{display:none}}
+        @media(prefers-reduced-motion:reduce){.dp *,.dp-rise{animation:none!important;transition:none!important}.dp-rise{opacity:1;transform:none}}
       `}</style>
-      <header className="discover-nav">
-        <div className="discover-wrap discover-nav-inner">
-          <a className="discover-brand" href="/" style={{ color: '#fff', textDecoration: 'none' }}><BrandLogo /><span>FoodWell</span></a>
-          <div className="discover-actions">
-            <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
-            {customer ? <><span className="customer-greeting">{language === 'bn' ? `স্বাগতম, ${customer.name}` : `Hi, ${customer.name}`}</span><button type="button" disabled={customerBusy} onClick={signOutCustomer}>{language === 'bn' ? 'লগআউট' : 'Sign out'}</button></> : <><button type="button" onClick={() => { setCustomerAccessMode('login'); setCustomerError('') }}>{language === 'bn' ? 'লগইন' : 'Login'}</button><button type="button" onClick={() => { setCustomerAccessMode('signup'); setCustomerError('') }}>{language === 'bn' ? 'সাইন আপ' : 'Sign up'}</button></>}
+
+      <div className="dp-top">
+        <div className="dp-wrap">
+          <header className="dp-nav">
+            <a className="dp-brand" href="/"><BrandLogo /><span>FoodWell</span></a>
+            <div className="dp-actions">
+              <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
+              {customer ? (
+                <>
+                  <span className="dp-greet">{bn ? `স্বাগতম, ${customer.name}` : `Hi, ${customer.name}`}</span>
+                  <button type="button" disabled={customerBusy} onClick={signOutCustomer}>{bn ? 'লগআউট' : 'Sign out'}</button>
+                </>
+              ) : (
+                <>
+                  <button type="button" onClick={() => { setCustomerAccessMode('login'); setCustomerError('') }}>{bn ? 'লগইন' : 'Login'}</button>
+                  <button type="button" onClick={() => { setCustomerAccessMode('signup'); setCustomerError('') }}>{bn ? 'সাইন আপ' : 'Sign up'}</button>
+                </>
+              )}
+            </div>
+          </header>
+
+          <section className="dp-hero">
+            <h1 className="dp-rise">{bn ? 'আপনার কাছের সঠিক স্টোর খুঁজুন।' : 'Find the right store near you.'}</h1>
+            <p className="dp-rise d1">{bn ? 'কাছের স্টোর, রেটিং ও খাবারের রিভিউ দেখে বিশ্বাসযোগ্য জায়গা থেকে অর্ডার করুন।' : 'Compare local stores, ratings and food reviews, then order from the place you trust.'}</p>
+
+            <div className="dp-panel dp-rise d2">
+              <form className="dp-search" onSubmit={searchStores}>
+                <label>{bn ? 'বিভাগ' : 'Division'}
+                  <select value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}>
+                    <option value="">{bn ? 'সব বিভাগ' : 'All divisions'}</option>
+                    {divisions.map((item) => <option key={item}>{item}</option>)}
+                  </select>
+                </label>
+                <label>{bn ? 'জেলা' : 'District'}
+                  <select value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}>
+                    <option value="">{bn ? 'সব জেলা' : 'All districts'}</option>
+                    {(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}
+                  </select>
+                </label>
+                <button type="submit"><Search size={18} /> {loading ? (bn ? 'খোঁজা হচ্ছে...' : 'Searching...') : (bn ? 'স্টোর খুঁজুন' : 'Find stores')}</button>
+              </form>
+              <div className="dp-loc">
+                <button type="button" onClick={useLocation}><Navigation size={14} /> {bn ? 'আমার বর্তমান লোকেশন ব্যবহার করুন' : 'Use my current location'}</button>
+                <small>{bn ? 'অনুমতি দিলে লোকেশন ঠিকানা জানতে OpenStreetMap-এ পাঠানো হবে।' : 'With your permission, location is sent to OpenStreetMap to look up the address.'}</small>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <section className="dp-results">
+        <div className="dp-wrap">
+          <div className="dp-heading">
+            <h2>{searched ? (bn ? 'আপনার কাছের স্টোর' : 'Stores near you') : (bn ? 'জনপ্রিয় স্টোর' : 'Popular stores')}</h2>
+            <small>{stores.length} {bn ? 'টি স্টোর পাওয়া গেছে' : 'stores found'}</small>
           </div>
-        </div>
-      </header>
-      <section className="discover-hero">
-        <div className="discover-wrap">
-          <h1>{language === 'bn' ? 'আপনার কাছের সঠিক স্টোর খুঁজুন।' : 'Find the right store near you.'}</h1>
-          <p>{language === 'bn' ? 'কাছের স্টোর, রেটিং ও খাবারের রিভিউ দেখে বিশ্বাসযোগ্য জায়গা থেকে অর্ডার করুন।' : 'Compare local stores, ratings and food reviews, then order from the place you trust.'}</p>
-          <form className="discover-search" onSubmit={searchStores}>
-            <label>{language === 'bn' ? 'বিভাগ' : 'Division'}
-              <select value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}><option value="">{language === 'bn' ? 'সব বিভাগ' : 'All divisions'}</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select>
-            </label>
-            <label>{language === 'bn' ? 'জেলা' : 'District'}
-              <select value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}><option value="">{language === 'bn' ? 'সব জেলা' : 'All districts'}</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select>
-            </label>
-            <button type="submit"><Search size={17} /> {loading ? (language === 'bn' ? 'খোঁজা হচ্ছে...' : 'Searching...') : (language === 'bn' ? 'স্টোর খুঁজুন' : 'Find stores')}</button>
-          </form>
-          <div className="discover-location"><button type="button" onClick={useLocation}><Navigation size={15} /> {language === 'bn' ? 'আমার বর্তমান লোকেশন ব্যবহার করুন' : 'Use my current location'}</button><small>{language === 'bn' ? 'অনুমতি দিলে লোকেশন ঠিকানা জানতে OpenStreetMap-এ পাঠানো হবে।' : 'With your permission, location is sent to OpenStreetMap to look up the address.'}</small></div>
-        </div>
-      </section>
-      <section className="discover-results">
-        <div className="discover-wrap">
-          <div className="discover-heading"><h2>{searched ? (language === 'bn' ? 'আপনার কাছের স্টোর' : 'Stores near you') : (language === 'bn' ? 'জনপ্রিয় স্টোর' : 'Popular stores')}</h2><small>{stores.length} {language === 'bn' ? 'টি স্টোর পাওয়া গেছে' : `stores found`}</small></div>
-          {error && <p role="alert" style={{ color: '#a12d22' }}>{error}</p>}
-          <div className="discover-grid">
+          {error && <p role="alert" className="dp-error">{error}</p>}
+          <div className="dp-grid">
             {stores.map((store) => (
-              <a className="discover-card" href={`/store/${store.slug}`} key={store.id}>
-                <div className="discover-logo">{store.logo_path ? <img src={store.logo_path} alt="" /> : <Store />}</div>
-                <div className="discover-card-body">
-                  <div className="discover-card-name"><h3>{store.name}</h3><span className="discover-rating"><Star size={15} fill="currentColor" /> {Number(store.review_count) > 0 ? Number(store.average_rating || 0).toFixed(1) : language === 'bn' ? 'নতুন' : 'New'}</span></div>
-                  <div className="discover-address"><MapPin size={16} /><span>{[store.detail_location || store.address, store.district, store.division].filter(Boolean).join(', ') || (language === 'bn' ? 'ঠিকানা পাওয়া যায়নি' : 'Location unavailable')}</span></div>
-                  {store.food_ratings?.length > 0 && <div className="discover-foods" aria-label="Food ratings">{store.food_ratings.slice(0, 3).map((food) => <span key={food.product_name}>{food.product_name} · ★ {Number(food.average_rating).toFixed(1)} ({food.rating_count})</span>)}</div>}
-                  {store.recent_reviews?.[0]?.note && <div className="discover-review"><strong>{language === 'bn' ? 'সাম্প্রতিক মতামত' : 'Recent feedback'} · ★ {store.recent_reviews[0].service_rating}/5</strong>{store.recent_reviews[0].note}</div>}
-                  <div className="discover-card-footer"><span>{store.review_count || 0} {language === 'bn' ? 'টি রিভিউ' : 'reviews'}</span><span>{language === 'bn' ? 'স্টোর দেখুন' : 'View store'} <ArrowRight size={14} style={{ verticalAlign: 'middle' }} /></span></div>
+              <a className="dp-card" href={`/store/${store.slug}`} key={store.id}>
+                <div className="dp-media">
+                  {store.logo_path ? <img src={store.logo_path} alt="" /> : <Store size={34} />}
+                  <span className="dp-badge"><Star size={14} fill="currentColor" /> {Number(store.review_count) > 0 ? Number(store.average_rating || 0).toFixed(1) : bn ? 'নতুন' : 'New'}</span>
+                </div>
+                <div className="dp-body">
+                  <h3>{store.name}</h3>
+                  <div className="dp-addr"><MapPin size={15} /><span>{[store.detail_location || store.address, store.district, store.division].filter(Boolean).join(', ') || (bn ? 'ঠিকানা পাওয়া যায়নি' : 'Location unavailable')}</span></div>
+                  {store.food_ratings?.length > 0 && <div className="dp-foods" aria-label="Food ratings">{store.food_ratings.slice(0, 3).map((food) => <span key={food.product_name}>{food.product_name} · ★ {Number(food.average_rating).toFixed(1)} ({food.rating_count})</span>)}</div>}
+                  {store.recent_reviews?.[0]?.note && <div className="dp-review"><strong>{bn ? 'সাম্প্রতিক মতামত' : 'Recent feedback'} · ★ {store.recent_reviews[0].service_rating}/5</strong>{store.recent_reviews[0].note}</div>}
+                  <div className="dp-foot"><span>{store.review_count || 0} {bn ? 'টি রিভিউ' : 'reviews'}</span><span className="dp-go">{bn ? 'স্টোর দেখুন' : 'View store'} <ArrowRight size={15} /></span></div>
                 </div>
               </a>
             ))}
-            {!stores.length && !loading && <div className="discover-empty"><Store size={28} /><h3>{language === 'bn' ? 'কোনো স্টোর পাওয়া যায়নি' : 'No stores found'}</h3><p>{language === 'bn' ? 'অন্য বিভাগ বা জেলা দিয়ে চেষ্টা করুন।' : 'Try another division or district.'}</p></div>}
+            {!stores.length && !loading && <div className="dp-empty"><Store size={30} /><h3>{bn ? 'কোনো স্টোর পাওয়া যায়নি' : 'No stores found'}</h3><p>{bn ? 'অন্য বিভাগ বা জেলা দিয়ে চেষ্টা করুন।' : 'Try another division or district.'}</p></div>}
           </div>
-          {hasMore && <div className="discover-more"><button type="button" disabled={loadingMore} onClick={loadMore}>{loadingMore ? (language === 'bn' ? 'লোড হচ্ছে...' : 'Loading...') : (language === 'bn' ? 'আরও স্টোর দেখুন' : 'Load more stores')}</button></div>}
+          {hasMore && <div className="dp-more"><button type="button" disabled={loadingMore} onClick={loadMore}>{loadingMore ? (bn ? 'লোড হচ্ছে...' : 'Loading...') : (bn ? 'আরও স্টোর দেখুন' : 'Load more stores')}</button></div>}
         </div>
       </section>
-      <footer className="discover-footer"><div className="discover-wrap discover-footer-inner"><a className="discover-brand" href="/" style={{ color: 'inherit', textDecoration: 'none' }}><BrandLogo /><span>FoodWell</span></a><span>{language === 'bn' ? 'আপনার এলাকার স্বাদ, এক জায়গায়।' : 'Taste around you, all in one place.'}</span><nav><a href="/login">{language === 'bn' ? 'স্টোর মালিক লগইন' : 'Store owner login'}</a><a href="/for-store-owners">{language === 'bn' ? 'স্টোর খুলুন' : 'Open a store'}</a></nav></div></footer>
-      {customerAccessMode && <div className="discover-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerAccessMode('') }}>
-        <section className="discover-modal" role="dialog" aria-modal="true" aria-labelledby="customer-access-title">
-          <div className="discover-modal-head"><h2 id="customer-access-title">{language === 'bn' ? customerAccessMode === 'login' ? 'কাস্টমার লগইন' : 'কাস্টমার অ্যাকাউন্ট তৈরি' : customerAccessMode === 'login' ? 'Customer login' : 'Create a customer account'}</h2><button className="discover-modal-close" type="button" aria-label={language === 'bn' ? 'বন্ধ করুন' : 'Close'} onClick={() => setCustomerAccessMode('')}>×</button></div>
-          <p>{language === 'bn' ? 'একবার অ্যাকাউন্ট তৈরি করুন, তারপর যেকোনো FoodWell স্টোরে অর্ডার দিন।' : 'Create one account and use it to order from any FoodWell store.'}</p>
-          <form onSubmit={submitCustomerAccess} className="discover-account-form">
-            {customerAccessMode === 'signup' && <label>{language === 'bn' ? 'আপনার নাম' : 'Your name'}<input name="name" autoComplete="name" required maxLength="100" /></label>}
-            <label>{language === 'bn' ? 'ফোন নম্বর' : 'Phone number'}<input name="phone" type="tel" autoComplete="tel" required maxLength="40" /></label>
-            <label>{language === 'bn' ? '৬–১২ সংখ্যার PIN' : '6–12 digit PIN'}<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete={customerAccessMode === 'signup' ? 'new-password' : 'current-password'} required /></label>
-            {customerError && <div className="discover-modal-error" role="alert">{customerError}</div>}
-            <button type="submit" disabled={customerBusy}>{customerBusy ? (language === 'bn' ? 'অপেক্ষা করুন…' : 'Please wait…') : customerAccessMode === 'signup' ? (language === 'bn' ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create account') : (language === 'bn' ? 'লগইন করুন' : 'Sign in')}</button>
-          </form>
-        </section>
-      </div>}
+
+      <footer className="dp-footer">
+        <div className="dp-wrap dp-footer-inner">
+          <div className="dp-footer-copy">
+            <a className="dp-brand" href="/"><BrandLogo /><span>FoodWell</span></a>
+            <span>{bn ? 'আপনার এলাকার স্বাদ, এক জায়গায়।' : 'Taste around you, all in one place.'}</span>
+          </div>
+          <a className="dp-open" href="/for-store-owners">{bn ? 'স্টোর খুলুন' : 'Open a store'} <ArrowRight size={16} /></a>
+        </div>
+      </footer>
+
+      {customerAccessMode && (
+        <div className="dp-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerAccessMode('') }}>
+          <section className="dp-modal" role="dialog" aria-modal="true" aria-labelledby="customer-access-title">
+            <div className="dp-modal-head">
+              <h2 id="customer-access-title">{bn ? customerAccessMode === 'login' ? 'কাস্টমার লগইন' : 'কাস্টমার অ্যাকাউন্ট তৈরি' : customerAccessMode === 'login' ? 'Customer login' : 'Create a customer account'}</h2>
+              <button className="dp-close" type="button" aria-label={bn ? 'বন্ধ করুন' : 'Close'} onClick={() => setCustomerAccessMode('')}>×</button>
+            </div>
+            <p>{bn ? 'একবার অ্যাকাউন্ট তৈরি করুন, তারপর যেকোনো FoodWell স্টোরে অর্ডার দিন।' : 'Create one account and use it to order from any FoodWell store.'}</p>
+            <form onSubmit={submitCustomerAccess} className="dp-form">
+              {customerAccessMode === 'signup' && <label>{bn ? 'আপনার নাম' : 'Your name'}<input name="name" autoComplete="name" required maxLength="100" /></label>}
+              <label>{bn ? 'ফোন নম্বর' : 'Phone number'}<input name="phone" type="tel" autoComplete="tel" required maxLength="40" /></label>
+              <label>{bn ? '৬–১২ সংখ্যার PIN' : '6–12 digit PIN'}<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete={customerAccessMode === 'signup' ? 'new-password' : 'current-password'} required /></label>
+              {customerError && <div className="dp-modal-error" role="alert">{customerError}</div>}
+              <button type="submit" disabled={customerBusy}>{customerBusy ? (bn ? 'অপেক্ষা করুন…' : 'Please wait…') : customerAccessMode === 'signup' ? (bn ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create account') : (bn ? 'লগইন করুন' : 'Sign in')}</button>
+            </form>
+          </section>
+        </div>
+      )}
     </main>
   )
 }
