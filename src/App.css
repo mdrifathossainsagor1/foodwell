@@ -42,6 +42,15 @@ a { color: inherit; }
 .auth-card { width: min(460px,100%); }
 .auth-card h2 { margin: 10px 0 6px; font-size: 27px; letter-spacing: -.5px; }
 .auth-subtitle { margin: 0 0 24px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.auth-google-section { margin: -8px 0 20px; }
+.auth-google-button { min-height: 46px; padding: 0 14px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 1px solid #dfe4e0; border-radius: 8px; background: #fff; color: #303832; font-size: 13px; font-weight: 700; text-decoration: none; }
+.auth-google-button:hover { border-color: #b7c8bd; background: #fafcfb; }
+.auth-google-button:focus-visible { outline: 2px solid #7fbd9d; outline-offset: 2px; }
+.auth-google-mark { color: #4285f4; font-size: 19px; font-weight: 850; }
+.auth-divider { margin: 16px 0 0; display: flex; align-items: center; gap: 10px; color: #929b94; font-size: 9px; font-weight: 800; letter-spacing: .5px; }
+.auth-divider::before,.auth-divider::after { height: 1px; flex: 1; background: var(--line); content: ""; }
+.auth-google-setup-note,.auth-google-profile-note { margin: 0; padding: 10px 12px; border: 1px solid #e8ece8; border-radius: 7px; background: #f7f9f7; color: #68746c; font-size: 11px; line-height: 1.55; }
+.auth-google-profile-note { margin-bottom: 14px; border-color: #cfe6d7; background: #f2faf4; color: #315a3b; }
 .auth-card label,.settings-fields label,.settings-form>.upload-field,.edit-modal>label,.plan-create-form label,.plan-editor label,.referral-create-form label,.referral-code-fields label { display: flex; flex-direction: column; gap: 7px; color: #4e5851; font-size: 11px; font-weight: 700; }
 .auth-card>label,.form-columns { margin-top: 13px; }
 .auth-card input,.settings-form input,.settings-form textarea,.edit-modal input,.plan-create-form input,.plan-editor input,.review-controls input,.review-controls select,.plan-request-form input,.plan-request-form select,.referral-create-form input,.referral-code-fields input,.referral-commission-card input { width: 100%; min-height: 41px; padding: 0 11px; border: 1px solid var(--line); border-radius: 7px; outline: 0; background: #fff; color: var(--ink); font-size: 12px; }

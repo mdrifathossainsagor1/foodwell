@@ -612,6 +612,102 @@ function assertCsrf(request, session) {
   }
 }
 
+function googleOAuthConfig(request, env) {
+  const requestOrigin = new URL(request.url).origin
+  let callback
+  let appOrigin
+  try {
+    callback = new URL(env.GOOGLE_REDIRECT_URI || `${requestOrigin}/api/auth/google/callback`)
+    if (callback.pathname !== '/api/auth/google/callback' || callback.search || callback.hash || callback.username || callback.password
+      || (callback.protocol !== 'https:' && !(callback.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(callback.hostname)))) {
+      return { enabled: false }
+    }
+    appOrigin = new URL(env.GOOGLE_APP_ORIGIN || requestOrigin)
+    if (appOrigin.pathname !== '/' || appOrigin.search || appOrigin.hash || appOrigin.username || appOrigin.password
+      || (appOrigin.protocol !== 'https:' && !(appOrigin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(appOrigin.hostname)))) {
+      return { enabled: false }
+    }
+  } catch {
+    return { enabled: false }
+  }
+  return {
+    enabled: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+    clientId: env.GOOGLE_CLIENT_ID || '',
+    clientSecret: env.GOOGLE_CLIENT_SECRET || '',
+    redirectUri: callback.href,
+    appOrigin: appOrigin.origin,
+  }
+}
+
+function googleAuthRedirect(request, env, flow, error) {
+  const config = googleOAuthConfig(request, env)
+  const route = flow === 'signup' ? '/signup' : '/login'
+  const destination = new URL(route, config.appOrigin || new URL(request.url).origin)
+  destination.searchParams.set('oauthError', error)
+  return Response.redirect(destination.href, 302)
+}
+
+function googleProfileFromUserInfo(profile) {
+  if (!profile || profile.email_verified !== true) fail(401, 'Google requires a verified email address.')
+  const subject = cleanText(profile.sub, 'Google account', 255, { required: true })
+  const email = cleanText(profile.email, 'Email', 254, { required: true }).toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(401, 'Google returned an invalid email address.')
+  const name = cleanText(typeof profile.name === 'string' ? profile.name : email, 'Full name', 100, { required: true })
+  return { subject, email, name }
+}
+
+async function fetchGoogleProfile(code, config) {
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code,
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      redirect_uri: config.redirectUri,
+      grant_type: 'authorization_code',
+    }),
+  })
+  if (!tokenResponse.ok) fail(502, 'Google sign-in could not be verified.')
+  const token = await tokenResponse.json()
+  if (typeof token.access_token !== 'string' || !token.access_token) fail(502, 'Google sign-in could not be verified.')
+  const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { authorization: `Bearer ${token.access_token}` },
+  })
+  if (!profileResponse.ok) fail(502, 'Google sign-in could not be verified.')
+  return googleProfileFromUserInfo(await profileResponse.json())
+}
+
+async function findOrLinkGoogleUser(env, profile) {
+  const existingIdentity = await dbFirst(env, `SELECT u.id,u.email,u.full_name,u.role,u.restaurant_id,u.session_version
+    FROM oauth_identities i JOIN users u ON u.id=i.user_id
+    WHERE i.provider='google' AND i.provider_user_id=?`, profile.subject)
+  if (existingIdentity) {
+    if (existingIdentity.role !== 'owner' || !existingIdentity.restaurant_id) return { error: 'admin' }
+    return { user: existingIdentity }
+  }
+
+  const user = await dbFirst(env, `SELECT id,email,full_name,role,restaurant_id,session_version
+    FROM users WHERE email=? COLLATE NOCASE`, profile.email)
+  if (!user) return { user: null }
+  if (user.role !== 'owner' || !user.restaurant_id) return { error: 'admin' }
+  const linkedIdentity = await dbFirst(env, `SELECT provider_user_id FROM oauth_identities
+    WHERE provider='google' AND user_id=?`, user.id)
+  if (linkedIdentity && linkedIdentity.provider_user_id !== profile.subject) return { error: 'already_linked' }
+  if (!linkedIdentity) {
+    try {
+      await dbRun(env, `INSERT INTO oauth_identities (provider,provider_user_id,user_id,created_at)
+        VALUES ('google',?,?,?)`, profile.subject, user.id, new Date().toISOString())
+    } catch (error) {
+      if (!String(error.message).includes('UNIQUE')) throw error
+      const racedIdentity = await dbFirst(env, `SELECT user_id FROM oauth_identities
+        WHERE provider='google' AND provider_user_id=?`, profile.subject)
+      if (racedIdentity?.user_id !== user.id) return { error: 'already_linked' }
+    }
+  }
+  return { user }
+}
+
 async function validateOrderItems(env, restaurantId, requestedItems) {
   if (!Array.isArray(requestedItems) || requestedItems.length < 1 || requestedItems.length > 50) {
     fail(400, 'Add between 1 and 50 menu items to the order.')
@@ -887,9 +983,9 @@ async function handleApi(request, env, ctx) {
   const method = request.method.toUpperCase()
   const path = url.pathname
   const route = (pattern) => matchPath(path, pattern)
-  const authLimited = method === 'POST' && (
+  const authLimited = (method === 'POST' && (
     ['/api/auth/admin/bootstrap', '/api/auth/signup', '/api/auth/login', '/api/staff/login', '/api/customer/register', '/api/customer/login'].includes(path)
-  )
+  )) || (method === 'GET' && ['/api/auth/google/start', '/api/auth/google/callback'].includes(path))
   if (authLimited) {
     await enforceRateLimit(request, env, 'account', 30, 15 * 60 * 1000, 'Too many account requests. Try again in a few minutes.')
   }
@@ -914,6 +1010,104 @@ async function handleApi(request, env, ctx) {
   const ensureAdmin = () => authorize(request, env, ctx.session, 'platform_admin')
 
   if (path === '/api/health' && method === 'GET') return json({ ok: true, runtime: 'cloudflare-workers' })
+  if (path === '/api/auth/google/status' && method === 'GET') {
+    return json({ enabled: googleOAuthConfig(request, env).enabled })
+  }
+  if (path === '/api/auth/google/start' && method === 'GET') {
+    const config = googleOAuthConfig(request, env)
+    const flow = url.searchParams.get('flow') === 'signup' ? 'signup' : 'login'
+    if (!config.enabled) return googleAuthRedirect(request, env, flow, 'not_configured')
+    const state = randomHex(32)
+    const billing = url.searchParams.get('billing') === 'yearly' ? 'yearly' : 'monthly'
+    const planId = flow === 'signup'
+      ? cleanText(url.searchParams.get('plan') || 'free', 'Subscription plan', 80)
+      : ''
+    await setSession({
+      googleOAuth: { state, flow, planId, billing, createdAt: Date.now() },
+      googleSignupProfile: null,
+    })
+    const authorizationUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth')
+    authorizationUrl.search = new URLSearchParams({
+      client_id: config.clientId,
+      redirect_uri: config.redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+    }).toString()
+    return Response.redirect(authorizationUrl.href, 302)
+  }
+  if (path === '/api/auth/google/callback' && method === 'GET') {
+    const config = googleOAuthConfig(request, env)
+    const pending = ctx.session.googleOAuth
+    const flow = pending?.flow === 'signup' ? 'signup' : 'login'
+    const state = url.searchParams.get('state') || ''
+    const validState = typeof pending?.state === 'string'
+      && constantTimeEqual(pending.state, state)
+      && Date.now() - pending.createdAt <= 10 * 60 * 1000
+    if (!validState) {
+      await setSession({ googleOAuth: null, googleSignupProfile: null })
+      return googleAuthRedirect(request, env, flow, 'invalid_state')
+    }
+    if (url.searchParams.has('error')) {
+      await setSession({ googleOAuth: null })
+      return googleAuthRedirect(request, env, flow, 'cancelled')
+    }
+    const code = url.searchParams.get('code')
+    if (!code || !config.enabled) {
+      await setSession({ googleOAuth: null })
+      return googleAuthRedirect(request, env, flow, config.enabled ? 'failed' : 'not_configured')
+    }
+    try {
+      const profile = await fetchGoogleProfile(code, config)
+      const result = await findOrLinkGoogleUser(env, profile)
+      if (result.error) {
+        await setSession({ googleOAuth: null, googleSignupProfile: null })
+        return googleAuthRedirect(request, env, flow, result.error)
+      }
+      if (result.user) {
+        const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+        await setSession({
+          userId: result.user.id,
+          sessionVersion: result.user.session_version,
+          staffId: null,
+          globalCustomerId: null,
+          googleOAuth: null,
+          googleSignupProfile: null,
+          csrfToken,
+        })
+        return Response.redirect(new URL('/', config.appOrigin).href, 302)
+      }
+      if (flow !== 'signup') {
+        await setSession({ googleOAuth: null, googleSignupProfile: null })
+        return googleAuthRedirect(request, env, flow, 'not_registered')
+      }
+      const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+      await setSession({
+        userId: null,
+        sessionVersion: 0,
+        staffId: null,
+        globalCustomerId: null,
+        googleOAuth: null,
+        googleSignupProfile: profile,
+        csrfToken,
+      })
+      const destination = new URL('/signup', config.appOrigin)
+      destination.searchParams.set('google', 'complete')
+      if (pending.planId) destination.searchParams.set('plan', pending.planId)
+      destination.searchParams.set('billing', pending.billing)
+      return Response.redirect(destination.href, 302)
+    } catch (error) {
+      await setSession({ googleOAuth: null, googleSignupProfile: null })
+      if (!(error instanceof HttpError && error.status === 401)) console.error('Google OAuth callback failed:', error.message)
+      const oauthError = error instanceof HttpError && error.status === 401 ? 'unverified_email' : 'failed'
+      return googleAuthRedirect(request, env, flow, oauthError)
+    }
+  }
+  if (path === '/api/auth/google/pending' && method === 'GET') {
+    const profile = ctx.session.googleSignupProfile
+    if (!profile) fail(401, 'Google signup session has expired. Start again.')
+    return json({ profile: { email: profile.email, name: profile.name } })
+  }
   if (path === '/api/public/plans' && method === 'GET') {
     return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,daily_order_limit,max_branches,max_staff
       FROM plans WHERE is_active=1 ORDER BY monthly_price,name`) })
@@ -1066,7 +1260,10 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/auth/signup' && method === 'POST') {
     const fullName = cleanText(input.fullName, 'Full name', 100, { required: true })
     const restaurantName = cleanText(input.restaurantName, 'Restaurant name', 100, { required: true })
-    const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
+    const submittedEmail = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
+    const googleProfile = ctx.session.googleSignupProfile
+    if (googleProfile && submittedEmail !== googleProfile.email) fail(403, 'The signup email must match the verified Google account.')
+    const email = googleProfile ? googleProfile.email : submittedEmail
     const phone = cleanText(input.phone || '', 'Phone number', 40)
     const address = cleanText(input.address || '', 'Address', 500)
     const division = cleanText(input.division || '', 'Division', 80)
@@ -1086,7 +1283,9 @@ async function handleApi(request, env, ctx) {
     if (!division || !district) fail(400, 'Select division and district.')
     if (!selectedPlan || !selectedPlan.is_active) fail(400, 'That subscription plan is unavailable.')
     const passwordLength = Number(input.passwordLength)
-    if (!Number.isInteger(passwordLength) || passwordLength < 12 || passwordLength > 128) fail(400, 'Password must be between 12 and 128 characters.')
+    if (!googleProfile && (!Number.isInteger(passwordLength) || passwordLength < 12 || passwordLength > 128)) {
+      fail(400, 'Password must be between 12 and 128 characters.')
+    }
     const referral = referralCode
       ? await dbFirst(env, 'SELECT id,monthly_commission FROM referral_codes WHERE code=? COLLATE NOCASE AND is_active=1', referralCode)
       : null
@@ -1094,7 +1293,9 @@ async function handleApi(request, env, ctx) {
     const userId = crypto.randomUUID()
     const restaurantId = crypto.randomUUID()
     const mainBranchId = crypto.randomUUID()
-    const passwordHashValue = await passwordHash(env, userId, validateCredentialSalt(input.passwordSalt), input.passwordProof)
+    const passwordHashValue = googleProfile
+      ? `oauth$${randomHex(32)}`
+      : await passwordHash(env, userId, validateCredentialSalt(input.passwordSalt), input.passwordProof)
     const baseSlug = createSlug(restaurantName) || `restaurant-${randomHex(3)}`
     const slug = await dbFirst(env, 'SELECT id FROM restaurants WHERE slug = ? COLLATE NOCASE', baseSlug)
       ? `${baseSlug.slice(0, 42)}-${randomHex(3)}` : baseSlug
@@ -1125,6 +1326,11 @@ async function handleApi(request, env, ctx) {
           (restaurant_id,referral_code_id,commission_per_month,created_at) VALUES (?,?,?,?)`)
           .bind(restaurantId, referral.id, referral.monthly_commission, createdAt))
       }
+      if (googleProfile) {
+        signupStatements.push(env.DB.prepare(`INSERT INTO oauth_identities
+          (provider,provider_user_id,user_id,created_at) VALUES ('google',?,?,?)`)
+          .bind(googleProfile.subject, userId, createdAt))
+      }
       await env.DB.batch(signupStatements)
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'An account with that email or store address already exists.')
@@ -1132,7 +1338,7 @@ async function handleApi(request, env, ctx) {
     }
     const user = { id: userId, email, full_name: fullName, role: 'owner', restaurant_id: restaurantId }
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
-    await setSession({ userId, sessionVersion: 0, csrfToken })
+    await setSession({ userId, sessionVersion: 0, googleSignupProfile: null, googleOAuth: null, csrfToken })
     return json({
       user: publicUser(user),
       csrfToken,

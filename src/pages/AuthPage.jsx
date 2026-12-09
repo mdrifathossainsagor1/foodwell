@@ -6,9 +6,26 @@ import LanguageControl from '../components/LanguageControl'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
 import { divisions, districtsByDivision, reverseGeocodeBangladesh } from '../locationData'
 
+const googleOAuthErrors = {
+  not_configured: ['Google sign-in is not configured yet. Add the Google OAuth client ID and secret to the backend.', 'Google দিয়ে লগইন চালু করা হয়নি। Backend-এ Google OAuth client ID ও secret যোগ করুন।'],
+  cancelled: ['Google sign-in was cancelled.', 'Google লগইন বাতিল করা হয়েছে।'],
+  invalid_state: ['Google sign-in expired or could not be verified. Please try again.', 'Google লগইনের সেশন শেষ হয়েছে বা যাচাই করা যায়নি। আবার চেষ্টা করুন।'],
+  unverified_email: ['Use a Google account with a verified email address.', 'যাচাইকৃত ইমেইলসহ Google অ্যাকাউন্ট ব্যবহার করুন।'],
+  not_registered: ['No restaurant account uses this Google account yet. Choose Create an account to sign up.', 'এই Google অ্যাকাউন্টে কোনো রেস্টুরেন্ট অ্যাকাউন্ট নেই। নিবন্ধনের জন্য অ্যাকাউন্ট তৈরি করুন।'],
+  admin: ['Google sign-in is available for restaurant owners, not platform administrators.', 'Google লগইন রেস্টুরেন্ট মালিকদের জন্য; প্ল্যাটফর্ম অ্যাডমিনদের জন্য নয়।'],
+  already_linked: ['This restaurant account is linked to a different Google account.', 'এই রেস্টুরেন্ট অ্যাকাউন্টটি অন্য Google অ্যাকাউন্টের সঙ্গে যুক্ত।'],
+  failed: ['Google sign-in could not be completed. Please try again.', 'Google লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।'],
+}
+
+function googleOAuthErrorMessage(code, language) {
+  if (!code) return ''
+  const message = googleOAuthErrors[code] || googleOAuthErrors.failed
+  return message[language === 'bn' ? 1 : 0]
+}
+
 export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, cloudflareRuntime, mode, language, onChangeLanguage }) {
   const [signup, setSignup] = useState(mode === 'signup')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() => googleOAuthErrorMessage(new URLSearchParams(window.location.search).get('oauthError'), language))
   const [busy, setBusy] = useState(false)
   const [division, setDivision] = useState('')
   const [district, setDistrict] = useState('')
@@ -17,13 +34,33 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
   const [coordinates, setCoordinates] = useState({ latitude: '', longitude: '' })
   const [availablePlans, setAvailablePlans] = useState([])
   const [planLoadError, setPlanLoadError] = useState('')
+  const [googleEnabled, setGoogleEnabled] = useState(null)
+  const [googleProfile, setGoogleProfile] = useState(null)
+  const [googleSignupLoading, setGoogleSignupLoading] = useState(() => new URLSearchParams(window.location.search).get('google') === 'complete')
+  const [email, setEmail] = useState('')
+  const [fullName, setFullName] = useState('')
   const navigate = useNavigate()
   const isAdminLogin = mode === 'admin'
   const isAdminSetup = mode === 'admin-setup'
   const signupParams = new URLSearchParams(window.location.search)
+  const googleSignupFlow = signupParams.get('google') === 'complete'
   const chosenPlanId = signupParams.get('plan') || 'free'
   const billingCycle = signupParams.get('billing') === 'yearly' ? 'yearly' : 'monthly'
   const chosenPlan = availablePlans.find((plan) => plan.id === chosenPlanId)
+  const googleStartParams = new URLSearchParams({ flow: signup ? 'signup' : 'login' })
+  if (signup) {
+    googleStartParams.set('plan', chosenPlanId)
+    googleStartParams.set('billing', billingCycle)
+  }
+
+  useEffect(() => {
+    if (isAdminLogin || isAdminSetup) return undefined
+    let active = true
+    request('/api/auth/google/status')
+      .then(({ enabled }) => { if (active) setGoogleEnabled(Boolean(enabled)) })
+      .catch(() => { if (active) setGoogleEnabled(false) })
+    return () => { active = false }
+  }, [request, isAdminLogin, isAdminSetup])
 
   useEffect(() => {
     if (!signup || isAdminSetup) return undefined
@@ -33,6 +70,21 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
       .catch((loadError) => { if (active) setPlanLoadError(loadError.message) })
     return () => { active = false }
   }, [request, signup, isAdminSetup])
+
+  useEffect(() => {
+    if (!googleSignupFlow || isAdminSetup) return undefined
+    let active = true
+    request('/api/auth/google/pending')
+      .then(({ profile }) => {
+        if (!active) return
+        setGoogleProfile(profile)
+        setEmail(profile.email)
+        setFullName(profile.name)
+      })
+      .catch((requestError) => { if (active) setError(requestError.message) })
+      .finally(() => { if (active) setGoogleSignupLoading(false) })
+    return () => { active = false }
+  }, [request, googleSignupFlow, isAdminSetup])
 
   const getCurrentLocation = () => {
     if (!navigator.geolocation) {
@@ -76,6 +128,7 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
       body.planId = params.get('plan') || 'free'
       body.billingCycle = params.get('billing') || 'monthly'
     }
+    const isGoogleSignup = Boolean(signup && googleProfile)
     if (isAdminSetup && body.password !== body.confirmPassword) {
       setError('The passwords do not match.')
       return
@@ -84,7 +137,7 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
     setBusy(true)
     try {
       const path = isAdminSetup ? '/api/auth/admin/bootstrap' : `/api/auth/${signup ? 'signup' : 'login'}`
-      if (cloudflareRuntime) {
+      if (cloudflareRuntime && !isGoogleSignup) {
         const password = body.password
         let credential
         if (signup || isAdminSetup) {
@@ -139,6 +192,23 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
           <h2>{isAdminSetup ? 'Create the platform administrator' : isAdminLogin ? 'Platform administrator sign in' : signup ? 'Create your restaurant account' : 'Sign in to your account'}</h2>
           <p className="auth-subtitle">{isAdminSetup ? 'This is a one-time setup. Only one platform administrator can be created.' : isAdminLogin ? 'Sign in with the single platform administrator account.' : signup ? 'Your store is created after signup. An admin will review your monthly subscription.' : 'Enter your account details to continue.'}</p>
 
+          {!isAdminLogin && !isAdminSetup && (
+            <div className="auth-google-section">
+              {googleEnabled && <a className="auth-google-button" href={`/api/auth/google/start?${googleStartParams}`}>
+                <span className="auth-google-mark" aria-hidden="true">G</span>
+                {language === 'bn' ? `Google দিয়ে ${signup ? 'অ্যাকাউন্ট তৈরি করুন' : 'লগইন করুন'}` : `${signup ? 'Sign up' : 'Sign in'} with Google`}
+              </a>}
+              {googleEnabled && <div className="auth-divider"><span>{language === 'bn' ? 'অথবা ইমেইল ব্যবহার করুন' : 'OR CONTINUE WITH EMAIL'}</span></div>}
+              {googleEnabled === false && <p className="auth-google-setup-note">{language === 'bn'
+                ? 'Google লগইন চালু করতে backend-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET সেট করুন।'
+                : 'To enable Google sign-in, configure GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET on the backend.'}</p>}
+              {googleProfile && <p className="auth-google-profile-note" role="status">{language === 'bn'
+                ? 'Google ইমেইল যাচাই হয়েছে। স্টোর তৈরির তথ্য পূরণ করুন।'
+                : 'Google email verified. Complete the store details below.'}</p>}
+              {googleSignupFlow && googleSignupLoading && <p className="auth-google-setup-note" role="status">{language === 'bn' ? 'Google অ্যাকাউন্ট যাচাই হচ্ছে…' : 'Verifying Google account…'}</p>}
+            </div>
+          )}
+
           {isAdminSetup && (
             <>
               <label>Administrator name<input name="fullName" autoComplete="name" required maxLength="100" placeholder="Your name" /></label>
@@ -159,11 +229,11 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
               {chosenPlan && Number(chosenPlan.monthly_price) > 0 && <small className="selected-billing-cycle">{language === 'bn'
                 ? `নির্বাচিত বিলিং: ${billingCycle === 'yearly' ? 'বার্ষিক' : 'মাসিক'}`
                 : `Selected billing: ${billingCycle}`}</small>}
-              <label>Full name<input name="fullName" autoComplete="name" required maxLength="100" placeholder="Your name" /></label>
+              <label>Full name<input name="fullName" autoComplete="name" required maxLength="100" placeholder="Your name" value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>
               <label>Restaurant name<input name="restaurantName" required maxLength="100" placeholder="Example: Green Garden Cafe" /></label>
               <div className="form-columns">
                 <label>Phone<input name="phone" autoComplete="tel" maxLength="40" placeholder="+880..." /></label>
-                <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" /></label>
+                <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" value={email} readOnly={Boolean(googleProfile)} onChange={(event) => setEmail(event.target.value)} /></label>
               </div>
               <label>Referral code (optional)<input name="referralCode" autoComplete="off" maxLength="32" placeholder="Enter a referral code" /></label>
               <div className="form-columns">
@@ -180,13 +250,13 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
               <label className="terms-check"><input type="checkbox" name="termsAccepted" value="true" required /> I agree to the <a href="/terms" target="_blank" rel="noreferrer">Terms and Conditions</a>, <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a> and <a href="/refund" target="_blank" rel="noreferrer">Refund Policy</a>.</label>
             </>
           )}
-          {!signup && !isAdminSetup && <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" /></label>}
-          {!isAdminSetup && <label>Password<input name="password" type="password" autoComplete={signup ? 'new-password' : 'current-password'} required minLength={signup ? 12 : 1} maxLength="128" placeholder={signup ? 'At least 12 characters' : 'Your password'} /></label>}
+          {!signup && !isAdminSetup && <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} /></label>}
+          {!isAdminSetup && !googleProfile && <label>Password<input name="password" type="password" autoComplete={signup ? 'new-password' : 'current-password'} required minLength={signup ? 12 : 1} maxLength="128" placeholder={signup ? 'At least 12 characters' : 'Your password'} /></label>}
           {error && <div className="form-error" role="alert">{error}</div>}
-          <button className="primary-button full-button" type="submit" disabled={busy}>
+          <button className="primary-button full-button" type="submit" disabled={busy || googleSignupLoading}>
             {busy ? 'Please wait...' : isAdminSetup ? 'Create first administrator' : signup ? 'Create restaurant account' : 'Sign in'} <ArrowRight size={17} />
           </button>
-          {!isAdminLogin && !isAdminSetup && <p className="auth-switch">
+          {!isAdminLogin && !isAdminSetup && !googleProfile && <p className="auth-switch">
             {signup ? 'Already have an account?' : 'New to FoodWell?'}{' '}
             <button type="button" onClick={() => { setSignup(!signup); setError('') }}>
               {signup ? 'Sign in' : 'Create an account'}
