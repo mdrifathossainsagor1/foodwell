@@ -66,14 +66,6 @@ function normalizePhone(value, { required = true } = {}) {
   return `+${digits}`
 }
 
-function phoneDigits(value) {
-  let digits = String(value || '').replace(/\D/g, '')
-  if (digits.startsWith('00')) digits = digits.slice(2)
-  if (digits.length === 11 && digits.startsWith('0')) digits = `880${digits.slice(1)}`
-  else if (digits.length === 10) digits = `880${digits}`
-  return digits
-}
-
 function createSlug(value) {
   return value.normalize('NFKD').toLowerCase().replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48)
@@ -563,11 +555,6 @@ async function getBranchManagementData(env, restaurantId) {
   }
 }
 
-async function storeCustomer(env, session, restaurantId) {
-  const id = session.storeCustomers?.[restaurantId]
-  return id ? dbFirst(env, 'SELECT id, restaurant_id, full_name, phone FROM customers WHERE id = ? AND restaurant_id = ?', id, restaurantId) : null
-}
-
 async function findGlobalCustomer(env, session) {
   return session.globalCustomerId
     ? dbFirst(env, 'SELECT id,full_name,phone,pin_hash,created_at FROM global_customers WHERE id=?', session.globalCustomerId)
@@ -576,9 +563,7 @@ async function findGlobalCustomer(env, session) {
 
 async function currentStoreCustomer(env, session, restaurant) {
   const globalCustomer = await findGlobalCustomer(env, session)
-  return globalCustomer
-    ? globalStoreProfile(env, restaurant, globalCustomer)
-    : storeCustomer(env, session, restaurant.id)
+  return globalCustomer ? globalStoreProfile(env, restaurant, globalCustomer) : null
 }
 
 async function globalStoreProfile(env, restaurant, globalCustomer) {
@@ -884,16 +869,6 @@ function isSubscriptionActive(restaurant) {
     && (!restaurant.subscription_expires_at || restaurant.subscription_expires_at > new Date().toISOString()))
 }
 
-async function attachLegacyOrders(env, restaurantId, customerId, phone) {
-  const orders = await dbAll(env, `SELECT id,customer_phone FROM orders
-    WHERE restaurant_id=? AND customer_id IS NULL AND customer_phone!=''`, restaurantId)
-  const matching = orders.filter((order) => phoneDigits(order.customer_phone) === phoneDigits(phone))
-  if (!matching.length) return
-  await env.DB.batch(matching.map((order) => env.DB.prepare(
-    'UPDATE orders SET customer_id=? WHERE id=? AND customer_id IS NULL',
-  ).bind(customerId, order.id)))
-}
-
 async function sendPrivateProof(env, proofPath) {
   const key = String(proofPath).split('/').pop()
   if (!/^[\da-f-]{36}\.(png|jpg|webp)$/i.test(key)) fail(404, 'Payment proof not found.')
@@ -914,7 +889,6 @@ async function handleApi(request, env, ctx) {
   const route = (pattern) => matchPath(path, pattern)
   const authLimited = method === 'POST' && (
     ['/api/auth/admin/bootstrap', '/api/auth/signup', '/api/auth/login', '/api/staff/login', '/api/customer/register', '/api/customer/login'].includes(path)
-    || /^\/api\/store\/[^/]+\/customer\/(?:register|login)$/.test(path)
   )
   if (authLimited) {
     await enforceRateLimit(request, env, 'account', 30, 15 * 60 * 1000, 'Too many account requests. Try again in a few minutes.')
@@ -1037,7 +1011,7 @@ async function handleApi(request, env, ctx) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'An account already uses this phone number. Sign in instead.')
       throw error
     }
-    await setSession({ globalCustomerId: id, storeCustomers: {} })
+    await setSession({ globalCustomerId: id })
     return json({ customer: { id, name, phone } }, 201)
   }
   if (path === '/api/customer/login' && method === 'POST') {
@@ -1047,11 +1021,11 @@ async function handleApi(request, env, ctx) {
     if (!customer || !/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
       fail(401, 'Customer phone or PIN is incorrect.')
     }
-    await setSession({ globalCustomerId: customer.id, storeCustomers: {} })
+    await setSession({ globalCustomerId: customer.id })
     return json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
   }
   if (path === '/api/customer/logout' && method === 'POST') {
-    await setSession({ globalCustomerId: null, storeCustomers: {} })
+    await setSession({ globalCustomerId: null })
     return json({ ok: true })
   }
 
@@ -1086,7 +1060,7 @@ async function handleApi(request, env, ctx) {
     }
     const user = { id, email, full_name: fullName, role: 'platform_admin', restaurant_id: null }
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
-    await setSession({ userId: id, sessionVersion: 0, csrfToken, storeCustomers: {} })
+    await setSession({ userId: id, sessionVersion: 0, csrfToken })
     return json({ user: publicUser(user), csrfToken }, 201)
   }
   if (path === '/api/auth/signup' && method === 'POST') {
@@ -1158,7 +1132,7 @@ async function handleApi(request, env, ctx) {
     }
     const user = { id: userId, email, full_name: fullName, role: 'owner', restaurant_id: restaurantId }
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
-    await setSession({ userId, sessionVersion: 0, csrfToken, storeCustomers: {} })
+    await setSession({ userId, sessionVersion: 0, csrfToken })
     return json({
       user: publicUser(user),
       csrfToken,
@@ -1172,7 +1146,7 @@ async function handleApi(request, env, ctx) {
     const user = await dbFirst(env, 'SELECT * FROM users WHERE email = ? COLLATE NOCASE', email)
     if (!user || !(await verifyPassword(env, user, input.passwordSalt, input.passwordProof))) fail(401, 'Invalid email or password.')
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
-    await setSession({ userId: user.id, sessionVersion: user.session_version, csrfToken, storeCustomers: {} })
+    await setSession({ userId: user.id, sessionVersion: user.session_version, csrfToken })
     return json({ user: publicUser(user), csrfToken })
   }
   if (path === '/api/auth/me' && method === 'GET') {
@@ -1199,7 +1173,7 @@ async function handleApi(request, env, ctx) {
       fail(401, 'Store, phone number, or staff PIN is incorrect.')
     }
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
-    await setSession({ userId: null, sessionVersion: 0, staffId: staff.id, csrfToken, storeCustomers: {} })
+    await setSession({ userId: null, sessionVersion: 0, staffId: staff.id, csrfToken })
     return json({
       staff: { id: staff.id, name: staff.full_name, phone: staff.phone, role: staff.role, branchId: staff.branch_id },
       csrfToken,
@@ -1935,47 +1909,6 @@ async function handleApi(request, env, ctx) {
     restaurant.id, visitorId, Date.now())
     return json({ ok: true })
   }
-  const customerMeRoute = route('/api/store/:slug/customer/me')
-  if (customerMeRoute && method === 'GET') {
-    const restaurant = await findAvailableStore(env, customerMeRoute.slug)
-    if (!restaurant) fail(404, 'This restaurant store is not available.')
-    const customer = await currentStoreCustomer(env, ctx.session, restaurant)
-    return json({ customer: customer ? { id: customer.id, name: customer.full_name, phone: customer.phone } : null })
-  }
-  const customerRegisterRoute = route('/api/store/:slug/customer/register')
-  if (customerRegisterRoute && method === 'POST') {
-    const restaurant = await findAvailableStore(env, customerRegisterRoute.slug)
-    if (!restaurant) fail(404, 'This restaurant store is not available.')
-    const name = cleanText(input.name, 'Customer name', 100, { required: true })
-    const phone = normalizePhone(input.phone)
-    const pin = cleanText(input.pin, 'Customer PIN', 12, { required: true })
-    if (!/^\d{6,12}$/.test(pin)) fail(400, 'Set a customer PIN with 6 to 12 digits.')
-    const id = crypto.randomUUID()
-    const createdAt = new Date().toISOString()
-    try {
-      await dbRun(env, 'INSERT INTO customers (id,restaurant_id,full_name,phone,pin_hash,created_at) VALUES (?,?,?,?,?,?)',
-        id, restaurant.id, name, phone, await customerPinHash(env, id, pin), createdAt)
-    } catch (error) {
-      if (String(error.message).includes('UNIQUE')) fail(409, 'An account already uses this phone. Sign in with its customer PIN.')
-      throw error
-    }
-    await attachLegacyOrders(env, restaurant.id, id, phone)
-    await setSession({ storeCustomers: { ...(ctx.session.storeCustomers || {}), [restaurant.id]: id } })
-    return json({ customer: { id, name, phone } }, 201)
-  }
-  const customerLoginRoute = route('/api/store/:slug/customer/login')
-  if (customerLoginRoute && method === 'POST') {
-    const restaurant = await findAvailableStore(env, customerLoginRoute.slug)
-    if (!restaurant) fail(404, 'This restaurant store is not available.')
-    const phone = normalizePhone(input.phone)
-    const pin = cleanText(input.pin, 'Customer PIN', 12, { required: true })
-    const customer = await dbFirst(env, 'SELECT * FROM customers WHERE restaurant_id=? AND phone=?', restaurant.id, phone)
-    if (!customer || !/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
-      fail(401, 'Customer phone or PIN is incorrect.')
-    }
-    await setSession({ storeCustomers: { ...(ctx.session.storeCustomers || {}), [restaurant.id]: customer.id } })
-    return json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
-  }
   const customerOrdersRoute = route('/api/store/:slug/customer/orders')
   if (customerOrdersRoute && method === 'GET') {
     const restaurant = await findAvailableStore(env, customerOrdersRoute.slug)
@@ -2030,15 +1963,6 @@ async function handleApi(request, env, ctx) {
     ]
     await env.DB.batch(statements)
     return json({ ok: true }, 201)
-  }
-  const customerLogoutRoute = route('/api/store/:slug/customer/logout')
-  if (customerLogoutRoute && method === 'POST') {
-    const restaurant = await findAvailableStore(env, customerLogoutRoute.slug)
-    if (!restaurant) fail(404, 'This restaurant store is not available.')
-    const storeCustomers = { ...(ctx.session.storeCustomers || {}) }
-    delete storeCustomers[restaurant.id]
-    await setSession({ storeCustomers })
-    return json({ ok: true })
   }
   const storeOrderRoute = route('/api/store/:slug/orders')
   if (storeOrderRoute && method === 'POST') {

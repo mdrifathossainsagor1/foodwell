@@ -188,29 +188,6 @@ function normalizePhone(value, { required = true } = {}) {
   return `+${digits}`
 }
 
-function customerPhoneDigits(value) {
-  const digits = String(value || '').replace(/\D/g, '')
-  if (!digits) return ''
-  if (digits.startsWith('00')) return digits.slice(2)
-  if (digits.length === 11 && digits.startsWith('0')) return `880${digits.slice(1)}`
-  if (digits.length === 10) return `880${digits}`
-  return digits
-}
-
-function getStoreCustomer(req, restaurantId) {
-  const customerId = req.session.storeCustomers?.[restaurantId]
-  if (!customerId) return null
-  return db.prepare('SELECT id, restaurant_id, full_name, phone FROM customers WHERE id = ? AND restaurant_id = ?')
-    .get(customerId, restaurantId) || null
-}
-
-function setStoreCustomerSession(req, restaurantId, customer) {
-  req.session.storeCustomers = {
-    ...(req.session.storeCustomers || {}),
-    [restaurantId]: customer.id,
-  }
-}
-
 function getGlobalCustomer(req) {
   const customerId = req.session.globalCustomerId
   if (!customerId) return null
@@ -239,7 +216,6 @@ function getGlobalStoreCustomer(req, restaurant, globalCustomer = getGlobalCusto
     .get(restaurant.id, customer.id)) {
     throw httpError(403, 'This customer cannot place online orders at this store. Contact the restaurant.')
   }
-  setStoreCustomerSession(req, restaurant.id, customer)
   return customer
 }
 
@@ -793,43 +769,6 @@ function validateOrderItems(restaurantId, requestedItems) {
     return { ...menuItem, quantity }
   })
   return items
-}
-
-function attachLegacyOrdersToCustomer(restaurantId, customer) {
-  const oldOrders = db.prepare(`
-    SELECT id, customer_phone FROM orders
-    WHERE restaurant_id = ? AND customer_id IS NULL AND customer_phone != ''
-  `).all(restaurantId)
-  const attachOrder = db.prepare('UPDATE orders SET customer_id = ? WHERE id = ? AND customer_id IS NULL')
-  for (const order of oldOrders) {
-    if (customerPhoneDigits(order.customer_phone) === customerPhoneDigits(customer.phone)) {
-      attachOrder.run(customer.id, order.id)
-    }
-  }
-}
-
-async function createStoreCustomer(req, restaurant, input) {
-  const name = cleanText(input.customerName, 'Customer name', 100, { required: true })
-  const phone = normalizePhone(input.customerPhone)
-  const pin = cleanText(input.customerPin, 'Customer PIN', 12, { required: true })
-  if (!/^\d{6,12}$/.test(pin)) throw httpError(400, 'Set a customer PIN with 6 to 12 digits.')
-  const id = crypto.randomUUID()
-  const pinHash = await bcrypt.hash(pin, 12)
-  try {
-    db.prepare(`
-      INSERT INTO customers (id, restaurant_id, full_name, phone, pin_hash, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(id, restaurant.id, name, phone, pinHash, new Date().toISOString())
-  } catch (error) {
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-      throw httpError(409, 'An account already uses this phone. Sign in with its customer PIN.')
-    }
-    throw error
-  }
-  const customer = db.prepare('SELECT id, restaurant_id, full_name, phone FROM customers WHERE id = ?').get(id)
-  attachLegacyOrdersToCustomer(restaurant.id, customer)
-  setStoreCustomerSession(req, restaurant.id, customer)
-  return customer
 }
 
 function validateSeatNumbers(input, table, restaurant) {
@@ -2062,7 +2001,6 @@ app.post('/api/customer/register', authLimiter, async (req, res) => {
     throw error
   }
   req.session.globalCustomerId = id
-  req.session.storeCustomers = {}
   res.status(201).json({ customer: { id, name, phone } })
 })
 
@@ -2075,57 +2013,20 @@ app.post('/api/customer/login', authLimiter, async (req, res) => {
     throw httpError(401, 'Customer phone or PIN is incorrect.')
   }
   req.session.globalCustomerId = customer.id
-  req.session.storeCustomers = {}
   res.json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
 })
 
 app.post('/api/customer/logout', (req, res) => {
   delete req.session.globalCustomerId
-  req.session.storeCustomers = {}
   res.json({ ok: true })
-})
-
-app.get('/api/store/:slug/customer/me', (req, res) => {
-  const restaurant = findAvailableStore(req.params.slug)
-  if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const customer = getGlobalCustomer(req)
-    ? getGlobalStoreCustomer(req, restaurant)
-    : getStoreCustomer(req, restaurant.id)
-  res.json({ customer: customer ? { id: customer.id, name: customer.full_name, phone: customer.phone } : null })
-})
-
-app.post('/api/store/:slug/customer/register', authLimiter, async (req, res) => {
-  const restaurant = findAvailableStore(req.params.slug)
-  if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const customer = await createStoreCustomer(req, restaurant, {
-    customerName: req.body.name,
-    customerPhone: req.body.phone,
-    customerPin: req.body.pin,
-  })
-  res.status(201).json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
-})
-
-app.post('/api/store/:slug/customer/login', authLimiter, async (req, res) => {
-  const restaurant = findAvailableStore(req.params.slug)
-  if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const phone = normalizePhone(req.body.phone)
-  const pin = cleanText(req.body.pin, 'Customer PIN', 12, { required: true })
-  const customer = db.prepare('SELECT * FROM customers WHERE restaurant_id = ? AND phone = ?')
-    .get(restaurant.id, phone)
-  if (!customer || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
-    throw httpError(401, 'Customer phone or PIN is incorrect.')
-  }
-  setStoreCustomerSession(req, restaurant.id, customer)
-  res.json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
 })
 
 app.get('/api/store/:slug/customer/orders', (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const customer = getGlobalCustomer(req)
-    ? getGlobalStoreCustomer(req, restaurant)
-    : getStoreCustomer(req, restaurant.id)
-  if (!customer) throw httpError(401, 'Sign in with your phone number and PIN to view orders.')
+  const globalCustomer = getGlobalCustomer(req)
+  if (!globalCustomer) throw httpError(401, 'Sign in with your FoodWell customer account to view orders.')
+  const customer = getGlobalStoreCustomer(req, restaurant, globalCustomer)
   const orders = db.prepare(`
     SELECT o.id, o.order_number, o.daily_serial, o.order_day, o.status,
       o.payment_status, o.payment_method, o.payment_reference, o.payment_sender_number,
@@ -2156,10 +2057,9 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
 app.post('/api/store/:slug/customer/orders/:orderId/review', (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const customer = getGlobalCustomer(req)
-    ? getGlobalStoreCustomer(req, restaurant)
-    : getStoreCustomer(req, restaurant.id)
-  if (!customer) throw httpError(401, 'Sign in with your phone number and PIN to leave feedback.')
+  const globalCustomer = getGlobalCustomer(req)
+  if (!globalCustomer) throw httpError(401, 'Sign in with your FoodWell customer account to leave feedback.')
+  const customer = getGlobalStoreCustomer(req, restaurant, globalCustomer)
   const order = db.prepare(`SELECT id FROM orders WHERE id=? AND restaurant_id=? AND customer_id=?
     AND source='store' AND status='completed'`).get(req.params.orderId, restaurant.id, customer.id)
   if (!order) throw httpError(409, 'Feedback is available after this customer order is completed.')
@@ -2204,15 +2104,6 @@ app.post('/api/store/:slug/customer/orders/:orderId/review', (req, res) => {
   })
   saveReview()
   res.status(201).json({ ok: true })
-})
-
-app.post('/api/store/:slug/customer/logout', (req, res) => {
-  const restaurant = findAvailableStore(req.params.slug)
-  if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
-  const storeCustomers = { ...(req.session.storeCustomers || {}) }
-  delete storeCustomers[restaurant.id]
-  req.session.storeCustomers = storeCustomers
-  res.json({ ok: true })
 })
 
 app.post('/api/store/:slug/orders', async (req, res) => {

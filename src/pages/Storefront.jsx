@@ -238,7 +238,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
     let active = true
     const loadCustomer = async () => {
       try {
-        const result = await request(`/api/store/${encodeURIComponent(slug)}/customer/me`)
+        const result = await request('/api/customer/me')
         if (!active) return
         setCustomer(result.customer)
         if (result.customer) {
