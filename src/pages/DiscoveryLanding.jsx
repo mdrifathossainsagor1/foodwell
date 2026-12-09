@@ -120,7 +120,7 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
               <select value={district} onChange={(event) => { setDistrict(event.target.value); setArea('') }} disabled={!division}><option value="">{language === 'bn' ? 'সব জেলা' : 'All districts'}</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select>
             </label>
             <label>Area
-              <select value={area} onChange={(event) => setArea(event.target.value)} disabled={!district}><option value="">{district ? language === 'bn' ? 'সব এলাকা' : 'All areas' : language === 'bn' ? 'আগে জেলা বাছুন' : 'Select a district first'}</option>{(areasByDistrict[district] || []).map((item) => <option value={item} key={item}>{item}</option>)}</select>
+              <select value={area} onChange={(event) => setArea(event.target.value)} disabled={!district}><option value="">{district ? language === 'bn' ? 'সব এলাকা' : 'All areas' : language === 'bn' ? 'আগে জেলা বাছুন' : 'Select a district first'}</option>{area && !areasByDistrict[district]?.includes(area) && <option value={area}>{area}</option>}{(areasByDistrict[district] || []).map((item) => <option value={item} key={item}>{item}</option>)}</select>
             </label>
             <button type="submit"><Search size={17} /> {loading ? 'Searching...' : 'Find stores'}</button>
           </form>

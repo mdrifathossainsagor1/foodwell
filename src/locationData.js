@@ -46,6 +46,29 @@ export function normalizeDistrict(value = '') {
   return districtAliases.get(normalizeGeographyName(value)) || ''
 }
 
+function findGeocodedArea(address, district) {
+  const districtName = normalizeGeographyName(district)
+  const candidates = [
+    address.neighbourhood,
+    address.quarter,
+    address.suburb,
+    address.village,
+    address.subdistrict,
+    address.sub_district,
+    address.upazila,
+    address.upazilla,
+    address.town,
+  ]
+  return candidates.map((value) => String(value || '')
+    .trim()
+    .replace(/\s+(?:upazila|upazilla|thana|district|division)$/i, '')
+    .trim()
+  ).find((value) => {
+    const name = normalizeGeographyName(value)
+    return name && name !== districtName && value.length <= 80
+  }) || ''
+}
+
 export async function reverseGeocodeBangladesh(latitude, longitude) {
   const elapsed = Date.now() - lastReverseLookup
   if (elapsed < 1000) await new Promise((resolve) => window.setTimeout(resolve, 1000 - elapsed))
@@ -54,6 +77,7 @@ export async function reverseGeocodeBangladesh(latitude, longitude) {
     format: 'jsonv2',
     addressdetails: '1',
     'accept-language': 'en',
+    zoom: '18',
     lat: String(latitude),
     lon: String(longitude),
   })
@@ -75,7 +99,7 @@ export async function reverseGeocodeBangladesh(latitude, longitude) {
   ].map(normalizeDistrict).find(Boolean) || ''
   const division = normalizeDivision(address.state || '') ||
     Object.entries(districtsByDivision).find(([, districts]) => districts.includes(district))?.[0] || ''
-  const area = normalizeArea(district,
+  const areaCandidates = [
     address.subdistrict,
     address.sub_district,
     address.upazila,
@@ -88,7 +112,8 @@ export async function reverseGeocodeBangladesh(latitude, longitude) {
     address.town,
     address.city,
     address.county,
-  )
+  ]
+  const area = normalizeArea(district, ...areaCandidates) || findGeocodedArea(address, district)
   return {
     division,
     district,
