@@ -1158,7 +1158,7 @@ async function handleApi(request, env, ctx) {
           googleSignupProfile: null,
           csrfToken,
         })
-        return Response.redirect(new URL('/', config.appOrigin).href, 302)
+        return Response.redirect(new URL('/owner', config.appOrigin).href, 302)
       }
       if (flow !== 'signup') {
         await setSession({ googleOAuth: null, googleSignupProfile: null })

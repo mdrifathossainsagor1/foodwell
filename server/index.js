@@ -494,7 +494,7 @@ app.get('/api/auth/google/callback', authLimiter, async (req, res) => {
     if (result.error) return googleAuthRedirect(res, config, flow, result.error)
     if (result.user) {
       await establishSession(req, result.user)
-      return res.redirect(302, new URL('/', config.appOrigin).href)
+      return res.redirect(302, new URL('/owner', config.appOrigin).href)
     }
     if (flow !== 'signup') return googleAuthRedirect(res, config, flow, 'not_registered')
 

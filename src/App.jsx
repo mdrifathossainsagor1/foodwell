@@ -116,6 +116,7 @@ function App() {
           <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" language={language} onChangeLanguage={changeLanguage} />} />
           <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="signup" language={language} onChangeLanguage={changeLanguage} />} />
           <Route path="/staff" element={<StaffPortal request={request} setCsrfToken={setCsrfToken} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/customer/profile" element={<CustomerProfilePage request={request} setCsrfToken={setCsrfToken} language={language} onChangeLanguage={changeLanguage} />} />
           <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} language={language} onChangeLanguage={changeLanguage} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
           <Route path="/for-store-owners" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
           <Route path="/plans" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
