@@ -1043,6 +1043,26 @@ app.get('/api/public/plans', (_req, res) => {
   res.json({ plans })
 })
 
+app.get('/api/public/stores', (req, res) => {
+  const division = cleanText(req.query.division || '', 'Division', 80)
+  const district = cleanText(req.query.district || '', 'District', 80)
+  const area = cleanText(req.query.area || '', 'Area', 120)
+  let sql = `SELECT r.id,r.name,r.slug,r.phone,r.address,r.description,r.logo_path,r.division,r.district,r.area,r.detail_location,
+    r.fulfillment_mode,r.preparation_time_minutes,
+    COALESCE((SELECT ROUND(AVG(rating),1) FROM (
+      SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=r.id
+      UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=r.id
+    )),0) AS average_rating,
+    (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=r.id) AS review_count
+    FROM restaurants r WHERE r.is_active=1 AND r.subscription_status='active'`
+  const params = []
+  if (division) { sql += ' AND LOWER(r.division)=LOWER(?)'; params.push(division) }
+  if (district) { sql += ' AND LOWER(r.district)=LOWER(?)'; params.push(district) }
+  if (area) { sql += ' AND LOWER(r.area)=LOWER(?)'; params.push(area) }
+  sql += ' ORDER BY average_rating DESC,r.name ASC'
+  res.json({ stores: db.prepare(sql).all(...params) })
+})
+
 app.get('/api/auth/csrf', (req, res) => {
   if (!req.session.csrfToken) req.session.csrfToken = crypto.randomBytes(32).toString('hex')
   res.json({ csrfToken: req.session.csrfToken })
@@ -1087,16 +1107,26 @@ app.post('/api/auth/admin/bootstrap', authLimiter, async (req, res) => {
 })
 
 app.post('/api/auth/signup', authLimiter, async (req, res) => {
-  const freePlan = db.prepare("SELECT id FROM plans WHERE id='free' AND is_active=1 AND monthly_price=0").get()
-  if (!freePlan) throw httpError(503, 'Restaurant signup is temporarily unavailable because the Free plan is not published.')
   const fullName = cleanText(req.body.fullName, 'Full name', 100, { required: true })
   const restaurantName = cleanText(req.body.restaurantName, 'Restaurant name', 100, { required: true })
   const email = cleanText(req.body.email, 'Email', 254, { required: true }).toLowerCase()
   const password = req.body.password
   const phone = cleanText(req.body.phone || '', 'Phone number', 40)
   const address = cleanText(req.body.address || '', 'Address', 500)
+  const division = cleanText(req.body.division || '', 'Division', 80)
+  const district = cleanText(req.body.district || '', 'District', 80)
+  const area = cleanText(req.body.area || '', 'Area', 120)
+  const detailLocation = cleanText(req.body.detailLocation || '', 'Detailed location', 500)
+  const latitude = req.body.latitude === '' || req.body.latitude == null ? null : Number(req.body.latitude)
+  const longitude = req.body.longitude === '' || req.body.longitude == null ? null : Number(req.body.longitude)
+  const termsAccepted = req.body.termsAccepted === true || req.body.termsAccepted === 'true'
+  const selectedPlanId = cleanText(req.body.planId || 'free', 'Subscription plan', 80)
+  const selectedPlan = db.prepare('SELECT id,monthly_price,is_active FROM plans WHERE id=?').get(selectedPlanId)
   const referralCode = cleanText(req.body.referralCode || '', 'Referral code', 32).toUpperCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw httpError(400, 'Enter a valid email address.')
+  if (!termsAccepted) throw httpError(400, 'Accept the Terms and Conditions to create a store.')
+  if (!division || !district || !area) throw httpError(400, 'Select division, district, and area.')
+  if (!selectedPlan || !selectedPlan.is_active) throw httpError(400, 'That subscription plan is unavailable.')
   if (typeof password !== 'string' || password.length < 12 || password.length > 128) {
     throw httpError(400, 'Password must be between 12 and 128 characters.')
   }
@@ -1120,10 +1150,15 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
     `).run(userId, email, fullName, passwordHash, createdAt)
     db.prepare(`
       INSERT INTO restaurants
-        (id, owner_user_id, name, slug, phone, address, plan_id, is_active, subscription_status,
-         subscription_started_at, subscription_expires_at, created_at, subscription_requested_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'free', 1, 'active', ?, NULL, ?, NULL)
-    `).run(restaurantId, userId, restaurantName, slug, phone, address, createdAt, createdAt)
+        (id, owner_user_id, name, slug, phone, address, division, district, area, detail_location, latitude, longitude,
+         plan_id, is_active, subscription_status, subscription_started_at, subscription_expires_at, created_at, subscription_requested_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+    `).run(restaurantId, userId, restaurantName, slug, phone, address, division, district, area, detailLocation,
+      Number.isFinite(latitude) ? latitude : null, Number.isFinite(longitude) ? longitude : null,
+      selectedPlanId, selectedPlan.monthly_price === 0 ? 1 : 0,
+      selectedPlan.monthly_price === 0 ? 'active' : 'pending',
+      selectedPlan.monthly_price === 0 ? createdAt : null, createdAt,
+      selectedPlan.monthly_price === 0 ? null : createdAt)
     db.prepare(`INSERT INTO restaurant_branches
       (id,restaurant_id,name,code,is_primary,is_active,created_at)
       VALUES (?,?,'Main branch','main',1,1,?)`).run(crypto.randomUUID(), restaurantId, createdAt)

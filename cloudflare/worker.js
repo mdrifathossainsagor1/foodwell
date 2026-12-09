@@ -939,6 +939,25 @@ async function handleApi(request, env, ctx) {
     return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,daily_order_limit,max_branches,max_staff
       FROM plans WHERE is_active=1 ORDER BY monthly_price,name`) })
   }
+  if (path === '/api/public/stores' && method === 'GET') {
+    const division = cleanText(url.searchParams.get('division') || '', 'Division', 80)
+    const district = cleanText(url.searchParams.get('district') || '', 'District', 80)
+    const area = cleanText(url.searchParams.get('area') || '', 'Area', 120)
+    let sql = `SELECT r.id,r.name,r.slug,r.phone,r.address,r.description,r.logo_path,r.division,r.district,r.area,r.detail_location,
+      r.fulfillment_mode,r.preparation_time_minutes,
+      COALESCE((SELECT ROUND(AVG(rating),1) FROM (
+        SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=r.id
+        UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=r.id
+      )),0) AS average_rating,
+      (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=r.id) AS review_count
+      FROM restaurants r WHERE r.is_active=1 AND r.subscription_status='active'`
+    const params = []
+    if (division) { sql += ' AND LOWER(r.division)=LOWER(?)'; params.push(division) }
+    if (district) { sql += ' AND LOWER(r.district)=LOWER(?)'; params.push(district) }
+    if (area) { sql += ' AND LOWER(r.area)=LOWER(?)'; params.push(area) }
+    sql += ' ORDER BY average_rating DESC,r.name ASC'
+    return json({ stores: await dbAll(env, sql, ...params) })
+  }
   if (path === '/api/auth/csrf' && method === 'GET') {
     if (!ctx.session.csrfToken) {
       const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
@@ -968,6 +987,8 @@ async function handleApi(request, env, ctx) {
     const fullName = cleanText(input.fullName, 'Full name', 100, { required: true })
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.')
+    if (!division || !district || !area) fail(400, 'Select division, district, and area.')
+    if (!selectedPlan || !selectedPlan.is_active) fail(400, 'That subscription plan is unavailable.')
     const passwordLength = Number(input.passwordLength)
     if (!Number.isInteger(passwordLength) || passwordLength < 16 || passwordLength > 128) fail(400, 'Administrator password must be between 16 and 128 characters.')
     const passwordSalt = validateCredentialSalt(input.passwordSalt)
@@ -986,15 +1007,25 @@ async function handleApi(request, env, ctx) {
     return json({ user: publicUser(user), csrfToken }, 201)
   }
   if (path === '/api/auth/signup' && method === 'POST') {
-    const freePlan = await dbFirst(env, "SELECT id FROM plans WHERE id='free' AND is_active=1 AND monthly_price=0")
-    if (!freePlan) fail(503, 'Restaurant signup is temporarily unavailable because the Free plan is not published.')
     const fullName = cleanText(input.fullName, 'Full name', 100, { required: true })
     const restaurantName = cleanText(input.restaurantName, 'Restaurant name', 100, { required: true })
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
     const phone = cleanText(input.phone || '', 'Phone number', 40)
     const address = cleanText(input.address || '', 'Address', 500)
+    const division = cleanText(input.division || '', 'Division', 80)
+    const district = cleanText(input.district || '', 'District', 80)
+    const area = cleanText(input.area || '', 'Area', 120)
+    const detailLocation = cleanText(input.detailLocation || '', 'Detailed location', 500)
+    const latitude = input.latitude === '' || input.latitude == null ? null : Number(input.latitude)
+    const longitude = input.longitude === '' || input.longitude == null ? null : Number(input.longitude)
+    const termsAccepted = input.termsAccepted === true || input.termsAccepted === 'true'
+    const selectedPlanId = cleanText(input.planId || 'free', 'Subscription plan', 80)
+    const selectedPlan = await dbFirst(env, 'SELECT id,monthly_price,is_active FROM plans WHERE id=?', selectedPlanId)
     const referralCode = cleanText(input.referralCode || '', 'Referral code', 32).toUpperCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.')
+    if (!termsAccepted) fail(400, 'Accept the Terms and Conditions to create a store.')
+    if (!division || !district || !area) fail(400, 'Select division, district, and area.')
+    if (!selectedPlan || !selectedPlan.is_active) fail(400, 'That subscription plan is unavailable.')
     const passwordLength = Number(input.passwordLength)
     if (!Number.isInteger(passwordLength) || passwordLength < 12 || passwordLength > 128) fail(400, 'Password must be between 12 and 128 characters.')
     const referral = referralCode
@@ -1014,8 +1045,18 @@ async function handleApi(request, env, ctx) {
         env.DB.prepare(`INSERT INTO users (id, email, full_name, password_hash, role, restaurant_id, created_at)
           VALUES (?, ?, ?, ?, 'owner', ?, ?)`).bind(userId, email, fullName, passwordHashValue, restaurantId, createdAt),
         env.DB.prepare(`INSERT INTO restaurants
-          (id,owner_user_id,name,slug,phone,address,plan_id,subscription_status,is_active,subscription_started_at,created_at)
-          VALUES (?,?,?,?,?,?,'free','active',1,?,?)`).bind(restaurantId, userId, restaurantName, slug, phone, address, createdAt, createdAt),
+          (id,owner_user_id,name,slug,phone,address,division,district,area,detail_location,latitude,longitude,
+           plan_id,subscription_status,is_active,subscription_started_at,subscription_requested_at,created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,?,?)`).bind(
+            restaurantId, userId, restaurantName, slug, phone, address || detailLocation,
+            division, district, area, detailLocation,
+            Number.isFinite(latitude) ? latitude : null, Number.isFinite(longitude) ? longitude : null,
+            selectedPlanId,
+            selectedPlan.monthly_price === 0 ? 'active' : 'pending',
+            selectedPlan.monthly_price === 0 ? 1 : 0,
+            selectedPlan.monthly_price === 0 ? createdAt : null,
+            selectedPlan.monthly_price === 0 ? null : createdAt,
+            createdAt),
         env.DB.prepare(`INSERT INTO restaurant_branches
           (id,restaurant_id,name,code,is_primary,is_active,created_at) VALUES (?,?,'Main branch','main',1,1,?)`)
           .bind(mainBranchId, restaurantId, createdAt),

@@ -9,15 +9,56 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
   const [signup, setSignup] = useState(mode === 'signup')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [division, setDivision] = useState('')
+  const [district, setDistrict] = useState('')
+  const [locationBusy, setLocationBusy] = useState(false)
   const navigate = useNavigate()
   const isAdminLogin = mode === 'admin'
   const isAdminSetup = mode === 'admin-setup'
+  const divisions = ['Dhaka', 'Chattogram', 'Rajshahi', 'Khulna', 'Barishal', 'Sylhet', 'Rangpur', 'Mymensingh']
+  const districtsByDivision = {
+    Dhaka: ['Dhaka', 'Gazipur', 'Narayanganj', 'Tangail', 'Manikganj', 'Munshiganj'],
+    Chattogram: ['Chattogram', 'Coxs Bazar', 'Cumilla', 'Feni', 'Noakhali'],
+    Rajshahi: ['Rajshahi', 'Bogura', 'Pabna', 'Natore'],
+    Khulna: ['Khulna', 'Jashore', 'Kushtia', 'Satkhira'],
+    Barishal: ['Barishal', 'Bhola', 'Patuakhali'],
+    Sylhet: ['Sylhet', 'Moulvibazar', 'Habiganj'],
+    Rangpur: ['Rangpur', 'Dinajpur', 'Gaibandha'],
+    Mymensingh: ['Mymensingh', 'Jamalpur', 'Netrokona'],
+  }
+
+  const getCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setError('Location access is not supported by this browser.')
+      return
+    }
+    setLocationBusy(true)
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const latInput = document.querySelector('[name="latitude"]')
+        const lngInput = document.querySelector('[name="longitude"]')
+        if (latInput) latInput.value = position.coords.latitude
+        if (lngInput) lngInput.value = position.coords.longitude
+        setLocationBusy(false)
+      },
+      () => {
+        setError('Location permission was not granted. You can enter the address manually.')
+        setLocationBusy(false)
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    )
+  }
 
   const submit = async (event) => {
     event.preventDefault()
     setError('')
     const form = new FormData(event.currentTarget)
     const body = Object.fromEntries(form.entries())
+    if (signup) {
+      const params = new URLSearchParams(window.location.search)
+      body.planId = params.get('plan') || 'free'
+      body.billingCycle = params.get('billing') || 'monthly'
+    }
     if (isAdminSetup && body.password !== body.confirmPassword) {
       setError('The passwords do not match.')
       return
@@ -93,7 +134,18 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
                 <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" /></label>
               </div>
               <label>Referral code (optional)<input name="referralCode" autoComplete="off" maxLength="32" placeholder="Enter a referral code" /></label>
-              <label>Restaurant address<input name="address" autoComplete="street-address" maxLength="500" placeholder="Area, city" /></label>
+              <div className="form-columns">
+                <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
+                <label>District<select name="district" required value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
+              </div>
+              <label>Area / Thana<input name="area" required maxLength="120" placeholder="Example: Mirpur / Panchlaish" /></label>
+              <label>Detailed location / address<textarea name="detailLocation" rows="2" maxLength="500" placeholder="House, road, landmark or shop address" /></label>
+              <input type="hidden" name="latitude" />
+              <input type="hidden" name="longitude" />
+              <button type="button" className="secondary-button full-button" onClick={getCurrentLocation} disabled={locationBusy}>
+                {locationBusy ? 'Getting your location...' : 'Use my current location'}
+              </button>
+              <label className="terms-check"><input type="checkbox" name="termsAccepted" value="true" required /> I agree to the Terms and Conditions, Privacy Policy and Refund Policy.</label>
             </>
           )}
           {!signup && !isAdminSetup && <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" /></label>}

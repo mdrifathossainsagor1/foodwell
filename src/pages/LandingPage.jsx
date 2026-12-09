@@ -350,8 +350,8 @@ function Calculator({ plans, loading, selectedPlanId, onSelect }) {
   const monthlyFee = Number(selectedPlan?.monthly_price || 0)
   const monthlySales = dailySales * 30
   const monthlyPercent = (monthlyFee / monthlySales) * 100
-  const annualPercent = ((monthlyFee * 10) / 12 / monthlySales) * 100
-  const fill = ((dailySales - 500) / (100000 - 500)) * 100
+  const annualPercent = monthlySales ? ((monthlyFee * 10) / (monthlySales * 12)) * 100 : 0
+  const fill = Number.isFinite(dailySales) ? ((dailySales - 500) / (100000 - 500)) * 100 : 0
 
   return (
     <section className="fw-section" id="pricing">
@@ -405,13 +405,19 @@ function Plans({ plans, loading, error, selectedPlanId }) {
               <article className={`fw-plan${plan.id === selectedPlanId ? ' is-selected' : ''}`} key={plan.id}>
                 <div className="fw-plan-name"><strong>{plan.name}</strong>{plan.id === 'free' && <span>STARTER</span>}</div>
                 <div className="fw-price">{price ? money(price) : 'Free'}<small>{price ? ' / month' : ' to get started'}</small></div>
+                {price > 0 && <div className="fw-price" style={{ fontSize: '1.15rem' }}>{money(price * 10)}<small> / year</small></div>}
                 <ul>
                   <li><Check size={15} />{plan.daily_order_limit ? `${count(plan.daily_order_limit)} orders / day` : 'Unlimited daily orders'}</li>
                   <li><Check size={15} />{plan.max_products ? `${count(plan.max_products)} menu items` : 'Unlimited menu items'}</li>
                   <li><Check size={15} />{plan.max_branches ? `${count(plan.max_branches)} branches` : 'Unlimited branches'}</li>
                   <li><Check size={15} />{plan.max_staff ? `${count(plan.max_staff)} staff members` : 'Unlimited staff members'}</li>
                 </ul>
-                <a className="fw-btn fw-btn-outline" href="/signup">Choose plan <ArrowRight size={15} /></a>
+                {price > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <a className="fw-btn fw-btn-outline" href={`/signup?plan=${encodeURIComponent(plan.id)}&billing=monthly`}>Monthly <ArrowRight size={14} /></a>
+                    <a className="fw-btn fw-btn-outline" href={`/signup?plan=${encodeURIComponent(plan.id)}&billing=yearly`}>Yearly <ArrowRight size={14} /></a>
+                  </div>
+                ) : <a className="fw-btn fw-btn-outline" href={`/signup?plan=${encodeURIComponent(plan.id)}&billing=monthly`}>Choose Free <ArrowRight size={15} /></a>}
               </article>
             )
           })}

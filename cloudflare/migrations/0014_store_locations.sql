@@ -1,0 +1,6 @@
+ALTER TABLE restaurants ADD COLUMN division TEXT NOT NULL DEFAULT '';
+ALTER TABLE restaurants ADD COLUMN district TEXT NOT NULL DEFAULT '';
+ALTER TABLE restaurants ADD COLUMN area TEXT NOT NULL DEFAULT '';
+ALTER TABLE restaurants ADD COLUMN detail_location TEXT NOT NULL DEFAULT '';
+ALTER TABLE restaurants ADD COLUMN latitude REAL;
+ALTER TABLE restaurants ADD COLUMN longitude REAL;

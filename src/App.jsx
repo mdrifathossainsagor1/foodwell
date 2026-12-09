@@ -7,6 +7,8 @@ import OwnerApp from './pages/OwnerApp'
 import PlatformAdmin from './pages/PlatformAdmin'
 import Storefront from './pages/Storefront'
 import LandingPage from './pages/LandingPage'
+import DiscoveryLanding from './pages/DiscoveryLanding'
+import { InfoPage } from './pages/InfoPages'
 import StaffPortal from './pages/StaffPortal'
 import { getSavedLanguage, observeDocumentTranslations, saveLanguage, translateDocument } from './i18n'
 import './App.css'
@@ -99,7 +101,16 @@ function App() {
         <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="signup" language={language} onChangeLanguage={changeLanguage} />} />
         <Route path="/staff" element={<StaffPortal request={request} setCsrfToken={setCsrfToken} language={language} onChangeLanguage={changeLanguage} />} />
         <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} language={language} onChangeLanguage={changeLanguage} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
-        <Route path="/" element={user ? <HomeRedirect user={user} /> : <LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
+        <Route path="/for-store-owners" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
+        <Route path="/plans" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
+        <Route path="/contact" element={<InfoPage type="contact" />} />
+        <Route path="/faq" element={<InfoPage type="faq" />} />
+        <Route path="/tutorial" element={<InfoPage type="tutorial" />} />
+        <Route path="/help" element={<InfoPage type="tutorial" />} />
+        <Route path="/terms" element={<InfoPage type="terms" />} />
+        <Route path="/privacy" element={<InfoPage type="privacy" />} />
+        <Route path="/refund" element={<InfoPage type="refund" />} />
+        <Route path="/" element={user ? <HomeRedirect user={user} /> : <DiscoveryLanding request={request} language={language} onChangeLanguage={changeLanguage} />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
