@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Check, LogOut, Minus, Plus, RefreshCw, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -23,8 +24,18 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
   const [selectedSeatNumbers, setSelectedSeatNumbers] = useState([])
   const [cart, setCart] = useState([])
   const [notice, setNotice] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() => {
+    const code = new URLSearchParams(window.location.search).get('oauthError')
+    return code === 'staff_not_configured'
+      ? 'Ask the restaurant owner to add your Google/work email to your staff account.'
+      : code === 'staff_inactive'
+        ? 'This staff account is inactive. Contact the restaurant owner.'
+        : code === 'cancelled'
+          ? 'Google sign-in was cancelled.'
+          : code ? 'Google sign-in could not be completed. Please try again.' : ''
+  })
   const [busy, setBusy] = useState(false)
+  const [googleEnabled, setGoogleEnabled] = useState(null)
   const roleLabels = { manager: 'Manager', cashier: 'Cashier', kitchen: 'Kitchen', waiter: 'Waiter' }
 
   const loadOrders = useCallback(async () => {
@@ -39,6 +50,9 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
 
   useEffect(() => {
     let active = true
+    request('/api/auth/google/status')
+      .then(({ enabled }) => { if (active) setGoogleEnabled(Boolean(enabled)) })
+      .catch((requestError) => { if (active) setError(requestError.message) })
     request('/api/staff/me')
       .then((result) => {
         if (!active) return
@@ -96,33 +110,6 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [request, staff])
-
-  const login = async (event) => {
-    event.preventDefault()
-    const formData = new FormData(event.currentTarget)
-    setBusy(true)
-    setError('')
-    try {
-      const result = await request('/api/staff/login', {
-        method: 'POST',
-        body: {
-          store: formData.get('store'),
-          phone: formData.get('phone'),
-          pin: formData.get('pin'),
-        },
-      })
-      setCsrfToken(result.csrfToken)
-      setServiceData(null)
-      setSelectedTableId('')
-      setCart([])
-      setStaff(result.staff)
-      await loadOrders()
-    } catch (requestError) {
-      setError(requestError.message)
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const updateStatus = async (order, status) => {
     setBusy(true)
@@ -216,17 +203,15 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
   if (!staff) {
     return (
       <main className="staff-login-page">
-        <form className="staff-login-card" onSubmit={login}>
-          <div className="staff-login-topbar"><a className="staff-brand" href="/"><BrandLogo /><span>FoodWell<small>STAFF PORTAL</small></span></a><LanguageControl language={language} onChange={onChangeLanguage} compact /></div>
+        <section className="staff-login-card">
+          <div className="staff-login-topbar"><Link className="staff-brand" to="/"><BrandLogo /><span>FoodWell<small>STAFF PORTAL</small></span></Link><LanguageControl language={language} onChange={onChangeLanguage} compact /></div>
           <h1>Sign in to your shift</h1>
-          <p>Use your restaurant address, registered phone number and private staff PIN.</p>
-          <label>Restaurant address<input name="store" required maxLength="50" placeholder="your-restaurant" autoComplete="organization" /></label>
-          <label>Phone number<input name="phone" type="tel" required maxLength="40" autoComplete="tel" /></label>
-          <label>Staff PIN<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete="current-password" /></label>
+          <p>Sign in with the Google account matching the work email added by your restaurant owner.</p>
           {error && <div className="form-error" role="alert">{error}</div>}
-          <button className="primary-button full-button" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          <a className="staff-owner-link" href="/login">Restaurant owner sign in</a>
-        </form>
+          {googleEnabled && <a className="staff-google-button" href="/api/auth/google/start?flow=staff"><span aria-hidden="true">G</span>Continue with Google</a>}
+          {googleEnabled === false && <p className="staff-google-note">Google sign-in is not configured for this application yet.</p>}
+          <Link className="staff-owner-link" to="/login">Restaurant owner sign in</Link>
+        </section>
       </main>
     )
   }
@@ -234,7 +219,7 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
   return (
     <main className="staff-workspace">
       <header className="staff-header">
-        <a className="staff-brand" href="/"><BrandLogo /><span>FoodWell<small>STAFF PORTAL</small></span></a>
+        <Link className="staff-brand" to="/"><BrandLogo /><span>FoodWell<small>STAFF PORTAL</small></span></Link>
         <LanguageControl language={language} onChange={onChangeLanguage} compact />
         <div><strong>{staff.name}</strong><span>{roleLabels[staff.role] || staff.role}</span><small>{staff.phone}</small></div>
         <button className="secondary-button" disabled={busy} onClick={logout}><LogOut size={15} /> Sign out</button>

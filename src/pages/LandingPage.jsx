@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   ArrowDown, ArrowRight, BarChart3, Building2, Check, ChevronRight,
   ClipboardList, LogIn, QrCode, ShieldCheck, ShoppingBag, Users,
@@ -255,7 +256,7 @@ const audiences = [
 const bars = [31, 47, 39, 67, 55, 79, 62, 92, 72, 83, 61, 100]
 
 const Brand = () => (
-  <a className="fw-brand" href="/" aria-label="FoodWell home"><BrandLogo /><span>FoodWell</span></a>
+  <Link className="fw-brand" to="/" aria-label="FoodWell home"><BrandLogo /><span>FoodWell</span></Link>
 )
 
 const Nav = memo(function Nav({ language, onChangeLanguage }) {
@@ -270,8 +271,8 @@ const Nav = memo(function Nav({ language, onChangeLanguage }) {
         </nav>
         <div className="fw-nav-actions">
           <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
-          <a className="fw-login" href="/login"><LogIn size={15} aria-hidden="true" /><span>Sign in</span></a>
-          <a className="fw-btn fw-btn-gold fw-btn-sm" href="/signup">Create your store <ArrowRight size={15} /></a>
+          <Link className="fw-login" to="/login"><LogIn size={15} aria-hidden="true" /><span>Sign in</span></Link>
+          <Link className="fw-btn fw-btn-gold fw-btn-sm" to="/signup">Create your store <ArrowRight size={15} /></Link>
         </div>
       </div>
     </header>
@@ -287,7 +288,7 @@ const Hero = memo(function Hero({ language }) {
           <h1>{language === 'bn' ? 'রেস্টুরেন্ট পরিচালনার সবকিছু—আরও ভালো সেবার জন্য।' : <>Everything your restaurant needs to <em>serve better.</em></>}</h1>
           <p className="fw-lead">FoodWell brings your counter, online store, branches, tables, staff and sales reports into one dependable workspace.</p>
           <div className="fw-hero-actions">
-            <a className="fw-btn fw-btn-gold" href="/signup">Start with the Free plan <ArrowRight size={17} /></a>
+            <Link className="fw-btn fw-btn-gold" to="/signup">Start with the Free plan <ArrowRight size={17} /></Link>
             <a className="fw-btn fw-btn-ghost" href="#solutions">See what FoodWell does <ArrowDown size={16} /></a>
           </div>
           <div className="fw-proof"><ShieldCheck size={17} /><span>No trial countdown</span><i /><span>Start free, upgrade when you grow</span></div>
@@ -436,10 +437,10 @@ function Plans({ plans, loading, error, selectedPlanId }) {
                 </ul>
                 {price > 0 ? (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <a className="fw-btn fw-btn-outline" href={`/signup?plan=${encodeURIComponent(plan.id)}&billing=monthly`}>Monthly <ArrowRight size={14} /></a>
-                    <a className="fw-btn fw-btn-outline" href={`/signup?plan=${encodeURIComponent(plan.id)}&billing=yearly`}>Yearly <ArrowRight size={14} /></a>
+                    <Link className="fw-btn fw-btn-outline" to={`/signup?plan=${encodeURIComponent(plan.id)}&billing=monthly`}>Monthly <ArrowRight size={14} /></Link>
+                    <Link className="fw-btn fw-btn-outline" to={`/signup?plan=${encodeURIComponent(plan.id)}&billing=yearly`}>Yearly <ArrowRight size={14} /></Link>
                   </div>
-                ) : <a className="fw-btn fw-btn-outline" href={`/signup?plan=${encodeURIComponent(plan.id)}&billing=monthly`}>Choose Free <ArrowRight size={15} /></a>}
+                ) : <Link className="fw-btn fw-btn-outline" to={`/signup?plan=${encodeURIComponent(plan.id)}&billing=monthly`}>Choose Free <ArrowRight size={15} /></Link>}
               </article>
             )
           })}
@@ -483,13 +484,13 @@ const Closing = memo(function Closing() {
             <h2>Build a better way to run your restaurant.</h2>
             <p>Set up your store, bring your team together and give customers a smoother way to order.</p>
           </div>
-          <a className="fw-btn fw-btn-gold" href="/signup">Create your free store <ArrowRight size={17} /></a>
+          <Link className="fw-btn fw-btn-gold" to="/signup">Create your free store <ArrowRight size={17} /></Link>
         </div>
       </section>
       <footer className="fw-wrap fw-footer">
         <Brand />
         <span>Restaurant operations, connected.</span>
-        <div><a href="/login">Owner sign in</a><a href="/staff">Staff sign in</a><a href="/contact">Contact Us</a><a href="/faq">FAQ</a><a href="/tutorial">Tutorial / Help</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Refund Policy</a></div>
+        <div><Link to="/login">Owner sign in</Link><Link to="/staff">Staff sign in</Link><Link to="/contact">Contact Us</Link><Link to="/faq">FAQ</Link><Link to="/tutorial">Tutorial / Help</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link><Link to="/refund">Refund Policy</Link></div>
       </footer>
     </>
   )

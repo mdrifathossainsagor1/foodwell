@@ -1,5 +1,3 @@
-import bcrypt from 'bcryptjs'
-
 const COOKIE_NAME = 'restaurant.sid'
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -151,12 +149,6 @@ async function verifyPassword(env, user, salt, proof) {
   const expectedMac = user.password_hash.split('$')[2]
   const actualMac = await passwordHash(env, user.id, salt, proof)
   return constantTimeEqual(actualMac.split('$')[2], expectedMac)
-}
-
-async function customerPinHash(env, customerId, pin) {
-  const salt = base64UrlEncode(crypto.getRandomValues(new Uint8Array(16)))
-  const mac = await hmacCredential(env, `customer-pin:v1:${customerId}:${salt}:${pin}`)
-  return `pin1$${salt}$${mac}`
 }
 
 async function verifyCustomerPin(env, customerId, pin, storedHash) {
@@ -536,7 +528,7 @@ async function getBranchManagementData(env, restaurantId) {
       (SELECT COUNT(*) FROM orders o WHERE o.table_id=t.id AND o.status NOT IN ('completed','cancelled')) AS active_orders
       FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
       WHERE t.restaurant_id=? ORDER BY b.is_primary DESC,b.name,t.table_number`, restaurantId),
-    dbAll(env, `SELECT s.id,s.branch_id,s.full_name,s.phone,s.role,s.is_active,s.created_at,b.name AS branch_name
+    dbAll(env, `SELECT s.id,s.branch_id,s.full_name,s.email,s.phone,s.role,s.is_active,s.created_at,b.name AS branch_name
       FROM restaurant_staff s JOIN restaurant_branches b ON b.id=s.branch_id
       WHERE s.restaurant_id=? ORDER BY s.created_at DESC`, restaurantId),
   ])
@@ -557,7 +549,7 @@ async function getBranchManagementData(env, restaurantId) {
 
 async function findGlobalCustomer(env, session) {
   return session.globalCustomerId
-    ? dbFirst(env, 'SELECT id,full_name,phone,pin_hash,created_at FROM global_customers WHERE id=?', session.globalCustomerId)
+    ? dbFirst(env, 'SELECT id,full_name,email,phone,pin_hash,created_at FROM global_customers WHERE id=?', session.globalCustomerId)
     : null
 }
 
@@ -586,13 +578,15 @@ async function globalStoreProfile(env, restaurant, globalCustomer) {
 }
 
 async function authorizeStaff(env, session) {
-  if (!session.staffId) fail(401, 'Please sign in with your staff account.')
-  const staff = await dbFirst(env, `SELECT s.id,s.restaurant_id,s.branch_id,s.full_name,s.phone,s.role,
+  if (!session.staffId || !session.staffGoogleEmail) fail(401, 'Please sign in with your staff account.')
+  const staff = await dbFirst(env, `SELECT s.id,s.restaurant_id,s.branch_id,s.full_name,s.email,s.phone,s.role,
     r.slug AS store_slug,b.name AS branch_name
     FROM restaurant_staff s JOIN restaurants r ON r.id=s.restaurant_id
     JOIN restaurant_branches b ON b.id=s.branch_id
     WHERE s.id=? AND s.is_active=1 AND b.is_active=1`, session.staffId)
-  if (!staff) fail(401, 'Your staff access is no longer active. Please contact the restaurant owner.')
+  if (!staff || staff.email.toLowerCase() !== session.staffGoogleEmail.toLowerCase()) {
+    fail(401, 'Your staff access is no longer active. Please contact the restaurant owner.')
+  }
   return staff
 }
 
@@ -641,7 +635,7 @@ function googleOAuthConfig(request, env) {
 
 function googleAuthRedirect(request, env, flow, error) {
   const config = googleOAuthConfig(request, env)
-  const route = flow === 'signup' ? '/signup' : '/login'
+  const route = flow === 'signup' ? '/signup' : flow === 'customer' ? '/customer/profile' : flow === 'staff' ? '/staff' : '/login'
   const destination = new URL(route, config.appOrigin || new URL(request.url).origin)
   destination.searchParams.set('oauthError', error)
   return Response.redirect(destination.href, 302)
@@ -706,6 +700,39 @@ async function findOrLinkGoogleUser(env, profile) {
     }
   }
   return { user }
+}
+
+async function findOrLinkGoogleStaff(env, profile) {
+  const existingIdentity = await dbFirst(env, `SELECT s.id,s.restaurant_id,s.branch_id,s.full_name,s.email,s.phone,s.role,s.is_active
+    FROM staff_oauth_identities i JOIN restaurant_staff s ON s.id=i.staff_id
+    WHERE i.provider='google' AND i.provider_user_id=?`, profile.subject)
+  if (existingIdentity) {
+    if (!existingIdentity.is_active) return { error: 'staff_inactive' }
+    return existingIdentity.email.toLowerCase() === profile.email.toLowerCase()
+      ? { staff: existingIdentity }
+      : { error: 'staff_not_configured' }
+  }
+
+  const staff = await dbFirst(env, `SELECT id,restaurant_id,branch_id,full_name,email,phone,role,is_active
+    FROM restaurant_staff WHERE email=? COLLATE NOCASE`, profile.email)
+  if (!staff) return { error: 'staff_not_configured' }
+  if (!staff.is_active) return { error: 'staff_inactive' }
+  try {
+    await dbRun(env, `INSERT INTO staff_oauth_identities (provider,provider_user_id,staff_id,created_at)
+      VALUES ('google',?,?,?)`, profile.subject, staff.id, new Date().toISOString())
+  } catch (error) {
+    if (!String(error.message).includes('UNIQUE')) throw error
+    const linked = await dbFirst(env, `SELECT staff_id FROM staff_oauth_identities
+      WHERE provider='google' AND provider_user_id=?`, profile.subject)
+    if (linked?.staff_id !== staff.id) return { error: 'staff_identity_conflict' }
+  }
+  return { staff }
+}
+
+async function findGoogleCustomer(env, subject) {
+  return dbFirst(env, `SELECT c.id,c.full_name,c.email,c.phone
+    FROM customer_oauth_identities i JOIN global_customers c ON c.id=i.customer_id
+    WHERE i.provider='google' AND i.provider_user_id=?`, subject)
 }
 
 async function validateOrderItems(env, restaurantId, requestedItems) {
@@ -984,7 +1011,7 @@ async function handleApi(request, env, ctx) {
   const path = url.pathname
   const route = (pattern) => matchPath(path, pattern)
   const authLimited = (method === 'POST' && (
-    ['/api/auth/admin/bootstrap', '/api/auth/signup', '/api/auth/login', '/api/staff/login', '/api/customer/register', '/api/customer/login'].includes(path)
+    ['/api/auth/admin/bootstrap', '/api/auth/signup', '/api/auth/login', '/api/staff/login', '/api/customer/register', '/api/customer/login', '/api/customer/google/complete'].includes(path)
   )) || (method === 'GET' && ['/api/auth/google/start', '/api/auth/google/callback'].includes(path))
   if (authLimited) {
     await enforceRateLimit(request, env, 'account', 30, 15 * 60 * 1000, 'Too many account requests. Try again in a few minutes.')
@@ -1015,7 +1042,8 @@ async function handleApi(request, env, ctx) {
   }
   if (path === '/api/auth/google/start' && method === 'GET') {
     const config = googleOAuthConfig(request, env)
-    const flow = url.searchParams.get('flow') === 'signup' ? 'signup' : 'login'
+    const flowValue = url.searchParams.get('flow')
+    const flow = ['signup', 'customer', 'staff'].includes(flowValue) ? flowValue : 'login'
     if (!config.enabled) return googleAuthRedirect(request, env, flow, 'not_configured')
     const state = randomHex(32)
     const billing = url.searchParams.get('billing') === 'yearly' ? 'yearly' : 'monthly'
@@ -1025,6 +1053,7 @@ async function handleApi(request, env, ctx) {
     await setSession({
       googleOAuth: { state, flow, planId, billing, createdAt: Date.now() },
       googleSignupProfile: null,
+      googleCustomerSignupProfile: null,
     })
     const authorizationUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth')
     authorizationUrl.search = new URLSearchParams({
@@ -1039,7 +1068,7 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/auth/google/callback' && method === 'GET') {
     const config = googleOAuthConfig(request, env)
     const pending = ctx.session.googleOAuth
-    const flow = pending?.flow === 'signup' ? 'signup' : 'login'
+    const flow = ['signup', 'customer', 'staff'].includes(pending?.flow) ? pending.flow : 'login'
     const state = url.searchParams.get('state') || ''
     const validState = typeof pending?.state === 'string'
       && constantTimeEqual(pending.state, state)
@@ -1059,6 +1088,55 @@ async function handleApi(request, env, ctx) {
     }
     try {
       const profile = await fetchGoogleProfile(code, config)
+      if (flow === 'customer') {
+        const customer = await findGoogleCustomer(env, profile.subject)
+        if (customer) {
+          const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+          await setSession({
+            userId: null,
+            sessionVersion: 0,
+            staffId: null,
+            globalCustomerId: customer.id,
+            googleOAuth: null,
+            googleCustomerSignupProfile: null,
+            csrfToken,
+          })
+          return Response.redirect(new URL('/customer/profile', config.appOrigin).href, 302)
+        }
+        const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+        await setSession({
+          userId: null,
+          sessionVersion: 0,
+          staffId: null,
+          globalCustomerId: null,
+          googleOAuth: null,
+          googleCustomerSignupProfile: profile,
+          csrfToken,
+        })
+        const destination = new URL('/customer/profile', config.appOrigin)
+        destination.searchParams.set('google', 'complete')
+        return Response.redirect(destination.href, 302)
+      }
+      if (flow === 'staff') {
+        const result = await findOrLinkGoogleStaff(env, profile)
+        if (result.error) {
+          await setSession({ googleOAuth: null, googleSignupProfile: null, googleCustomerSignupProfile: null })
+          return googleAuthRedirect(request, env, flow, result.error)
+        }
+        const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+        await setSession({
+          userId: null,
+          sessionVersion: 0,
+          staffId: result.staff.id,
+          staffGoogleEmail: result.staff.email,
+          globalCustomerId: null,
+          googleOAuth: null,
+          googleSignupProfile: null,
+          googleCustomerSignupProfile: null,
+          csrfToken,
+        })
+        return Response.redirect(new URL('/staff', config.appOrigin).href, 302)
+      }
       const result = await findOrLinkGoogleUser(env, profile)
       if (result.error) {
         await setSession({ googleOAuth: null, googleSignupProfile: null })
@@ -1107,6 +1185,12 @@ async function handleApi(request, env, ctx) {
     const profile = ctx.session.googleSignupProfile
     if (!profile) fail(401, 'Google signup session has expired. Start again.')
     return json({ profile: { email: profile.email, name: profile.name } })
+  }
+  if (path === '/api/customer/google/pending' && method === 'GET') {
+    const profile = ctx.session.googleCustomerSignupProfile
+    if (!profile) fail(401, 'Google customer setup has expired. Start again.')
+    const existing = await dbFirst(env, 'SELECT phone FROM global_customers WHERE email=? COLLATE NOCASE', profile.email)
+    return json({ profile: { email: profile.email, name: profile.name, phone: existing?.phone || '' } })
   }
   if (path === '/api/public/plans' && method === 'GET') {
     return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,daily_order_limit,max_branches,max_staff
@@ -1189,34 +1273,100 @@ async function handleApi(request, env, ctx) {
 
   if (path === '/api/customer/me' && method === 'GET') {
     const customer = await findGlobalCustomer(env, ctx.session)
-    return json({ customer: customer ? { id: customer.id, name: customer.full_name, phone: customer.phone } : null })
+    return json({ customer: customer ? { id: customer.id, name: customer.full_name, email: customer.email, phone: customer.phone } : null })
   }
-  if (path === '/api/customer/register' && method === 'POST') {
-    const name = cleanText(input.name, 'Customer name', 100, { required: true })
-    const phone = normalizePhone(input.phone)
-    const pin = cleanText(input.pin, 'Customer PIN', 12, { required: true })
-    if (!/^\d{6,12}$/.test(pin)) fail(400, 'Set a customer PIN with 6 to 12 digits.')
-    const id = crypto.randomUUID()
-    const pinHash = await customerPinHash(env, id, pin)
+  if (path === '/api/customer/history' && method === 'GET') {
+    const customer = await findGlobalCustomer(env, ctx.session)
+    if (!customer) fail(401, 'Sign in with Google to view your customer profile.')
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+    const orders = await dbAll(env, `SELECT o.id,o.order_number,o.daily_serial,o.status,o.payment_status,o.fulfillment_type,
+        o.total,o.created_at,r.name AS restaurant_name,r.slug AS restaurant_slug,
+        COALESCE(r.detail_location,r.address,'') AS restaurant_address,r.district,r.division,b.name AS branch_name
+      FROM orders o JOIN customers c ON c.id=o.customer_id
+      JOIN restaurants r ON r.id=o.restaurant_id
+      LEFT JOIN restaurant_branches b ON b.id=o.branch_id
+      WHERE c.global_customer_id=? AND o.created_at>=?
+      ORDER BY o.created_at DESC LIMIT 500`, customer.id, since)
+    const itemRows = orders.length
+      ? await dbAll(env, `SELECT order_id,item_name,quantity FROM order_items
+        WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY item_name`, ...orders.map((order) => order.id))
+      : []
+    const itemsByOrder = new Map()
+    for (const item of itemRows) {
+      const items = itemsByOrder.get(item.order_id) || []
+      items.push({ name: item.item_name, quantity: item.quantity })
+      itemsByOrder.set(item.order_id, items)
+    }
+    return json({ orders: orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] })) })
+  }
+  if (path === '/api/customer/google/pending' && method === 'GET') {
+    const profile = ctx.session.googleCustomerSignupProfile
+    if (!profile) fail(401, 'Google customer setup has expired. Start again.')
+    const existing = await dbFirst(env, 'SELECT phone FROM global_customers WHERE email=? COLLATE NOCASE', profile.email)
+    return json({ profile: { email: profile.email, name: profile.name, phone: existing?.phone || '' } })
+  }
+  if (path === '/api/customer/google/complete' && method === 'POST') {
+    const profile = ctx.session.googleCustomerSignupProfile
+    if (!profile) fail(401, 'Google customer setup has expired. Sign in with Google again.')
+    const existingByEmail = await dbFirst(env, `SELECT id,full_name,email,phone,pin_hash FROM global_customers
+      WHERE email=? COLLATE NOCASE`, profile.email)
+    const submittedPhone = cleanText(input.phone || '', 'Phone number', 40)
+    const phone = submittedPhone ? normalizePhone(submittedPhone) : existingByEmail?.phone || ''
+    if (!phone) fail(400, 'Enter a phone number to finish setting up your customer profile.')
+    if (existingByEmail && phone !== existingByEmail.phone) fail(403, 'The phone number must match the existing customer profile.')
+    const name = cleanText(input.name || profile.name, 'Customer name', 100, { required: true })
+    let customer = existingByEmail
+    const statements = []
+    if (!customer) {
+      customer = await dbFirst(env, 'SELECT id,full_name,email,phone,pin_hash FROM global_customers WHERE phone=?', phone)
+      if (customer) {
+        const pin = cleanText(input.legacyPin || '', 'Existing account PIN', 12, { required: true })
+        if (!/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
+          fail(401, 'Enter the existing customer PIN to securely link its order history.')
+        }
+        if (customer.email && customer.email.toLowerCase() !== profile.email) {
+          fail(409, 'That phone number is linked to a different Google account.')
+        }
+        statements.push(env.DB.prepare('UPDATE global_customers SET email=? WHERE id=?').bind(profile.email, customer.id))
+        customer = { ...customer, email: profile.email }
+      } else {
+        const id = crypto.randomUUID()
+        const pinHash = `oauth$${randomHex(32)}`
+        statements.push(env.DB.prepare(`INSERT INTO global_customers
+          (id,full_name,email,phone,pin_hash,created_at) VALUES (?,?,?,?,?,?)`)
+          .bind(id, name, profile.email, phone, pinHash, new Date().toISOString()))
+        customer = { id, full_name: name, email: profile.email, phone }
+      }
+    }
+    statements.push(env.DB.prepare(`INSERT INTO customer_oauth_identities
+      (provider,provider_user_id,customer_id,created_at) VALUES ('google',?,?,?)`)
+      .bind(profile.subject, customer.id, new Date().toISOString()))
     try {
-      await dbRun(env, `INSERT INTO global_customers (id,full_name,phone,pin_hash,created_at) VALUES (?,?,?,?,?)`,
-        id, name, phone, pinHash, new Date().toISOString())
+      await env.DB.batch(statements)
     } catch (error) {
-      if (String(error.message).includes('UNIQUE')) fail(409, 'An account already uses this phone number. Sign in instead.')
+      if (String(error.message).includes('UNIQUE')) fail(409, 'That email, phone, or Google account is already linked to another customer.')
       throw error
     }
-    await setSession({ globalCustomerId: id })
-    return json({ customer: { id, name, phone } }, 201)
+    const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+    await setSession({
+      userId: null,
+      sessionVersion: 0,
+      staffId: null,
+      globalCustomerId: customer.id,
+      googleOAuth: null,
+      googleCustomerSignupProfile: null,
+      csrfToken,
+    })
+    return json({
+      customer: { id: customer.id, name: customer.full_name, email: customer.email, phone: customer.phone },
+      csrfToken,
+    }, 201)
+  }
+  if (path === '/api/customer/register' && method === 'POST') {
+    fail(403, 'Customer accounts must sign up with Google.')
   }
   if (path === '/api/customer/login' && method === 'POST') {
-    const phone = normalizePhone(input.phone)
-    const pin = cleanText(input.pin, 'Customer PIN', 12, { required: true })
-    const customer = await dbFirst(env, 'SELECT id,full_name,phone,pin_hash FROM global_customers WHERE phone=?', phone)
-    if (!customer || !/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
-      fail(401, 'Customer phone or PIN is incorrect.')
-    }
-    await setSession({ globalCustomerId: customer.id })
-    return json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
+    fail(403, 'Customer accounts must sign in with Google.')
   }
   if (path === '/api/customer/logout' && method === 'POST') {
     await setSession({ globalCustomerId: null })
@@ -1258,10 +1408,11 @@ async function handleApi(request, env, ctx) {
     return json({ user: publicUser(user), csrfToken }, 201)
   }
   if (path === '/api/auth/signup' && method === 'POST') {
+    const googleProfile = ctx.session.googleSignupProfile
+    if (!googleProfile) fail(403, 'Restaurant owner accounts must sign up with Google.')
     const fullName = cleanText(input.fullName, 'Full name', 100, { required: true })
     const restaurantName = cleanText(input.restaurantName, 'Restaurant name', 100, { required: true })
     const submittedEmail = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
-    const googleProfile = ctx.session.googleSignupProfile
     if (googleProfile && submittedEmail !== googleProfile.email) fail(403, 'The signup email must match the verified Google account.')
     const email = googleProfile ? googleProfile.email : submittedEmail
     const phone = cleanText(input.phone || '', 'Phone number', 40)
@@ -1350,6 +1501,7 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/auth/login' && method === 'POST') {
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
     const user = await dbFirst(env, 'SELECT * FROM users WHERE email = ? COLLATE NOCASE', email)
+    if (user?.role === 'owner') fail(403, 'Restaurant owner accounts must sign in with Google.')
     if (!user || !(await verifyPassword(env, user, input.passwordSalt, input.passwordProof))) fail(401, 'Invalid email or password.')
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
     await setSession({ userId: user.id, sessionVersion: user.session_version, csrfToken })
@@ -1369,21 +1521,7 @@ async function handleApi(request, env, ctx) {
   }
 
   if (path === '/api/staff/login' && method === 'POST') {
-    const slug = cleanText(input.store, 'Store address', 50, { required: true }).toLowerCase()
-    const phone = normalizePhone(input.phone)
-    const pin = cleanText(input.pin, 'Staff PIN', 12, { required: true })
-    const staff = await dbFirst(env, `SELECT s.*,r.slug FROM restaurant_staff s
-      JOIN restaurants r ON r.id=s.restaurant_id
-      WHERE r.slug=? COLLATE NOCASE AND s.phone=? AND s.is_active=1`, slug, phone)
-    if (!staff || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, staff.pin_hash))) {
-      fail(401, 'Store, phone number, or staff PIN is incorrect.')
-    }
-    const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
-    await setSession({ userId: null, sessionVersion: 0, staffId: staff.id, csrfToken })
-    return json({
-      staff: { id: staff.id, name: staff.full_name, phone: staff.phone, role: staff.role, branchId: staff.branch_id },
-      csrfToken,
-    })
+    fail(403, 'Staff accounts must sign in with Google.')
   }
   if (path === '/api/staff/me' && method === 'GET') {
     const staff = await authorizeStaff(env, ctx.session)
@@ -1613,9 +1751,9 @@ async function handleApi(request, env, ctx) {
       fail(403, `Your subscription plan allows up to ${restaurant.plan_max_staff} active staff members. Contact the platform administrator to change your plan.`)
     }
     const name = cleanText(input.name, 'Staff name', 100, { required: true })
+    const email = cleanText(input.email, 'Staff email', 254, { required: true }).toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid staff email address.')
     const phone = normalizePhone(input.phone)
-    const pin = cleanText(input.pin, 'Staff PIN', 12, { required: true })
-    if (!/^\d{6,12}$/.test(pin)) fail(400, 'Staff PIN must contain 6 to 12 digits.')
     const role = cleanText(input.role, 'Staff role', 20, { required: true })
     if (!['manager','cashier','kitchen','waiter'].includes(role)) fail(400, 'Choose a valid staff role.')
     const branch = await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1',
@@ -1625,13 +1763,13 @@ async function handleApi(request, env, ctx) {
     const now = new Date().toISOString()
     try {
       await dbRun(env, `INSERT INTO restaurant_staff
-        (id,restaurant_id,branch_id,full_name,phone,pin_hash,role,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, branch.id, name, phone, await bcrypt.hash(pin, 12), role, now, now)
+        (id,restaurant_id,branch_id,full_name,email,phone,pin_hash,role,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, branch.id, name, email, phone, `oauth$${randomHex(32)}`, role, now, now)
     } catch (error) {
-      if (String(error.message).includes('UNIQUE')) fail(409, 'A staff account already uses this phone number.')
+      if (String(error.message).includes('UNIQUE')) fail(409, 'That staff email or phone number is already in use.')
       throw error
     }
-    return json({ staff: await dbFirst(env, `SELECT id,branch_id,full_name,phone,role,is_active,created_at
+    return json({ staff: await dbFirst(env, `SELECT id,branch_id,full_name,email,phone,role,is_active,created_at
       FROM restaurant_staff WHERE id=?`, id) }, 201)
   }
   const ownerStaffRoute = route('/api/owner/staff/:id')
@@ -1639,6 +1777,8 @@ async function handleApi(request, env, ctx) {
     const user = await ensureOwner()
     const staff = await dbFirst(env, 'SELECT * FROM restaurant_staff WHERE id=? AND restaurant_id=?', ownerStaffRoute.id, user.restaurant_id)
     if (!staff) fail(404, 'Staff account not found.')
+    const email = cleanText(input.email || staff.email, 'Staff email', 254, { required: true }).toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid staff email address.')
     const branch = await dbFirst(env, 'SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1',
       input.branchId || staff.branch_id, user.restaurant_id)
     if (!branch) fail(400, 'Choose an active branch for this staff member.')
@@ -1652,9 +1792,19 @@ async function handleApi(request, env, ctx) {
         fail(403, `Your subscription plan allows up to ${restaurant.plan_max_staff} active staff members. Contact the platform administrator to change your plan.`)
       }
     }
-    await dbRun(env, 'UPDATE restaurant_staff SET branch_id=?,role=?,is_active=?,updated_at=? WHERE id=? AND restaurant_id=?',
-      branch.id, role, isActive, new Date().toISOString(), staff.id, user.restaurant_id)
-    return json({ staff: await dbFirst(env, `SELECT id,branch_id,full_name,phone,role,is_active,created_at
+    try {
+      const statements = []
+      if (email !== staff.email.toLowerCase()) {
+        statements.push(env.DB.prepare('DELETE FROM staff_oauth_identities WHERE staff_id=?').bind(staff.id))
+      }
+      statements.push(env.DB.prepare('UPDATE restaurant_staff SET email=?,branch_id=?,role=?,is_active=?,updated_at=? WHERE id=? AND restaurant_id=?')
+        .bind(email, branch.id, role, isActive, new Date().toISOString(), staff.id, user.restaurant_id))
+      await env.DB.batch(statements)
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE')) fail(409, 'Another staff account already uses that email.')
+      throw error
+    }
+    return json({ staff: await dbFirst(env, `SELECT id,branch_id,full_name,email,phone,role,is_active,created_at
       FROM restaurant_staff WHERE id=?`, staff.id) })
   }
   if (path === '/api/owner/restaurant' && method === 'PATCH') {
@@ -2700,6 +2850,26 @@ export default {
       return json({ error: 'The Worker SESSION_SECRET must be configured with at least 32 characters.' }, 500)
     }
     const url = new URL(request.url)
+    if (url.pathname === '/sitemap.xml' && request.method === 'GET') {
+      try {
+        const origin = new URL(env.PUBLIC_SITE_ORIGIN || env.GOOGLE_APP_ORIGIN || url.origin).origin
+        const paths = ['/', '/for-store-owners', '/plans', '/contact', '/faq', '/tutorial', '/terms', '/privacy', '/refund']
+        const stores = await dbAll(env, `SELECT slug FROM restaurants
+          WHERE is_active=1 AND subscription_status='active' ORDER BY created_at DESC`)
+        const urls = [
+          ...paths.map((path) => new URL(path, origin).href),
+          ...stores.map((store) => new URL(`/store/${encodeURIComponent(store.slug)}`, origin).href),
+        ]
+        const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls
+          .map((pageUrl) => `<url><loc>${pageUrl.replace(/&/g, '&amp;')}</loc></url>`).join('')}</urlset>`
+        return new Response(xml, {
+          headers: { 'cache-control': 'public, max-age=3600', 'content-type': 'application/xml; charset=utf-8' },
+        })
+      } catch (error) {
+        console.error('Unable to generate sitemap:', error)
+        return json({ error: 'Unable to generate the sitemap.' }, 500)
+      }
+    }
     if (url.pathname.startsWith('/api/')) {
       const ctx = { session: await readSession(request, env.SESSION_SECRET), sessionChanged: false }
       let response

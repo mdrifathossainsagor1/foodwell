@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   BarChart3, BookOpen, Check, CreditCard, ExternalLink, Gift, KeyRound, LayoutDashboard,
   LogOut, Plus, Star, Store, Trash2, X,
@@ -14,7 +15,17 @@ const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}
 const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium' }) : '—'
 
 export default function PlatformAdmin({ request, user, onLogout, cloudflareRuntime, language, onChangeLanguage }) {
-  const [section, setSection] = useState('overview')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedSection = searchParams.get('section') || 'overview'
+  const section = ['overview', 'restaurants', 'reviews', 'reports', 'plans', 'tutorials', 'payments', 'referrals', 'old-orders', 'security'].includes(requestedSection)
+    ? requestedSection
+    : 'overview'
+  const setSection = (nextSection) => {
+    if (nextSection === section) return
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.set('section', nextSection)
+    setSearchParams(nextParams)
+  }
   const [overview, setOverview] = useState(null)
   const [restaurants, setRestaurants] = useState([])
   const [plans, setPlans] = useState([])

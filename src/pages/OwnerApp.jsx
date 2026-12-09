@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpRight, BarChart3, Building2, Check, ClipboardList, CreditCard, Download, ExternalLink, LayoutDashboard,
   LogOut, Minus, Plus, Search, ShoppingBag, Star, Store, Users,
@@ -132,7 +133,18 @@ async function downloadMenuCard(restaurant, items) {
 }
 
 export default function OwnerApp({ request, user, onLogout, language, onChangeLanguage }) {
-  const [section, setSection] = useState(() => new URLSearchParams(window.location.search).get('setup') === 'subscription' ? 'subscription' : 'dashboard')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedSection = searchParams.get('section')
+    || (searchParams.get('setup') === 'subscription' ? 'subscription' : 'dashboard')
+  const section = ownerSections.some((item) => item.id === requestedSection) ? requestedSection : 'dashboard'
+  const setSection = useCallback((nextSection) => {
+    if (nextSection === section) return
+    const nextParams = new URLSearchParams(searchParams)
+    nextParams.delete('setup')
+    nextParams.delete('months')
+    nextParams.set('section', nextSection)
+    setSearchParams(nextParams)
+  }, [searchParams, section, setSearchParams])
   const [overview, setOverview] = useState(null)
   const [menu, setMenu] = useState([])
   const [menuCategories, setMenuCategories] = useState([])
@@ -631,7 +643,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
         )}
         {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} language={language} onChangeLanguage={onChangeLanguage} />}
         {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} paymentMethods={paymentMethods} payments={subscriptionPayments} onSubmit={requestSubscription} busy={busy} />}
-        <footer className="owner-support-footer"><strong>FoodWell support & policies</strong><nav><a href="/contact">Contact Us</a><a href="/faq">FAQ</a><a href="/tutorial">Tutorial / Help</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Refund Policy</a></nav></footer>
+        <footer className="owner-support-footer"><strong>FoodWell support & policies</strong><nav><Link to="/contact">Contact Us</Link><Link to="/faq">FAQ</Link><Link to="/tutorial">Tutorial / Help</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link><Link to="/refund">Refund Policy</Link></nav></footer>
       </main>
 
       {menuDraft && <MenuEditor item={menuDraft} categories={menuCategories} onAddCategory={addMenuCategory} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} />}

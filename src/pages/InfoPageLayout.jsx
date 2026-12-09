@@ -1,4 +1,5 @@
 import { ArrowLeft } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 
@@ -16,10 +17,10 @@ export default function InfoPageLayout({ title, intro, language, onChangeLanguag
       <style>{styles}</style>
       <header className="info-nav">
         <div className="info-nav-inner">
-          <a className="info-brand" href="/"><BrandLogo /><span>FoodWell</span></a>
+          <Link className="info-brand" to="/"><BrandLogo /><span>FoodWell</span></Link>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
-            <a className="info-back" href="/"><ArrowLeft size={16} />{backLabel}</a>
+            <Link className="info-back" to="/"><ArrowLeft size={16} />{backLabel}</Link>
           </div>
         </div>
       </header>

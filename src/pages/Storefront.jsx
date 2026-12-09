@@ -1,10 +1,11 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Minus, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import SeatPicker from '../components/SeatPicker'
 import { getLocale } from '../i18n'
+import { applyPageMetadata, createRestaurantSchema, publicSiteOrigin } from '../seo'
 
 const css = `
 .fs{--ink:#0b1712;--deep:#08130f;--green:#12392b;--gold:#e4bd75;--gold-dark:#85601f;--cream:#f8f5ee;--muted:#5d6963;--line:rgba(11,23,18,.11);--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Noto Serif Bengali",serif;min-height:100vh;background:var(--cream);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali",sans-serif;line-height:1.55;text-align:left;-webkit-font-smoothing:antialiased}
@@ -102,6 +103,10 @@ const css = `
 .fs .fs-primary{border:0;background:linear-gradient(135deg,#f3d89f,#d9ab5a);color:#1d1404;box-shadow:0 9px 22px rgba(217,171,90,.3)}
 .fs .fs-secondary{border:1px solid var(--green);background:transparent;color:var(--green)}
 .fs .fs-link{padding:4px;border:0;background:none;color:var(--gold-dark);font-size:.8rem;font-weight:700}
+.fs-account-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fs .fs-google-button,.fs .fs-profile-link{display:flex;align-items:center;justify-content:center;gap:9px;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:11px;background:#fff;color:var(--ink);font-size:.82rem;font-weight:700;text-decoration:none}
+.fs .fs-google-button span{color:#4285f4;font-size:18px;font-weight:850}
+.fs .fs-profile-link{margin-top:10px;border-color:transparent;background:var(--cream);color:var(--gold-dark)}
 .fs-success{display:grid;justify-items:center;gap:12px;text-align:center;font-size:.88rem}
 .fs-success-icon{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--green);color:var(--gold)}
 .fs-serial{font-family:var(--serif);font-size:3.6rem;font-weight:500;line-height:1;color:var(--green)}
@@ -158,11 +163,20 @@ const isCustomerSessionExpired = (error) => /\b401\b|sign in/i.test(error?.messa
 
 export default function Storefront({ request, language, onChangeLanguage }) {
   const { slug } = useParams()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const storeContext = searchParams.toString()
   const customerRouteMode = searchParams.get('customer')
   const [loadResult, setLoadResult] = useState({ slug: '', context: '', record: null, error: '' })
-  const [cart, setCart] = useState([])
+  const [cart, setCart] = useState(() => {
+    try {
+      const savedCart = JSON.parse(window.sessionStorage.getItem(`foodwell:store-cart:${location.key}`) || '[]')
+      return Array.isArray(savedCart) ? savedCart.filter((item) => item && typeof item.id === 'string' && Number.isInteger(item.quantity) && item.quantity > 0) : []
+    } catch (error) {
+      console.warn('Unable to restore the previous restaurant cart:', error)
+      return []
+    }
+  })
   const [category, setCategory] = useState('All')
   const [search, setSearch] = useState('')
   const [orderError, setOrderError] = useState('')
@@ -173,7 +187,6 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const [selectedSeatNumbers, setSelectedSeatNumbers] = useState([])
   const [customer, setCustomer] = useState(null)
   const [customerOrders, setCustomerOrders] = useState([])
-  const [accountMode, setAccountMode] = useState(() => customerRouteMode === 'signup' ? 'register' : 'login')
   const [accountError, setAccountError] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
   const [seatAvailabilityError, setSeatAvailabilityError] = useState('')
@@ -191,6 +204,38 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const record = isCurrentStoreContext ? loadResult.record : null
   const storeError = isCurrentStoreContext ? loadResult.error : ''
   const recordId = record?.restaurant?.id
+  useEffect(() => {
+    if (!record?.restaurant) {
+      if (storeError) applyPageMetadata({
+        pathname: `/store/${encodeURIComponent(slug)}`,
+        language,
+        title: 'Restaurant unavailable | FoodWell',
+        description: 'This FoodWell restaurant page is not currently available.',
+        robots: 'noindex,nofollow',
+        structuredData: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'FoodWell', url: `${publicSiteOrigin}/` },
+      })
+      return
+    }
+    const restaurant = record.restaurant
+    const description = (restaurant.description
+      || `Browse the menu and order delivery, pickup or dine-in from ${restaurant.name} on FoodWell.`).slice(0, 300)
+    applyPageMetadata({
+      pathname: `/store/${encodeURIComponent(restaurant.slug)}`,
+      language,
+      title: `${restaurant.name} menu & online ordering | FoodWell`,
+      description,
+      robots: 'index,follow,max-image-preview:large',
+      image: restaurant.logo_path ? new URL(restaurant.logo_path, publicSiteOrigin).href : undefined,
+      structuredData: createRestaurantSchema(restaurant, record.menu || [], `/store/${encodeURIComponent(restaurant.slug)}`),
+    })
+  }, [record, storeError, slug, language])
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(`foodwell:store-cart:${location.key}`, JSON.stringify(cart))
+    } catch (error) {
+      console.warn('Unable to preserve the restaurant cart for browser Back:', error)
+    }
+  }, [cart, location.key])
   useEffect(() => {
     if (recordId && customerRouteMode) document.getElementById('checkout')?.scrollIntoView({ behavior: 'smooth' })
   }, [recordId, customerRouteMode])
@@ -412,33 +457,6 @@ export default function Storefront({ request, language, onChangeLanguage }) {
     }
   }
 
-  const submitCustomerAccount = async (event) => {
-    event.preventDefault()
-    const form = event.currentTarget
-    const formData = new FormData(form)
-    setAccountBusy(true)
-    setAccountError('')
-    try {
-      const action = accountMode === 'register' ? 'register' : 'login'
-      const result = await request(`/api/customer/${action}`, {
-        method: 'POST',
-        body: {
-          ...(accountMode === 'register' ? { name: formData.get('accountName') } : {}),
-          phone: formData.get('accountPhone'),
-          pin: formData.get('accountPin'),
-        },
-      })
-      setCustomer(result.customer)
-      const history = await request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
-      setCustomerOrders(history.orders)
-      form.reset()
-    } catch (error) {
-      setAccountError(error.message)
-    } finally {
-      setAccountBusy(false)
-    }
-  }
-
   const signOutCustomer = async () => {
     setAccountBusy(true)
     setAccountError('')
@@ -462,7 +480,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   }
 
   if (!record && !storeError) return <main className="fs fs-state"><style>{css}</style><span className="fs-spinner" />Loading restaurant store…</main>
-  if (storeError && !record) return <main className="fs fs-state"><style>{css}</style><BrandLogo /><h1>Store unavailable</h1><p>{unavailableMessage}</p><a href="/">Restaurant platform</a></main>
+  if (storeError && !record) return <main className="fs fs-state"><style>{css}</style><BrandLogo /><h1>Store unavailable</h1><p>{unavailableMessage}</p><Link to="/">Restaurant platform</Link></main>
 
   const { restaurant } = record
   const canDineIn = Boolean(record.selectedTable || record.tables.length)
@@ -524,11 +542,8 @@ export default function Storefront({ request, language, onChangeLanguage }) {
           <CustomerAccount
             customer={customer}
             orders={customerOrders}
-            mode={accountMode}
-            setMode={setAccountMode}
             error={accountError}
             busy={accountBusy}
-            onSubmit={submitCustomerAccount}
             onSignOut={signOutCustomer}
             onReview={submitOrderReview}
           />
@@ -594,7 +609,7 @@ const ProductCard = memo(function ProductCard({ item, onAdd }) {
   )
 })
 
-function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmit, onSignOut, onReview }) {
+function CustomerAccount({ customer, orders, error, busy, onSignOut, onReview }) {
   const [now, setNow] = useState(() => Date.now())
   const hasPendingCountdown = orders.some((order) => order.status === 'preparing'
     && order.estimated_ready_at
@@ -608,7 +623,7 @@ function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmi
 
   return (
     <section className={`fs-account${customer ? '' : ' is-guest'}`} id="customer-account">
-      <div className="fs-account-head"><div><span className="fs-eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <button className="fs-link" disabled={busy} onClick={onSignOut}>Sign out</button>}</div>
+      <div className="fs-account-head"><div><span className="fs-eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <div className="fs-account-actions"><Link className="fs-link" to="/customer/profile">My Profile</Link><button className="fs-link" disabled={busy} onClick={onSignOut}>Sign out</button></div>}</div>
       {customer ? orders.length ? <div className="fs-history">{orders.map((order) => <article className="fs-order" key={order.id}>
         <div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`fs-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>
         {order.status === 'ready' && <div className="fs-ready" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}
@@ -622,7 +637,7 @@ function CustomerAccount({ customer, orders, mode, setMode, error, busy, onSubmi
         {order.status === 'completed' && (order.has_review
           ? <span className="fs-meta">Thanks — your feedback has been sent to the restaurant.</span>
           : <OrderReviewForm order={order} onSubmit={onReview} />)}
-      </article>)}</div> : <p className="fs-copy">Your orders at this store will appear here.</p> : <><p className="fs-copy">Sign in once with your FoodWell customer account to order from any store and track your orders.</p><div className="fs-tabs"><button type="button" className={mode === 'login' ? 'is-selected' : ''} onClick={() => setMode('login')}>Sign in</button><button type="button" className={mode === 'register' ? 'is-selected' : ''} onClick={() => setMode('register')}>Create account</button></div><form className="fs-account-form" onSubmit={onSubmit}>{mode === 'register' && <label>Your name<input name="accountName" required maxLength="100" autoComplete="name" /></label>}<label>Phone number<input name="accountPhone" type="tel" required maxLength="40" autoComplete="tel" /></label><label>Private PIN<input name="accountPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" required autoComplete={mode === 'register' ? 'new-password' : 'current-password'} /><small>{mode === 'register' ? 'Create a private 6–12 digit PIN for your FoodWell account.' : 'Use your FoodWell customer PIN.'}</small></label><button className="fs-secondary" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Sign in to FoodWell'}</button></form></>}
+      </article>)}</div> : <p className="fs-copy">Your orders at this store will appear here.</p> : <><p className="fs-copy">Sign in with Google once to order from any FoodWell restaurant and track your recent orders.</p><a className="fs-google-button" href="/api/auth/google/start?flow=customer"><span aria-hidden="true">G</span>Continue with Google</a><Link className="fs-profile-link" to="/customer/profile">My Profile and 30-day order history</Link></>}
       {error && <div className="fs-error" role="alert">{error}</div>}
     </section>
   )

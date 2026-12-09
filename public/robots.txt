@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /owner/
+Disallow: /admin
+Disallow: /staff
+Disallow: /customer/profile
+Disallow: /login
+Disallow: /signup
+
+Sitemap: https://foodwell.r18productionbusiness.workers.dev/sitemap.xml

@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import InfoPageLayout from './InfoPageLayout'
 
 const faq = {
@@ -27,6 +28,27 @@ const faq = {
 
 export default function FaqPage({ language, onChangeLanguage }) {
   const isBn = language === 'bn'
+
+  useEffect(() => {
+    const schema = {
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: faq[isBn ? 'bn' : 'en'].map(([question, answer]) => ({
+        '@type': 'Question',
+        name: question,
+        acceptedAnswer: { '@type': 'Answer', text: answer },
+      })),
+    }
+    let node = document.head.querySelector('#foodwell-faq-schema')
+    if (!node) {
+      node = document.createElement('script')
+      node.id = 'foodwell-faq-schema'
+      node.type = 'application/ld+json'
+      document.head.append(node)
+    }
+    node.textContent = JSON.stringify(schema).replace(/</g, '\\u003c')
+    return () => node.remove()
+  }, [isBn])
 
   return (
     <InfoPageLayout

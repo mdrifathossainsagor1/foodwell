@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from 'react'
+import { Link, useLocation as useRouterLocation } from 'react-router-dom'
 import { ArrowRight, MapPin, Search, Star, Store, Navigation } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -140,7 +141,7 @@ const StoreCard = memo(function StoreCard({ store, bn, index }) {
   const hasRating = Number(store.review_count) > 0
   const review = store.recent_reviews?.[0]
   return (
-    <a className="dp-card" href={`/store/${store.slug}`}>
+    <Link className="dp-card" to={`/store/${store.slug}`}>
       <div className="dp-media">
         {store.logo_path
           ? <img src={store.logo_path} alt="" width="640" height="400" decoding="async" loading={index < 3 ? 'eager' : 'lazy'} fetchPriority={index === 0 ? 'high' : 'auto'} />
@@ -154,29 +155,44 @@ const StoreCard = memo(function StoreCard({ store, bn, index }) {
         {review?.note && <div className="dp-review"><strong>{bn ? 'সাম্প্রতিক মতামত' : 'Recent feedback'} · ★ {review.service_rating}/5</strong>{review.note}</div>}
         <div className="dp-foot"><span>{store.review_count || 0} {bn ? 'টি রিভিউ' : 'reviews'}</span><span className="dp-view">{bn ? 'স্টোর দেখুন' : 'View store'} <ArrowRight size={15} /></span></div>
       </div>
-    </a>
+    </Link>
   )
 })
 
 const SkeletonCard = () => <div className="dp-skel" aria-hidden="true"><i className="a" /><i className="b" /><i className="c" /></div>
 
 export default function DiscoveryLanding({ request, language, onChangeLanguage }) {
-  const [division, setDivision] = useState('')
-  const [district, setDistrict] = useState('')
+  const location = useRouterLocation()
+  const storageKey = `foodwell:discovery:${location.key}`
+  const [division, setDivision] = useState(() => {
+    try { return JSON.parse(window.sessionStorage.getItem(storageKey) || '{}').division || '' } catch { return '' }
+  })
+  const [district, setDistrict] = useState(() => {
+    try { return JSON.parse(window.sessionStorage.getItem(storageKey) || '{}').district || '' } catch { return '' }
+  })
   const [customerAccessMode, setCustomerAccessMode] = useState('')
   const [customer, setCustomer] = useState(null)
   const [customerBusy, setCustomerBusy] = useState(false)
   const [customerError, setCustomerError] = useState('')
+  const [googleEnabled, setGoogleEnabled] = useState(null)
   const [stores, setStores] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
-  const [searched, setSearched] = useState(false)
+  const [searched, setSearched] = useState(() => {
+    try { return Boolean(JSON.parse(window.sessionStorage.getItem(storageKey) || '{}').searched) } catch { return false }
+  })
   const [error, setError] = useState('')
 
   useEffect(() => {
     let active = true
-    request('/api/public/stores?limit=24&offset=0')
+    const savedFilters = (() => {
+      try { return JSON.parse(window.sessionStorage.getItem(storageKey) || '{}') } catch { return {} }
+    })()
+    const params = new URLSearchParams({ limit: '24', offset: '0' })
+    if (savedFilters.division) params.set('division', savedFilters.division)
+    if (savedFilters.district) params.set('district', savedFilters.district)
+    request(`/api/public/stores?${params}`)
       .then(({ stores: items, hasMore: more }) => {
         if (!active) return
         setStores(items || [])
@@ -187,8 +203,19 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
     request('/api/customer/me')
       .then(({ customer: account }) => { if (active) setCustomer(account) })
       .catch((requestError) => { if (active) setCustomerError(requestError.message) })
+    request('/api/auth/google/status')
+      .then(({ enabled }) => { if (active) setGoogleEnabled(Boolean(enabled)) })
+      .catch(() => { if (active) setGoogleEnabled(false) })
     return () => { active = false }
-  }, [request])
+  }, [request, storageKey])
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify({ division, district, searched }))
+    } catch (error) {
+      console.warn('Unable to preserve restaurant search filters:', error)
+    }
+  }, [storageKey, division, district, searched])
 
   useEffect(() => {
     if (!customerAccessMode) return undefined
@@ -265,30 +292,6 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
     }
   }
 
-  const submitCustomerAccess = async (event) => {
-    event.preventDefault()
-    const formData = new FormData(event.currentTarget)
-    setCustomerBusy(true)
-    setCustomerError('')
-    try {
-      const action = customerAccessMode === 'signup' ? 'register' : 'login'
-      const result = await request(`/api/customer/${action}`, {
-        method: 'POST',
-        body: {
-          ...(customerAccessMode === 'signup' ? { name: formData.get('name') } : {}),
-          phone: formData.get('phone'),
-          pin: formData.get('pin'),
-        },
-      })
-      setCustomer(result.customer)
-      setCustomerAccessMode('')
-    } catch (requestError) {
-      setCustomerError(requestError.message)
-    } finally {
-      setCustomerBusy(false)
-    }
-  }
-
   const signOutCustomer = async () => {
     setCustomerBusy(true)
     setCustomerError('')
@@ -313,11 +316,12 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
       <div className="dp-top">
         <header className="dp-nav">
           <div className="dp-wrap dp-nav-in">
-            <a className="dp-brand" href="/"><BrandLogo /><span>FoodWell</span></a>
+            <Link className="dp-brand" to="/"><BrandLogo /><span>FoodWell</span></Link>
             <div className="dp-actions">
               <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
               {customer ? (
                 <>
+                  <Link className="dp-greet" to="/customer/profile">{bn ? 'আমার প্রোফাইল' : 'My Profile'}</Link>
                   <span className="dp-greet">{bn ? `স্বাগতম, ${customer.name}` : `Hi, ${customer.name}`}</span>
                   <button className="dp-btn" type="button" disabled={customerBusy} onClick={signOutCustomer}>{bn ? 'লগআউট' : 'Sign out'}</button>
                 </>
@@ -384,10 +388,10 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
       <footer className="dp-footer">
         <div className="dp-wrap dp-footer-in">
           <div className="dp-footer-copy">
-            <a className="dp-brand" href="/"><BrandLogo /><span>FoodWell</span></a>
+            <Link className="dp-brand" to="/"><BrandLogo /><span>FoodWell</span></Link>
             <span>{bn ? 'আপনার এলাকার স্বাদ, এক জায়গায়।' : 'Taste around you, all in one place.'}</span>
           </div>
-          <a className="dp-open" href="/for-store-owners">{bn ? 'স্টোর খুলুন' : 'Open a store'} <ArrowRight size={16} /></a>
+          <Link className="dp-open" to="/for-store-owners">{bn ? 'স্টোর খুলুন' : 'Open a store'} <ArrowRight size={16} /></Link>
         </div>
       </footer>
 
@@ -395,17 +399,13 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
         <div className="dp-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerAccessMode('') }}>
           <section className="dp-modal" role="dialog" aria-modal="true" aria-labelledby="customer-access-title">
             <div className="dp-modal-head">
-              <h2 id="customer-access-title">{bn ? customerAccessMode === 'login' ? 'কাস্টমার লগইন' : 'কাস্টমার অ্যাকাউন্ট তৈরি' : customerAccessMode === 'login' ? 'Customer login' : 'Create a customer account'}</h2>
+              <h2 id="customer-access-title">{bn ? 'Google দিয়ে কাস্টমার লগইন' : 'Customer Google sign-in'}</h2>
               <button className="dp-close" type="button" aria-label={bn ? 'বন্ধ করুন' : 'Close'} onClick={() => setCustomerAccessMode('')}>×</button>
             </div>
-            <p>{bn ? 'একবার অ্যাকাউন্ট তৈরি করুন, তারপর যেকোনো FoodWell স্টোরে অর্ডার দিন।' : 'Create one account and use it to order from any FoodWell store.'}</p>
-            <form onSubmit={submitCustomerAccess} className="dp-form">
-              {customerAccessMode === 'signup' && <label>{bn ? 'আপনার নাম' : 'Your name'}<input name="name" autoComplete="name" required maxLength="100" /></label>}
-              <label>{bn ? 'ফোন নম্বর' : 'Phone number'}<input name="phone" type="tel" autoComplete="tel" required maxLength="40" /></label>
-              <label>{bn ? '৬–১২ সংখ্যার PIN' : '6–12 digit PIN'}<input name="pin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete={customerAccessMode === 'signup' ? 'new-password' : 'current-password'} required /></label>
-              {customerError && <div className="dp-modal-error" role="alert">{customerError}</div>}
-              <button type="submit" disabled={customerBusy}>{customerBusy ? (bn ? 'অপেক্ষা করুন…' : 'Please wait…') : customerAccessMode === 'signup' ? (bn ? 'অ্যাকাউন্ট তৈরি করুন' : 'Create account') : (bn ? 'লগইন করুন' : 'Sign in')}</button>
-            </form>
+            <p>{bn ? 'একবার Google দিয়ে লগইন করে যেকোনো FoodWell স্টোরে অর্ডার দিন এবং ৩০ দিনের অর্ডার ইতিহাস দেখুন।' : 'Sign in once with Google to order from any FoodWell restaurant and view your 30-day order history.'}</p>
+            {customerError && <div className="dp-modal-error" role="alert">{customerError}</div>}
+            {googleEnabled && <a className="dp-google-button" href="/api/auth/google/start?flow=customer"><span aria-hidden="true">G</span>{bn ? 'Google দিয়ে চালিয়ে যান' : 'Continue with Google'}</a>}
+            {googleEnabled === false && <div className="dp-modal-error" role="status">{bn ? 'Google লগইন এখনো কনফিগার করা হয়নি।' : 'Google sign-in is not configured yet.'}</div>}
           </section>
         </div>
       )}

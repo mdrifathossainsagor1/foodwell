@@ -1,14 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BrowserRouter, HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { apiRequest } from './api'
 import LanguageControl from './components/LanguageControl'
 import { getSavedLanguage, observeDocumentTranslations, saveLanguage, translateDocument } from './i18n'
+import { applyPageMetadata, getPageMetadata } from './seo'
 import './App.css'
 
 const AuthPage = lazy(() => import('./pages/AuthPage'))
 const OwnerApp = lazy(() => import('./pages/OwnerApp'))
 const PlatformAdmin = lazy(() => import('./pages/PlatformAdmin'))
 const Storefront = lazy(() => import('./pages/Storefront'))
+const CustomerProfilePage = lazy(() => import('./pages/CustomerProfilePage'))
 const LandingPage = lazy(() => import('./pages/LandingPage'))
 const DiscoveryLanding = lazy(() => import('./pages/DiscoveryLanding'))
 const ContactPage = lazy(() => import('./pages/ContactPage'))
@@ -90,10 +92,13 @@ function App() {
   if (hashRoute) {
     return (
       <HashRouter>
+        <RouteMetadata language={language} />
+        <RouteScrollRestoration />
         <Suspense fallback={<main className="loading-view">Loading FoodWell…</main>}>
           <Routes>
             <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} cloudflareRuntime={cloudflareRuntime} language={language} onChangeLanguage={changeLanguage} />} />
             <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
+            <Route path="/customer/profile" element={<CustomerProfilePage request={request} setCsrfToken={setCsrfToken} language={language} onChangeLanguage={changeLanguage} />} />
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Routes>
         </Suspense>
@@ -103,6 +108,8 @@ function App() {
 
   return (
     <BrowserRouter>
+      <RouteMetadata language={language} />
+      <RouteScrollRestoration />
       <Suspense fallback={<main className="loading-view">Loading FoodWell…</main>}>
         <Routes>
           <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
@@ -125,6 +132,107 @@ function App() {
       </Suspense>
     </BrowserRouter>
   )
+}
+
+function RouteMetadata({ language }) {
+  const location = useLocation()
+
+  useEffect(() => {
+    if (/^\/store\/[^/]+/.test(location.pathname)) return
+    applyPageMetadata({
+      pathname: location.pathname,
+      language,
+      ...getPageMetadata(location.pathname, language),
+    })
+  }, [location.pathname, language])
+
+  return null
+}
+
+function RouteScrollRestoration() {
+  const location = useLocation()
+  const navigationType = useNavigationType()
+  const positions = useRef(new Map())
+  const previousLocation = useRef(location)
+
+  useLayoutEffect(() => {
+    const key = location.key
+    const savePosition = () => {
+      const position = { x: window.scrollX, y: window.scrollY }
+      positions.current.set(key, position)
+      try {
+        window.sessionStorage.setItem(`foodwell-scroll:${key}`, JSON.stringify(position))
+      } catch (error) {
+        console.warn('Unable to save the previous page scroll position:', error)
+      }
+    }
+    window.addEventListener('scroll', savePosition, { passive: true })
+    return () => {
+      savePosition()
+      window.removeEventListener('scroll', savePosition)
+    }
+  }, [location.key])
+
+  useLayoutEffect(() => {
+    const samePath = previousLocation.current.pathname === location.pathname
+    previousLocation.current = location
+    if (samePath && navigationType !== 'POP') return
+
+    let position = positions.current.get(location.key)
+    if (!position && navigationType === 'POP') {
+      try {
+        position = JSON.parse(window.sessionStorage.getItem(`foodwell-scroll:${location.key}`) || 'null')
+      } catch (error) {
+        console.warn('Unable to restore the previous page scroll position:', error)
+      }
+    }
+    let observer
+    let fallbackTimer
+    let timeout
+    let restored = false
+    const cleanupRestoration = () => {
+      observer?.disconnect()
+      if (fallbackTimer) window.clearInterval(fallbackTimer)
+      if (timeout) window.clearTimeout(timeout)
+    }
+    const restoreWhenReady = () => {
+      const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+      if (maxY < position.y) return false
+      window.scrollTo(position.x, position.y)
+      restored = true
+      cleanupRestoration()
+      return true
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (location.hash) {
+        document.getElementById(location.hash.slice(1))?.scrollIntoView()
+      } else if (navigationType === 'POP' && position) {
+        if (!restoreWhenReady()) {
+          if (typeof ResizeObserver === 'function') {
+            observer = new ResizeObserver(restoreWhenReady)
+            observer.observe(document.documentElement)
+            observer.observe(document.body)
+          } else {
+            fallbackTimer = window.setInterval(restoreWhenReady, 100)
+          }
+          timeout = window.setTimeout(() => {
+            if (restored) return
+            const maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+            window.scrollTo(position.x, Math.min(position.y, maxY))
+            cleanupRestoration()
+          }, 3000)
+        }
+      } else {
+        window.scrollTo(0, 0)
+      }
+    })
+    return () => {
+      window.cancelAnimationFrame(frame)
+      cleanupRestoration()
+    }
+  }, [location, navigationType])
+
+  return null
 }
 
 function HomeRedirect({ user }) {

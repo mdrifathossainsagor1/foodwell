@@ -15,6 +15,9 @@ const googleOAuthErrors = {
   admin: ['Google sign-in is available for restaurant owners, not platform administrators.', 'Google লগইন রেস্টুরেন্ট মালিকদের জন্য; প্ল্যাটফর্ম অ্যাডমিনদের জন্য নয়।'],
   already_linked: ['This restaurant account is linked to a different Google account.', 'এই রেস্টুরেন্ট অ্যাকাউন্টটি অন্য Google অ্যাকাউন্টের সঙ্গে যুক্ত।'],
   failed: ['Google sign-in could not be completed. Please try again.', 'Google লগইন সম্পন্ন হয়নি। আবার চেষ্টা করুন।'],
+  staff_not_configured: ['Ask your restaurant owner to add this Google account as your staff email.', 'আপনার রেস্টুরেন্ট মালিককে এই Google ইমেইলটি staff account-এ যোগ করতে বলুন।'],
+  staff_inactive: ['This staff account is inactive. Contact your restaurant owner.', 'এই staff account নিষ্ক্রিয়। রেস্টুরেন্ট মালিকের সঙ্গে যোগাযোগ করুন।'],
+  staff_identity_conflict: ['This Google account is already linked to a different staff account.', 'এই Google অ্যাকাউন্টটি অন্য staff account-এর সঙ্গে যুক্ত।'],
 }
 
 function googleOAuthErrorMessage(code, language) {
@@ -47,6 +50,7 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
   const chosenPlanId = signupParams.get('plan') || 'free'
   const billingCycle = signupParams.get('billing') === 'yearly' ? 'yearly' : 'monthly'
   const chosenPlan = availablePlans.find((plan) => plan.id === chosenPlanId)
+  const canSubmit = isAdminSetup || isAdminLogin || Boolean(signup && googleProfile)
   const googleStartParams = new URLSearchParams({ flow: signup ? 'signup' : 'login' })
   if (signup) {
     googleStartParams.set('plan', chosenPlanId)
@@ -217,7 +221,7 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
               <label>Confirm password<input name="confirmPassword" type="password" autoComplete="new-password" required minLength="16" maxLength="128" /></label>
             </>
           )}
-          {signup && !isAdminSetup && (
+          {signup && !isAdminSetup && googleProfile && (
             <>
               <div className="selected-signup-plan"><strong>{chosenPlan?.name || `Plan: ${chosenPlanId}`}</strong><span>{chosenPlan
                 ? Number(chosenPlan.monthly_price) === 0
@@ -250,12 +254,12 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
               <label className="terms-check"><input type="checkbox" name="termsAccepted" value="true" required /> I agree to the <a href="/terms" target="_blank" rel="noreferrer">Terms and Conditions</a>, <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a> and <a href="/refund" target="_blank" rel="noreferrer">Refund Policy</a>.</label>
             </>
           )}
-          {!signup && !isAdminSetup && <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} /></label>}
-          {!isAdminSetup && !googleProfile && <label>Password<input name="password" type="password" autoComplete={signup ? 'new-password' : 'current-password'} required minLength={signup ? 12 : 1} maxLength="128" placeholder={signup ? 'At least 12 characters' : 'Your password'} /></label>}
+          {isAdminLogin && <label>Email<input name="email" type="email" autoComplete="email" required maxLength="254" placeholder="admin@example.com" /></label>}
+          {(isAdminSetup || isAdminLogin) && <label>Password<input name="password" type="password" autoComplete={isAdminSetup ? 'new-password' : 'current-password'} required minLength={isAdminSetup ? 16 : 1} maxLength="128" placeholder={isAdminSetup ? 'At least 16 characters' : 'Your password'} /></label>}
           {error && <div className="form-error" role="alert">{error}</div>}
-          <button className="primary-button full-button" type="submit" disabled={busy || googleSignupLoading}>
+          {canSubmit && <button className="primary-button full-button" type="submit" disabled={busy || googleSignupLoading}>
             {busy ? 'Please wait...' : isAdminSetup ? 'Create first administrator' : signup ? 'Create restaurant account' : 'Sign in'} <ArrowRight size={17} />
-          </button>
+          </button>}
           {!isAdminLogin && !isAdminSetup && !googleProfile && <p className="auth-switch">
             {signup ? 'Already have an account?' : 'New to FoodWell?'}{' '}
             <button type="button" onClick={() => { setSignup(!signup); setError('') }}>

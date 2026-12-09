@@ -20,6 +20,26 @@ db.exec(`
     created_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS customer_oauth_identities (
+    provider TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (provider, provider_user_id),
+    UNIQUE (provider, customer_id),
+    FOREIGN KEY (customer_id) REFERENCES global_customers(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS staff_oauth_identities (
+    provider TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    staff_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (provider, provider_user_id),
+    UNIQUE (provider, staff_id),
+    FOREIGN KEY (staff_id) REFERENCES restaurant_staff(id) ON DELETE CASCADE
+  );
+
   CREATE TABLE IF NOT EXISTS oauth_identities (
     provider TEXT NOT NULL,
     provider_user_id TEXT NOT NULL,
@@ -82,6 +102,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS global_customers (
     id TEXT PRIMARY KEY,
     full_name TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL UNIQUE,
     pin_hash TEXT NOT NULL,
     created_at TEXT NOT NULL
@@ -143,6 +164,7 @@ db.exec(`
     restaurant_id TEXT NOT NULL,
     branch_id TEXT NOT NULL,
     full_name TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL,
     pin_hash TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('manager', 'cashier', 'kitchen', 'waiter')),
@@ -385,6 +407,15 @@ function addColumnIfMissing(table, column, definition) {
   }
   return false
 }
+
+addColumnIfMissing('global_customers', 'email', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('restaurant_staff', 'email', "TEXT NOT NULL DEFAULT ''")
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_global_customers_email
+    ON global_customers(email COLLATE NOCASE) WHERE email <> '';
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_restaurant_staff_email
+    ON restaurant_staff(email COLLATE NOCASE) WHERE email <> '';
+`)
 
 addColumnIfMissing('restaurants', 'fulfillment_mode', "TEXT NOT NULL DEFAULT 'pickup_delivery'")
 addColumnIfMissing('restaurants', 'preparation_time_minutes', 'INTEGER NOT NULL DEFAULT 20 CHECK (preparation_time_minutes BETWEEN 5 AND 240)')

@@ -191,7 +191,7 @@ function normalizePhone(value, { required = true } = {}) {
 function getGlobalCustomer(req) {
   const customerId = req.session.globalCustomerId
   if (!customerId) return null
-  return db.prepare('SELECT id, full_name, phone, pin_hash, created_at FROM global_customers WHERE id = ?')
+  return db.prepare('SELECT id, full_name, email, phone, pin_hash, created_at FROM global_customers WHERE id = ?')
     .get(customerId) || null
 }
 
@@ -257,10 +257,12 @@ function requirePlatformAdmin(req, res, next) {
 function authenticateStaff(req, res, next) {
   const staffId = req.session.staffId
   if (!staffId) return res.status(401).json({ error: 'Staff sign-in is required.' })
-  const staff = db.prepare(`SELECT id,restaurant_id,branch_id,full_name,phone,role
+  const staff = db.prepare(`SELECT id,restaurant_id,branch_id,full_name,email,phone,role
     FROM restaurant_staff WHERE id=? AND is_active=1`).get(staffId)
-  if (!staff) {
+  if (!staff || !req.session.staffGoogleEmail
+    || staff.email.toLowerCase() !== req.session.staffGoogleEmail.toLowerCase()) {
     delete req.session.staffId
+    delete req.session.staffGoogleEmail
     return res.status(401).json({ error: 'This staff account is no longer active.' })
   }
   req.staff = staff
@@ -308,7 +310,7 @@ function googleOAuthConfig() {
 }
 
 function googleAuthRedirect(res, config, flow, error) {
-  const route = flow === 'signup' ? '/signup' : '/login'
+  const route = flow === 'signup' ? '/signup' : flow === 'customer' ? '/customer/profile' : flow === 'staff' ? '/staff' : '/login'
   const origin = config.appOrigin || 'http://127.0.0.1:5173'
   const destination = new URL(route, origin)
   destination.searchParams.set('oauthError', error)
@@ -376,19 +378,65 @@ function findOrLinkGoogleUser(profile) {
   return { user }
 }
 
+function findOrLinkGoogleStaff(profile) {
+  const existingIdentity = db.prepare(`SELECT s.id,s.restaurant_id,s.branch_id,s.full_name,s.email,s.phone,s.role,s.is_active
+    FROM staff_oauth_identities i JOIN restaurant_staff s ON s.id=i.staff_id
+    WHERE i.provider='google' AND i.provider_user_id=?`).get(profile.subject)
+  if (existingIdentity) {
+    if (!existingIdentity.is_active) return { error: 'staff_inactive' }
+    return existingIdentity.email.toLowerCase() === profile.email.toLowerCase()
+      ? { staff: existingIdentity }
+      : { error: 'staff_not_configured' }
+  }
+
+  const staff = db.prepare(`SELECT id,restaurant_id,branch_id,full_name,email,phone,role,is_active
+    FROM restaurant_staff WHERE email=? COLLATE NOCASE`).get(profile.email)
+  if (!staff) return { error: 'staff_not_configured' }
+  if (!staff.is_active) return { error: 'staff_inactive' }
+  try {
+    db.prepare(`INSERT INTO staff_oauth_identities (provider,provider_user_id,staff_id,created_at)
+      VALUES ('google',?,?,?)`).run(profile.subject, staff.id, new Date().toISOString())
+  } catch (error) {
+    if (error.code !== 'SQLITE_CONSTRAINT_UNIQUE' && error.code !== 'SQLITE_CONSTRAINT_PRIMARYKEY') throw error
+    const linked = db.prepare(`SELECT staff_id FROM staff_oauth_identities
+      WHERE provider='google' AND provider_user_id=?`).get(profile.subject)
+    if (linked?.staff_id !== staff.id) return { error: 'staff_identity_conflict' }
+  }
+  return { staff }
+}
+
+function findGoogleCustomer(subject) {
+  return db.prepare(`SELECT c.id,c.full_name,c.email,c.phone
+    FROM customer_oauth_identities i JOIN global_customers c ON c.id=i.customer_id
+    WHERE i.provider='google' AND i.provider_user_id=?`).get(subject) || null
+}
+
+async function establishCustomerSession(req, customer) {
+  await new Promise((resolve, reject) => {
+    req.session.regenerate((error) => error ? reject(error) : resolve())
+  })
+  req.session.globalCustomerId = customer.id
+  req.session.csrfToken = crypto.randomBytes(32).toString('hex')
+  await new Promise((resolve, reject) => {
+    req.session.save((error) => error ? reject(error) : resolve())
+  })
+  return req.session.csrfToken
+}
+
 app.get('/api/auth/google/status', (_req, res) => {
   res.json({ enabled: googleOAuthConfig().enabled })
 })
 
 app.get('/api/auth/google/start', authLimiter, (req, res) => {
   const config = googleOAuthConfig()
-  const flow = req.query.flow === 'signup' ? 'signup' : 'login'
+  const flow = ['signup', 'customer', 'staff'].includes(req.query.flow) ? req.query.flow : 'login'
   if (!config.enabled) return googleAuthRedirect(res, config, flow, 'not_configured')
   const state = crypto.randomBytes(32).toString('hex')
   const billing = req.query.billing === 'yearly' ? 'yearly' : 'monthly'
   const planId = flow === 'signup' ? cleanText(req.query.plan || 'free', 'Subscription plan', 80) : ''
   req.session.googleOAuth = { state, flow, planId, billing, createdAt: Date.now() }
   delete req.session.googleSignupProfile
+  delete req.session.googleCustomerSignupProfile
   const authorizationUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth')
   authorizationUrl.search = new URLSearchParams({
     client_id: config.clientId,
@@ -404,7 +452,7 @@ app.get('/api/auth/google/callback', authLimiter, async (req, res) => {
   const config = googleOAuthConfig()
   const pending = req.session.googleOAuth
   delete req.session.googleOAuth
-  const flow = pending?.flow === 'signup' ? 'signup' : 'login'
+  const flow = ['signup', 'customer', 'staff'].includes(pending?.flow) ? pending.flow : 'login'
   const state = typeof req.query.state === 'string' ? req.query.state : ''
   const safeState = typeof pending?.state === 'string' && pending.state.length === state.length
     && crypto.timingSafeEqual(Buffer.from(pending.state), Buffer.from(state))
@@ -418,6 +466,30 @@ app.get('/api/auth/google/callback', authLimiter, async (req, res) => {
 
   try {
     const profile = await fetchGoogleProfile(req.query.code, config)
+    if (flow === 'customer') {
+      const customer = findGoogleCustomer(profile.subject)
+      if (customer) {
+        await establishCustomerSession(req, customer)
+        return res.redirect(302, new URL('/customer/profile', config.appOrigin).href)
+      }
+      await new Promise((resolve, reject) => {
+        req.session.regenerate((error) => error ? reject(error) : resolve())
+      })
+      req.session.googleCustomerSignupProfile = profile
+      req.session.csrfToken = crypto.randomBytes(32).toString('hex')
+      await new Promise((resolve, reject) => {
+        req.session.save((error) => error ? reject(error) : resolve())
+      })
+      const destination = new URL('/customer/profile', config.appOrigin)
+      destination.searchParams.set('google', 'complete')
+      return res.redirect(302, destination.href)
+    }
+    if (flow === 'staff') {
+      const result = findOrLinkGoogleStaff(profile)
+      if (result.error) return googleAuthRedirect(res, config, flow, result.error)
+      await establishStaffSession(req, result.staff)
+      return res.redirect(302, new URL('/staff', config.appOrigin).href)
+    }
     const result = findOrLinkGoogleUser(profile)
     if (result.error) return googleAuthRedirect(res, config, flow, result.error)
     if (result.user) {
@@ -452,11 +524,18 @@ app.get('/api/auth/google/pending', (req, res) => {
   res.json({ profile: { email, name } })
 })
 
+app.get('/api/customer/google/pending', (req, res) => {
+  const profile = req.session.googleCustomerSignupProfile
+  if (!profile) throw httpError(401, 'Google customer setup has expired. Start again.')
+  res.json({ profile: { email: profile.email, name: profile.name } })
+})
+
 async function establishStaffSession(req, staff) {
   await new Promise((resolve, reject) => {
     req.session.regenerate((error) => error ? reject(error) : resolve())
   })
   req.session.staffId = staff.id
+  req.session.staffGoogleEmail = staff.email
   req.session.csrfToken = crypto.randomBytes(32).toString('hex')
   await new Promise((resolve, reject) => {
     req.session.save((error) => error ? reject(error) : resolve())
@@ -752,7 +831,7 @@ function getBranchManagementData(restaurantId) {
     FROM dining_tables t JOIN restaurant_branches b ON b.id=t.branch_id
     WHERE t.restaurant_id=? ORDER BY b.is_primary DESC,b.name,t.table_number`).all(restaurantId)
   const tablesWithSeats = addTableSeatAvailability(restaurantId, tables)
-  const staff = db.prepare(`SELECT s.id,s.branch_id,s.full_name,s.phone,s.role,s.is_active,s.created_at,b.name AS branch_name
+  const staff = db.prepare(`SELECT s.id,s.branch_id,s.full_name,s.email,s.phone,s.role,s.is_active,s.created_at,b.name AS branch_name
     FROM restaurant_staff s JOIN restaurant_branches b ON b.id=s.branch_id
     WHERE s.restaurant_id=? ORDER BY s.created_at DESC`).all(restaurantId)
   const restaurant = getRestaurant(restaurantId)
@@ -1288,10 +1367,11 @@ app.post('/api/auth/admin/bootstrap', authLimiter, async (req, res) => {
 })
 
 app.post('/api/auth/signup', authLimiter, async (req, res) => {
+  const googleProfile = req.session.googleSignupProfile
+  if (!googleProfile) throw httpError(403, 'Restaurant owner accounts must sign up with Google.')
   const fullName = cleanText(req.body.fullName, 'Full name', 100, { required: true })
   const restaurantName = cleanText(req.body.restaurantName, 'Restaurant name', 100, { required: true })
   const submittedEmail = cleanText(req.body.email, 'Email', 254, { required: true }).toLowerCase()
-  const googleProfile = req.session.googleSignupProfile
   if (googleProfile && submittedEmail !== googleProfile.email) throw httpError(403, 'The signup email must match the verified Google account.')
   const email = googleProfile ? googleProfile.email : submittedEmail
   const password = req.body.password
@@ -1380,6 +1460,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
   const password = req.body.password
   if (typeof password !== 'string' || password.length > 128) throw httpError(400, 'Invalid email or password.')
   const user = db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE').get(email)
+  if (user?.role === 'owner') throw httpError(403, 'Restaurant owner accounts must sign in with Google.')
   if (!user || !(await bcrypt.compare(password, user.password_hash))) {
     throw httpError(401, 'Invalid email or password.')
   }
@@ -1397,21 +1478,8 @@ app.post('/api/auth/logout', authenticate, (req, res, next) => {
   })
 })
 
-app.post('/api/staff/login', authLimiter, async (req, res) => {
-  const slug = cleanText(req.body.store, 'Store address', 50, { required: true }).toLowerCase()
-  const phone = normalizePhone(req.body.phone)
-  const pin = cleanText(req.body.pin, 'Staff PIN', 12, { required: true })
-  const staff = db.prepare(`SELECT s.*,r.slug FROM restaurant_staff s
-    JOIN restaurants r ON r.id=s.restaurant_id
-    WHERE r.slug=? COLLATE NOCASE AND s.phone=? AND s.is_active=1`).get(slug, phone)
-  if (!staff || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, staff.pin_hash))) {
-    throw httpError(401, 'Store, phone number, or staff PIN is incorrect.')
-  }
-  const csrfToken = await establishStaffSession(req, staff)
-  res.json({
-    staff: { id: staff.id, name: staff.full_name, phone: staff.phone, role: staff.role, branchId: staff.branch_id },
-    csrfToken,
-  })
+app.post('/api/staff/login', authLimiter, async (_req, _res) => {
+  throw httpError(403, 'Staff accounts must sign in with Google.')
 })
 
 app.get('/api/staff/me', authenticateStaff, (req, res) => {
@@ -1646,26 +1714,26 @@ app.post('/api/owner/staff', authenticate, requireOwner, async (req, res) => {
     throw httpError(403, `Your subscription plan allows up to ${restaurant.plan_max_staff} active staff members. Contact the platform administrator to change your plan.`)
   }
   const name = cleanText(req.body.name, 'Staff name', 100, { required: true })
+  const email = cleanText(req.body.email, 'Staff email', 254, { required: true }).toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw httpError(400, 'Enter a valid staff email address.')
   const phone = normalizePhone(req.body.phone)
-  const pin = cleanText(req.body.pin, 'Staff PIN', 12, { required: true })
-  if (!/^\d{6,12}$/.test(pin)) throw httpError(400, 'Staff PIN must contain 6 to 12 digits.')
   const role = cleanText(req.body.role, 'Staff role', 20, { required: true })
   if (!['manager', 'cashier', 'kitchen', 'waiter'].includes(role)) throw httpError(400, 'Choose a valid staff role.')
   const branch = db.prepare('SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1')
     .get(req.body.branchId, req.restaurantId)
   if (!branch) throw httpError(400, 'Choose an active branch for this staff member.')
   const id = crypto.randomUUID()
-  const pinHash = await bcrypt.hash(pin, 12)
+  const pinHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12)
   const now = new Date().toISOString()
   try {
     db.prepare(`INSERT INTO restaurant_staff
-      (id,restaurant_id,branch_id,full_name,phone,pin_hash,role,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(id, req.restaurantId, branch.id, name, phone, pinHash, role, now, now)
+      (id,restaurant_id,branch_id,full_name,email,phone,pin_hash,role,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, req.restaurantId, branch.id, name, email, phone, pinHash, role, now, now)
   } catch (error) {
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'A staff account already uses this phone number.')
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That staff email or phone number is already in use.')
     throw error
   }
-  res.status(201).json({ staff: db.prepare(`SELECT id,branch_id,full_name,phone,role,is_active,created_at
+  res.status(201).json({ staff: db.prepare(`SELECT id,branch_id,full_name,email,phone,role,is_active,created_at
     FROM restaurant_staff WHERE id=?`).get(id) })
 })
 
@@ -1673,6 +1741,8 @@ app.patch('/api/owner/staff/:id', authenticate, requireOwner, (req, res) => {
   const staff = db.prepare('SELECT * FROM restaurant_staff WHERE id=? AND restaurant_id=?')
     .get(req.params.id, req.restaurantId)
   if (!staff) throw httpError(404, 'Staff account not found.')
+  const email = cleanText(req.body.email || staff.email, 'Staff email', 254, { required: true }).toLowerCase()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw httpError(400, 'Enter a valid staff email address.')
   const branch = db.prepare('SELECT id FROM restaurant_branches WHERE id=? AND restaurant_id=? AND is_active=1')
     .get(req.body.branchId || staff.branch_id, req.restaurantId)
   if (!branch) throw httpError(400, 'Choose an active branch for this staff member.')
@@ -1687,9 +1757,20 @@ app.patch('/api/owner/staff/:id', authenticate, requireOwner, (req, res) => {
       throw httpError(403, `Your subscription plan allows up to ${restaurant.plan_max_staff} active staff members. Contact the platform administrator to change your plan.`)
     }
   }
-  db.prepare('UPDATE restaurant_staff SET branch_id=?,role=?,is_active=?,updated_at=? WHERE id=? AND restaurant_id=?')
-    .run(branch.id, role, isActive, new Date().toISOString(), staff.id, req.restaurantId)
-  res.json({ staff: db.prepare(`SELECT id,branch_id,full_name,phone,role,is_active,created_at
+  try {
+    const updateStaff = db.transaction(() => {
+      if (email !== staff.email.toLowerCase()) {
+        db.prepare('DELETE FROM staff_oauth_identities WHERE staff_id=?').run(staff.id)
+      }
+      db.prepare('UPDATE restaurant_staff SET email=?,branch_id=?,role=?,is_active=?,updated_at=? WHERE id=? AND restaurant_id=?')
+        .run(email, branch.id, role, isActive, new Date().toISOString(), staff.id, req.restaurantId)
+    })
+    updateStaff()
+  } catch (error) {
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'Another staff account already uses that email.')
+    throw error
+  }
+  res.json({ staff: db.prepare(`SELECT id,branch_id,full_name,email,phone,role,is_active,created_at
     FROM restaurant_staff WHERE id=?`).get(staff.id) })
 })
 
@@ -2167,37 +2248,82 @@ app.post('/api/store/:slug/presence', presenceLimiter, (req, res) => {
 
 app.get('/api/customer/me', (req, res) => {
   const customer = getGlobalCustomer(req)
-  res.json({ customer: customer ? { id: customer.id, name: customer.full_name, phone: customer.phone } : null })
+  res.json({ customer: customer ? { id: customer.id, name: customer.full_name, email: customer.email, phone: customer.phone } : null })
 })
 
-app.post('/api/customer/register', authLimiter, async (req, res) => {
-  const name = cleanText(req.body.name, 'Customer name', 100, { required: true })
-  const phone = normalizePhone(req.body.phone)
-  const pin = cleanText(req.body.pin, 'Customer PIN', 12, { required: true })
-  if (!/^\d{6,12}$/.test(pin)) throw httpError(400, 'Set a customer PIN with 6 to 12 digits.')
-  const id = crypto.randomUUID()
-  const pinHash = await bcrypt.hash(pin, 12)
+app.get('/api/customer/google/pending', (req, res) => {
+  const profile = req.session.googleCustomerSignupProfile
+  if (!profile) throw httpError(401, 'Google customer setup has expired. Start again.')
+  const existing = db.prepare('SELECT phone FROM global_customers WHERE email=? COLLATE NOCASE').get(profile.email)
+  res.json({ profile: { email: profile.email, name: profile.name, phone: existing?.phone || '' } })
+})
+
+app.post('/api/customer/google/complete', authLimiter, async (req, res) => {
+  const profile = req.session.googleCustomerSignupProfile
+  if (!profile) throw httpError(401, 'Google customer setup has expired. Sign in with Google again.')
+  const existingByEmail = db.prepare('SELECT id,full_name,email,phone,pin_hash FROM global_customers WHERE email=? COLLATE NOCASE')
+    .get(profile.email)
+  const submittedPhone = cleanText(req.body.phone || '', 'Phone number', 40)
+  const phone = submittedPhone ? normalizePhone(submittedPhone) : existingByEmail?.phone || ''
+  if (!phone) throw httpError(400, 'Enter a phone number to finish setting up your customer profile.')
+  if (existingByEmail && phone !== existingByEmail.phone) {
+    throw httpError(403, 'The phone number must match the existing customer profile.')
+  }
+  const name = cleanText(req.body.name || profile.name, 'Customer name', 100, { required: true })
+  let customer = existingByEmail
+  let newCustomer = false
+  let linkLegacyCustomer = false
+  let pinHash = ''
+  if (!customer) {
+    customer = db.prepare('SELECT id,full_name,email,phone,pin_hash FROM global_customers WHERE phone=?').get(phone)
+    if (customer) {
+      const pin = cleanText(req.body.legacyPin || '', 'Existing account PIN', 12, { required: true })
+      if (!/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
+        throw httpError(401, 'Enter the existing customer PIN to securely link its order history.')
+      }
+      if (customer.email && customer.email.toLowerCase() !== profile.email) {
+        throw httpError(409, 'That phone number is linked to a different Google account.')
+      }
+      linkLegacyCustomer = true
+      customer = { ...customer, email: profile.email }
+    } else {
+      const id = crypto.randomUUID()
+      pinHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12)
+      newCustomer = true
+      customer = { id, full_name: name, email: profile.email, phone }
+    }
+  }
   try {
-    db.prepare(`INSERT INTO global_customers (id, full_name, phone, pin_hash, created_at)
-      VALUES (?, ?, ?, ?, ?)`).run(id, name, phone, pinHash, new Date().toISOString())
+    const linkCustomer = db.transaction(() => {
+      if (newCustomer) {
+        db.prepare(`INSERT INTO global_customers (id,full_name,email,phone,pin_hash,created_at)
+          VALUES (?,?,?,?,?,?)`).run(customer.id, customer.full_name, profile.email, phone, pinHash, new Date().toISOString())
+      } else if (linkLegacyCustomer) {
+        db.prepare('UPDATE global_customers SET email=? WHERE id=?').run(profile.email, customer.id)
+      }
+      db.prepare(`INSERT INTO customer_oauth_identities (provider,provider_user_id,customer_id,created_at)
+        VALUES ('google',?,?,?)`).run(profile.subject, customer.id, new Date().toISOString())
+    })
+    linkCustomer()
   } catch (error) {
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'An account already uses this phone number. Sign in instead.')
+    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE' || error.code === 'SQLITE_CONSTRAINT_PRIMARYKEY') {
+      throw httpError(409, 'This Google account is already linked to another customer profile.')
+    }
     throw error
   }
-  req.session.globalCustomerId = id
-  res.status(201).json({ customer: { id, name, phone } })
+  const csrfToken = await establishCustomerSession(req, customer)
+  res.status(201).json({
+    customer: { id: customer.id, name: customer.full_name, email: customer.email, phone: customer.phone },
+    csrfToken,
+  })
 })
 
-app.post('/api/customer/login', authLimiter, async (req, res) => {
-  const phone = normalizePhone(req.body.phone)
-  const pin = cleanText(req.body.pin, 'Customer PIN', 12, { required: true })
-  const customer = db.prepare('SELECT id, full_name, phone, pin_hash FROM global_customers WHERE phone = ?')
-    .get(phone)
-  if (!customer || !/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
-    throw httpError(401, 'Customer phone or PIN is incorrect.')
-  }
-  req.session.globalCustomerId = customer.id
-  res.json({ customer: { id: customer.id, name: customer.full_name, phone: customer.phone } })
+app.post('/api/customer/register', (_req, _res) => {
+  throw httpError(403, 'Customer accounts must sign up with Google.')
+})
+
+app.post('/api/customer/login', (_req, _res) => {
+  throw httpError(403, 'Customer accounts must sign in with Google.')
 })
 
 app.post('/api/customer/logout', (req, res) => {
@@ -2236,6 +2362,31 @@ app.get('/api/store/:slug/customer/orders', (req, res) => {
   }
   const ordersWithSeats = addOrderSeats(orders)
   res.json({ orders: ordersWithSeats.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] })) })
+})
+
+app.get('/api/customer/history', (req, res) => {
+  const customer = getGlobalCustomer(req)
+  if (!customer) throw httpError(401, 'Sign in with Google to view your customer profile.')
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
+  const orders = db.prepare(`SELECT o.id,o.order_number,o.daily_serial,o.status,o.payment_status,o.fulfillment_type,
+      o.total,o.created_at,r.name AS restaurant_name,r.slug AS restaurant_slug,
+      COALESCE(r.detail_location,r.address,'') AS restaurant_address,r.district,r.division,b.name AS branch_name
+    FROM orders o JOIN customers c ON c.id=o.customer_id
+    JOIN restaurants r ON r.id=o.restaurant_id
+    LEFT JOIN restaurant_branches b ON b.id=o.branch_id
+    WHERE c.global_customer_id=? AND o.created_at>=?
+    ORDER BY o.created_at DESC LIMIT 500`).all(customer.id, since)
+  const itemRows = orders.length
+    ? db.prepare(`SELECT order_id,item_name,quantity FROM order_items
+      WHERE order_id IN (${orders.map(() => '?').join(',')}) ORDER BY item_name`).all(...orders.map((order) => order.id))
+    : []
+  const itemsByOrder = new Map()
+  for (const item of itemRows) {
+    const items = itemsByOrder.get(item.order_id) || []
+    items.push({ name: item.item_name, quantity: item.quantity })
+    itemsByOrder.set(item.order_id, items)
+  }
+  res.json({ orders: orders.map((order) => ({ ...order, items: itemsByOrder.get(order.id) || [] })) })
 })
 
 app.post('/api/store/:slug/customer/orders/:orderId/review', (req, res) => {
@@ -2872,6 +3023,21 @@ app.get('/api/admin/restaurants/:id/orders', authenticate, requirePlatformAdmin,
 
 app.get('/api/admin/restaurants/:id/orders/:orderId/payment-proof', authenticate, requirePlatformAdmin, async (req, res) => {
   await sendPaymentProof(req, res, req.params.id, req.params.orderId)
+})
+
+app.get('/sitemap.xml', (_req, res) => {
+  const origin = new URL(process.env.PUBLIC_SITE_ORIGIN || process.env.GOOGLE_APP_ORIGIN
+    || 'https://foodwell.r18productionbusiness.workers.dev').origin
+  const paths = ['/', '/for-store-owners', '/plans', '/contact', '/faq', '/tutorial', '/terms', '/privacy', '/refund']
+  const stores = db.prepare(`SELECT slug FROM restaurants
+    WHERE is_active=1 AND subscription_status='active' ORDER BY created_at DESC`).all()
+  const urls = [
+    ...paths.map((route) => new URL(route, origin).href),
+    ...stores.map((store) => new URL(`/store/${encodeURIComponent(store.slug)}`, origin).href),
+  ]
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls
+    .map((url) => `<url><loc>${url.replace(/&/g, '&amp;')}</loc></url>`).join('')}</urlset>`
+  res.type('application/xml').set('Cache-Control', 'public, max-age=3600').send(xml)
 })
 
 app.use('/api', (_req, _res, next) => next(httpError(404, 'API endpoint not found.')))
