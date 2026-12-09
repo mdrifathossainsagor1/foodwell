@@ -11,7 +11,12 @@ const PlatformAdmin = lazy(() => import('./pages/PlatformAdmin'))
 const Storefront = lazy(() => import('./pages/Storefront'))
 const LandingPage = lazy(() => import('./pages/LandingPage'))
 const DiscoveryLanding = lazy(() => import('./pages/DiscoveryLanding'))
-const InfoPage = lazy(() => import('./pages/InfoPages').then((module) => ({ default: module.InfoPage })))
+const ContactPage = lazy(() => import('./pages/ContactPage'))
+const FaqPage = lazy(() => import('./pages/FaqPage'))
+const TutorialPage = lazy(() => import('./pages/TutorialPage'))
+const TermsPage = lazy(() => import('./pages/TermsPage'))
+const PrivacyPage = lazy(() => import('./pages/PrivacyPage'))
+const RefundPage = lazy(() => import('./pages/RefundPage'))
 const StaffPortal = lazy(() => import('./pages/StaffPortal'))
 
 function App() {
@@ -107,13 +112,13 @@ function App() {
           <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} language={language} onChangeLanguage={changeLanguage} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
           <Route path="/for-store-owners" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
           <Route path="/plans" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="/contact" element={<InfoPage type="contact" language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="/faq" element={<InfoPage type="faq" language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="/tutorial" element={<InfoPage type="tutorial" request={request} language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="/help" element={<InfoPage type="tutorial" request={request} language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="/terms" element={<InfoPage type="terms" language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="/privacy" element={<InfoPage type="privacy" language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="/refund" element={<InfoPage type="refund" language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/contact" element={<ContactPage language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/faq" element={<FaqPage language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/tutorial" element={<TutorialPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/help" element={<TutorialPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/terms" element={<TermsPage language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/privacy" element={<PrivacyPage language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/refund" element={<RefundPage language={language} onChangeLanguage={changeLanguage} />} />
           <Route path="/" element={user ? <HomeRedirect user={user} /> : <DiscoveryLanding request={request} language={language} onChangeLanguage={changeLanguage} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
