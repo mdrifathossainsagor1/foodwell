@@ -1468,7 +1468,11 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
   res.json({ user: publicUser(user), csrfToken })
 })
 
-app.get('/api/auth/me', authenticate, (req, res) => res.json({ user: publicUser(req.user) }))
+app.get('/api/auth/me', (req, res) => {
+  if (!req.session.userId) return res.json({ user: null })
+  const user = db.prepare('SELECT id,email,full_name,role,restaurant_id FROM users WHERE id=?').get(req.session.userId)
+  return res.json({ user: user ? publicUser(user) : null })
+})
 
 app.post('/api/auth/logout', authenticate, (req, res, next) => {
   req.session.destroy((error) => {

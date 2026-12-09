@@ -1508,7 +1508,15 @@ async function handleApi(request, env, ctx) {
     return json({ user: publicUser(user), csrfToken })
   }
   if (path === '/api/auth/me' && method === 'GET') {
-    const user = await authorize(request, env, ctx.session)
+    if (!ctx.session.userId) return json({ user: null })
+    const user = await dbFirst(env, 'SELECT id,email,full_name,role,restaurant_id,session_version FROM users WHERE id=?', ctx.session.userId)
+    if (!user || ctx.session.sessionVersion !== user.session_version) {
+      ctx.session = {}
+      ctx.cookieToken = ''
+      ctx.sessionChanged = true
+      ctx.expireCookie = true
+      return json({ user: null })
+    }
     return json({ user: publicUser(user) })
   }
   if (path === '/api/auth/logout' && method === 'POST') {
