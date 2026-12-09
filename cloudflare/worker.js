@@ -1045,6 +1045,11 @@ async function handleApi(request, env, ctx) {
     const flowValue = url.searchParams.get('flow')
     const flow = ['signup', 'customer', 'staff'].includes(flowValue) ? flowValue : 'login'
     if (!config.enabled) return googleAuthRedirect(request, env, flow, 'not_configured')
+    if (url.origin !== config.appOrigin) {
+      const canonicalStart = new URL('/api/auth/google/start', config.appOrigin)
+      canonicalStart.search = url.search
+      return Response.redirect(canonicalStart.href, 302)
+    }
     const state = randomHex(32)
     const billing = url.searchParams.get('billing') === 'yearly' ? 'yearly' : 'monthly'
     const planId = flow === 'signup'

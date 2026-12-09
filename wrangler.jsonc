@@ -3,6 +3,10 @@
   "name": "foodwell",
   "main": "cloudflare/worker.js",
   "compatibility_date": "2025-03-01",
+  "vars": {
+    "GOOGLE_APP_ORIGIN": "https://foodwell.website",
+    "GOOGLE_REDIRECT_URI": "https://foodwell.website/api/auth/google/callback"
+  },
   "triggers": {
     "crons": ["0 * * * *"]
   },
