@@ -91,7 +91,7 @@ a { color: inherit; }
 .workspace-logout { margin-top: auto; min-height: 58px; padding: 0 15px; display: flex; align-items: center; gap: 8px; border: 0; border-top: 1px solid var(--line); background: white; color: #737d76; text-align: left; font-size: 11px; }
 .workspace-logout small { overflow: hidden; margin-left: auto; color: #969d98; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-main { min-width: 0; min-height: 100vh; margin-left: 238px; }
-.workspace-header { min-height: 76px; padding: 0 68px 0 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); background: #fff; }
+.workspace-header { min-height: 76px; padding: 0 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); background: #fff; }
 .workspace-header h1 { margin: 4px 0 0; font-size: 21px; letter-spacing: -.3px; }
 .header-tools { display: flex; align-items: center; gap: 12px; }
 .subscription-chip,.status-chip { display: inline-flex; align-items: center; padding: 5px 9px; border-radius: 18px; background: #fff3e1; color: #9c6a22; font-size: 9px; font-weight: 800; text-transform: capitalize; }
@@ -690,9 +690,6 @@ a { color: inherit; }
   .admin-security-form { padding: 13px; }
 }
 
-.workspace-header { padding-right: 68px; }
-.store-header { padding-right: 64px; }
-
 .marketing-page { min-height: 100vh; background: #fff; color: #1b2c24; overflow: hidden; }
 .marketing-page a { text-decoration: none; }
 .marketing-nav { min-height: 78px; max-width: 1320px; margin: auto; padding: 0 42px 0 30px; display: flex; align-items: center; justify-content: space-between; gap: 25px; }
@@ -1060,7 +1057,7 @@ a { color: inherit; }
 
 @media (max-width:650px) {
   .workspace-main { width: 100%; min-width: 0; overflow-x: clip; }
-  .workspace-header { padding-right: 58px; gap: 8px; }
+  .workspace-header { gap: 8px; }
   .owner-page { padding: 15px 11px 28px; }
   .section-heading { gap: 8px; }
   .section-heading h2 { font-size: 14px; line-height: 1.35; }
@@ -1071,7 +1068,6 @@ a { color: inherit; }
   .report-filters>div,.report-filters .primary-button { grid-column: auto; }
   .subscription-summary { align-items: flex-start; gap: 7px 10px; }
   .workspace-nav button { flex-basis: 52px; }
-  .store-header { padding-right: 58px; }
   .store-menu-heading h2 { font-size: 19px; }
   .pos-serial-highlight strong { font-size: 28px; }
   .staff-login-card { padding: 22px 18px; }
@@ -1100,7 +1096,7 @@ a { color: inherit; }
   .subscription-review-details { grid-template-columns: minmax(0,1fr); }
   .workspace-nav button { min-width: 47px; flex-basis: 49px; }
   .workspace-nav button span { font-size: 7px; }
-  .store-header { padding: 9px 48px 9px 10px; }
+  .store-header { padding: 9px 10px; }
   .store-brand { flex-basis: 100%; }
 }
 

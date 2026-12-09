@@ -128,6 +128,11 @@ const CSS = `
   .dp-open:hover{background:#d8b366}
 }
 @media(max-width:359px){.dp-nav .dp-brand span{display:none}}
+@media(max-width:420px){
+  .dp-nav-in{height:auto;min-height:60px;flex-wrap:wrap;padding-block:8px}
+  .dp-brand{flex:1 0 100%}
+  .dp-actions{width:100%;justify-content:center;flex-wrap:wrap}
+}
 @media(prefers-reduced-motion:reduce){.dp *{animation:none!important;transition:none!important}}
 `
 
