@@ -1151,3 +1151,27 @@ a { color: inherit; }
   .tutorial-admin-card>div:last-child { justify-content: flex-start; }
   .owner-support-footer { align-items: flex-start; flex-direction: column; }
 }
+
+@media (max-width: 650px) {
+  :is(.auth-page, .workspace, .staff-workspace, .marketing-page, .discover-page)
+  :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]), select, textarea) {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .language-control button,.language-control.compact button { min-height: 36px; }
+  .auth-card .full-button,
+  .staff-login-card .primary-button,
+  .staff-order-composer button,
+  .owner-page button,
+  .workspace-header button,
+  .modal-backdrop button {
+    min-height: 44px;
+  }
+  .auth-card label,.staff-login-card>label,.owner-page label,.tutorial-editor label { font-size: 12px; }
+  .workspace :is(small,.eyebrow) { font-size: 10px; }
+  .workspace-nav button span { font-size: 9px; }
+  .discover-actions button { min-height: 40px; }
+  .info-nav .info-back,.info-nav .language-control button { min-height: 44px; }
+}
