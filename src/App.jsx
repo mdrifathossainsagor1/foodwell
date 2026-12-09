@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { apiRequest } from './api'
 import LanguageControl from './components/LanguageControl'
-import AuthPage from './pages/AuthPage'
-import OwnerApp from './pages/OwnerApp'
-import PlatformAdmin from './pages/PlatformAdmin'
-import Storefront from './pages/Storefront'
-import LandingPage from './pages/LandingPage'
-import DiscoveryLanding from './pages/DiscoveryLanding'
-import { InfoPage } from './pages/InfoPages'
-import StaffPortal from './pages/StaffPortal'
 import { getSavedLanguage, observeDocumentTranslations, saveLanguage, translateDocument } from './i18n'
 import './App.css'
+
+const AuthPage = lazy(() => import('./pages/AuthPage'))
+const OwnerApp = lazy(() => import('./pages/OwnerApp'))
+const PlatformAdmin = lazy(() => import('./pages/PlatformAdmin'))
+const Storefront = lazy(() => import('./pages/Storefront'))
+const LandingPage = lazy(() => import('./pages/LandingPage'))
+const DiscoveryLanding = lazy(() => import('./pages/DiscoveryLanding'))
+const InfoPage = lazy(() => import('./pages/InfoPages').then((module) => ({ default: module.InfoPage })))
+const StaffPortal = lazy(() => import('./pages/StaffPortal'))
 
 function App() {
   const [language, setLanguage] = useState(getSavedLanguage)
@@ -84,35 +85,39 @@ function App() {
   if (hashRoute) {
     return (
       <HashRouter>
-        <Routes>
-          <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} cloudflareRuntime={cloudflareRuntime} language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
-          <Route path="*" element={<Navigate to="/admin" replace />} />
-        </Routes>
+        <Suspense fallback={<main className="loading-view">Loading FoodWell…</main>}>
+          <Routes>
+            <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} cloudflareRuntime={cloudflareRuntime} language={language} onChangeLanguage={changeLanguage} />} />
+            <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Routes>
+        </Suspense>
       </HashRouter>
     )
   }
 
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
-        <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" language={language} onChangeLanguage={changeLanguage} />} />
-        <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="signup" language={language} onChangeLanguage={changeLanguage} />} />
-        <Route path="/staff" element={<StaffPortal request={request} setCsrfToken={setCsrfToken} language={language} onChangeLanguage={changeLanguage} />} />
-        <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} language={language} onChangeLanguage={changeLanguage} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
-        <Route path="/for-store-owners" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
-        <Route path="/plans" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
-        <Route path="/contact" element={<InfoPage type="contact" />} />
-        <Route path="/faq" element={<InfoPage type="faq" />} />
-        <Route path="/tutorial" element={<InfoPage type="tutorial" />} />
-        <Route path="/help" element={<InfoPage type="tutorial" />} />
-        <Route path="/terms" element={<InfoPage type="terms" />} />
-        <Route path="/privacy" element={<InfoPage type="privacy" />} />
-        <Route path="/refund" element={<InfoPage type="refund" />} />
-        <Route path="/" element={user ? <HomeRedirect user={user} /> : <DiscoveryLanding request={request} language={language} onChangeLanguage={changeLanguage} />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <Suspense fallback={<main className="loading-view">Loading FoodWell…</main>}>
+        <Routes>
+          <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/signup" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="signup" language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/staff" element={<StaffPortal request={request} setCsrfToken={setCsrfToken} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/owner/*" element={user?.role === 'owner' ? <OwnerRoute request={request} user={user} logout={logout} language={language} onChangeLanguage={changeLanguage} /> : user ? <HomeRedirect user={user} /> : <Navigate to="/login" replace />} />
+          <Route path="/for-store-owners" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/plans" element={<LandingPage request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/contact" element={<InfoPage type="contact" language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/faq" element={<InfoPage type="faq" language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/tutorial" element={<InfoPage type="tutorial" request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/help" element={<InfoPage type="tutorial" request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/terms" element={<InfoPage type="terms" language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/privacy" element={<InfoPage type="privacy" language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/refund" element={<InfoPage type="refund" language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="/" element={user ? <HomeRedirect user={user} /> : <DiscoveryLanding request={request} language={language} onChangeLanguage={changeLanguage} />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   )
 }

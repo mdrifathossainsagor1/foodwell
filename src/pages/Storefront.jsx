@@ -554,7 +554,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         </aside>
       </section>
       {showCartBar && <button type="button" className="fs-cartbar" onClick={() => document.getElementById('checkout')?.scrollIntoView({ behavior: 'smooth' })}><span>View cart · {itemCount} {itemCount === 1 ? 'item' : 'items'}</span><span>{money(subtotal + tax)}</span></button>}
-      <footer className="fs-footer">{restaurant.name} · <span className="fs-powered"><BrandLogo /> Powered by Foodwell</span></footer>
+      <footer className="fs-footer">{restaurant.name} · <span className="fs-powered"><BrandLogo /> Powered by FoodWell</span></footer>
     </main>
   )
 }

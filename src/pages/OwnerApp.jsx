@@ -11,6 +11,7 @@ import SeatPicker from '../components/SeatPicker'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 import { getLocale } from '../i18n'
+import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
 
 const ownerSections = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -109,7 +110,7 @@ async function downloadMenuCard(restaurant, items) {
     <text x="1332" y="91" fill="#c6e7d0" font-size="11" text-anchor="end">BROWSE · CHOOSE · ENJOY</text>
     ${restaurant.promotion_text ? `<rect x="54" y="202" width="1292" height="38" rx="11" fill="#fff1d8"/><text x="75" y="226" fill="#805315" font-size="15" font-weight="800">${xmlText(restaurant.promotion_text.slice(0, 145))}</text>` : ''}
     ${categoryCards}
-    <text x="700" y="${svgHeight - 36}" fill="#718077" font-size="12" text-anchor="middle">Powered by Foodwell · ${xmlText(restaurant.slug)}</text>
+    <text x="700" y="${svgHeight - 36}" fill="#718077" font-size="12" text-anchor="middle">Powered by FoodWell · ${xmlText(restaurant.slug)}</text>
   </svg>`
   const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
   const url = URL.createObjectURL(blob)
@@ -123,9 +124,10 @@ async function downloadMenuCard(restaurant, items) {
 }
 
 export default function OwnerApp({ request, user, onLogout, language, onChangeLanguage }) {
-  const [section, setSection] = useState('dashboard')
+  const [section, setSection] = useState(() => new URLSearchParams(window.location.search).get('setup') === 'subscription' ? 'subscription' : 'dashboard')
   const [overview, setOverview] = useState(null)
   const [menu, setMenu] = useState([])
+  const [menuCategories, setMenuCategories] = useState([])
   const [orders, setOrders] = useState([])
   const [customers, setCustomers] = useState([])
   const [customersLoading, setCustomersLoading] = useState(false)
@@ -164,7 +166,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
     }
 
     const endpoints = [
-      { path: '/api/owner/menu', load: request('/api/owner/menu'), onSuccess: (result) => setMenu(result.menu) },
+      { path: '/api/owner/menu', load: request('/api/owner/menu'), onSuccess: (result) => { setMenu(result.menu); setMenuCategories(result.categories || []) } },
       { path: '/api/owner/orders', load: request('/api/owner/orders'), onSuccess: (result) => setOrders(result.orders) },
       {
         path: '/api/owner/plans',
@@ -416,6 +418,13 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
     }
   }
 
+  const addMenuCategory = async (name) => {
+    const result = await request('/api/owner/menu/categories', { method: 'POST', body: { name } })
+    setMenuCategories(result.categories || [])
+    setNotice('Menu category saved.')
+    return result.categories || []
+  }
+
   const deleteMenuItem = async (item) => {
     if (!window.confirm(`Permanently remove ${item.name} from this restaurant menu?`)) return
     try {
@@ -551,7 +560,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
   return (
     <div className="workspace">
       <aside className="workspace-sidebar">
-        <div className="workspace-brand"><BrandLogo className="brand-mark" /><span><strong>Foodwell</strong><small>RESTAURANT ADMIN</small></span></div>
+        <div className="workspace-brand"><BrandLogo className="brand-mark" /><span><strong>FoodWell</strong><small>RESTAURANT ADMIN</small></span></div>
         <div className="workspace-restaurant"><RestaurantLogo path={restaurant.logo_path} /><span><strong>{restaurant.name}</strong><small>/{restaurant.slug}</small></span></div>
         <nav className="workspace-nav" aria-label="Restaurant admin">
           {ownerSections.map(({ id, label, icon: Icon }) => <button key={id} className={section === id ? 'selected' : ''} aria-label={label} title={label} onClick={() => { setSection(id); setError(''); setNotice('') }}><Icon size={18} /><span>{label}</span></button>)}
@@ -614,9 +623,10 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
         )}
         {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} language={language} onChangeLanguage={onChangeLanguage} />}
         {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} paymentMethods={paymentMethods} payments={subscriptionPayments} onSubmit={requestSubscription} busy={busy} />}
+        <footer className="owner-support-footer"><strong>FoodWell support & policies</strong><nav><a href="/contact">Contact Us</a><a href="/faq">FAQ</a><a href="/tutorial">Tutorial / Help</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Refund Policy</a></nav></footer>
       </main>
 
-      {menuDraft && <MenuEditor item={menuDraft} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} />}
+      {menuDraft && <MenuEditor item={menuDraft} categories={menuCategories} onAddCategory={addMenuCategory} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} />}
     </div>
   )
 }
@@ -653,6 +663,7 @@ function OwnerOrders({ orders, onChange, compact = false }) {
         <article className="owner-order-card" key={order.id}>
           <div className="owner-order-head"><div><strong>Order serial #{order.daily_serial ?? order.order_number}</strong><span className={`status-chip ${order.status}`}>{statusLabels[order.status] || order.status}</span></div><b>{money(order.total)}</b></div>
           <div className="owner-order-meta"><span>{order.customer_name || 'Customer'} · {order.customer_phone || 'No phone'}{order.branch_name ? ` · ${order.branch_name}` : ''}{order.table_number ? ` · Table ${order.table_number}` : ''}{order.seat_numbers?.length ? ` · Seats ${order.seat_numbers.join(', ')}` : ''}</span><span>{displayDate(order.created_at)}</span></div>
+          {order.fulfillment_type === 'delivery' && <div className="owner-order-address"><strong>Delivery address</strong><span>{order.delivery_address || 'No delivery address provided'}</span>{order.delivery_address && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}`} target="_blank" rel="noreferrer">Open in Maps <ExternalLink size={13} /></a>}</div>}
           <div className="owner-order-items">{order.items.map((item) => `${item.item_name} × ${item.quantity}`).join(' · ')}</div>
           <div className="order-preparation-estimate"><span>Prep estimate: about {order.preparation_time_minutes || 20} min</span>{order.estimated_ready_at && <span>Expected ready around {displayDhakaTime(order.estimated_ready_at)} · Bangladesh time</span>}</div>
           {order.requires_prepayment ? <div className="order-payment-proof"><strong>Customer payment · {order.payment_method || 'MFS'}</strong><span>Transaction ID: {order.payment_reference || 'Not provided'}</span><span>Sender: {order.payment_sender_number || '—'} · Received at: {order.payment_receiver_number || '—'}</span><small>Verify the transfer against your MFS account before confirming the order.</small></div> : null}
@@ -871,20 +882,61 @@ function CustomerRow({ customer, onBlock, onUnblock, busy }) {
 function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy, language, onChangeLanguage }) {
   const [preview, setPreview] = useState(restaurant.logo_path ? `${window.location.origin}${restaurant.logo_path}` : '')
   const [error, setError] = useState('')
+  const [division, setDivision] = useState(restaurant.division || '')
+  const [district, setDistrict] = useState(restaurant.district || '')
+  const [area, setArea] = useState(restaurant.area || '')
+  const [detailLocation, setDetailLocation] = useState(restaurant.detail_location || restaurant.address || '')
+  const [coordinates, setCoordinates] = useState({ latitude: restaurant.latitude || '', longitude: restaurant.longitude || '' })
+  const [locationBusy, setLocationBusy] = useState(false)
   const submit = async (event) => {
     setError('')
     try { await onSubmit(event) } catch (submitError) { setError(submitError.message) }
   }
+  const fillCurrentLocation = () => {
+    if (!navigator.geolocation) {
+      setError('Location access is not supported by this browser.')
+      return
+    }
+    setLocationBusy(true)
+    navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+      setCoordinates({ latitude: String(coords.latitude), longitude: String(coords.longitude) })
+      try {
+        const location = await reverseGeocodeBangladesh(coords.latitude, coords.longitude)
+        if (!location.division) throw new Error('Could not identify the area. Please select division, district and area manually.')
+        setDivision(location.division)
+        setDistrict(location.district)
+        setArea(location.area)
+        setDetailLocation(location.detailLocation)
+        setError('')
+      } catch (locationError) {
+        setError(locationError.message)
+      } finally {
+        setLocationBusy(false)
+      }
+    }, () => {
+      setError('Location permission was not granted. Enter the store address manually.')
+      setLocationBusy(false)
+    }, { enableHighAccuracy: false, timeout: 10000 })
+  }
   return (
     <section className="owner-page">
-      <div className="language-settings-card"><div><strong>Language</strong><small>Choose the language used across Foodwell on this device.</small></div><LanguageControl language={language} onChange={onChangeLanguage} /></div>
+      <div className="language-settings-card"><div><strong>Language</strong><small>Choose the language used across FoodWell on this device.</small></div><LanguageControl language={language} onChange={onChangeLanguage} /></div>
       <div className="section-heading"><div><h2>Public store details</h2><p>Customers see these details on your online restaurant store.</p></div></div>
       <form className="settings-form" onSubmit={submit}>
         <div className="settings-fields">
           <label>Restaurant name<input name="name" required maxLength="100" defaultValue={restaurant.name} /></label>
           <label>Store URL slug<input name="slug" required maxLength="50" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" defaultValue={restaurant.slug} /><small>Public link: /store/{restaurant.slug}</small></label>
           <label>Contact phone<input name="phone" maxLength="40" defaultValue={restaurant.phone} /></label>
-          <label>Address<input name="address" maxLength="500" defaultValue={restaurant.address} /></label>
+          <div className="form-columns">
+            <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
+            <label>District<select name="district" required value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
+          </div>
+          <label>Area / Thana<input name="area" required maxLength="120" value={area} onChange={(event) => setArea(event.target.value)} /></label>
+          <label>Detailed location / address<textarea name="detailLocation" rows="2" maxLength="500" value={detailLocation} onChange={(event) => setDetailLocation(event.target.value)} /></label>
+          <input type="hidden" name="latitude" value={coordinates.latitude} />
+          <input type="hidden" name="longitude" value={coordinates.longitude} />
+          <button type="button" className="secondary-button" onClick={fillCurrentLocation} disabled={locationBusy}>{locationBusy ? 'Getting your location…' : 'Use current location to fill address'}</button>
+          <small>Location lookup sends coordinates to OpenStreetMap only after you grant permission.</small>
           <label>Order fulfillment<select name="fulfillmentMode" defaultValue={restaurant.fulfillment_mode}><option value="pickup_delivery">Pickup and delivery</option><option value="pickup_only">Pickup only</option></select><small>Customers can choose only the services you offer.</small></label>
           <label>Default preparation time (minutes)<input name="preparationTimeMinutes" type="number" min="5" max="240" step="1" required defaultValue={restaurant.preparation_time_minutes || 20} /><small>Customers see this estimate. The ready-time clock starts when you mark an order as preparing.</small></label>
           <label>Maximum seats per dine-in order<input name="maxSeatsPerOrder" type="number" min="1" max="100" step="1" required defaultValue={restaurant.max_seats_per_order || 1} /><small>Customers, POS, and waiters can reserve up to this many available seats in one order.</small></label>
@@ -918,7 +970,7 @@ function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubm
 
 function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmit, busy }) {
   const [selectedPlanId, setSelectedPlanId] = useState(restaurant.plan_id || '')
-  const [selectedMonths, setSelectedMonths] = useState(1)
+  const [selectedMonths, setSelectedMonths] = useState(() => Number(new URLSearchParams(window.location.search).get('months')) === 12 ? 12 : 1)
   const [selectedMethodId, setSelectedMethodId] = useState(paymentMethods[0]?.id || '')
   const isActiveSubscription = restaurant.is_active && restaurant.subscription_status === 'active'
   const activeMethodId = paymentMethods.some((method) => method.id === selectedMethodId) ? selectedMethodId : paymentMethods[0]?.id || ''
@@ -940,9 +992,11 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
   const quotaDescription = (plan) => `${plan.max_products ? `${plan.max_products} products` : 'Unlimited products'} · ${plan.max_branches ? `${plan.max_branches} branches` : 'Unlimited branches'} · ${plan.max_staff ? `${plan.max_staff} staff` : 'Unlimited staff'} · ${plan.daily_order_limit ? `${Number(plan.daily_order_limit).toLocaleString(getLocale())} orders/day` : 'Unlimited orders'}`
   return (
     <section className="owner-page">
-      <div className="section-heading"><div><h2>Monthly subscription</h2><p>Choose a plan. The platform administrator reviews requests and confirms payments manually.</p></div></div>
+      <div className="section-heading"><div><h2>Subscription and payment</h2><p>Choose the selected plan, send payment to the displayed receiving number, then submit sender number and transaction ID. FoodWell activates paid features after the platform administrator verifies the transaction.</p></div></div>
       <div className="subscription-summary"><span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span><strong>{currentPlan ? `${currentPlan.name} · ${money(currentPlan.monthly_price)}/month` : 'No plan assigned'}</strong><span>{currentPlan ? quotaDescription(currentPlan) : 'Plan quotas are set by the platform administrator.'}</span><span>{restaurant.subscription_expires_at ? `Expires ${displayDate(restaurant.subscription_expires_at)}` : 'No active subscription period'}</span></div>
-      {!isActiveSubscription && <div className="notice-banner success">Your account starts on the Free plan. No trial is required; upgrade any time to increase your daily order capacity.</div>}
+      {!isActiveSubscription && <div className="notice-banner success">{restaurant.plan_id && restaurant.plan_id !== 'free'
+        ? 'Your selected paid plan is reserved. Complete the payment details below; the store becomes public after payment verification.'
+        : 'Your account starts on the Free plan. No trial is required; upgrade any time to increase your daily order capacity.'}</div>}
       {availablePlans.length ? (
         <form className="plan-request-form" onSubmit={onSubmit}>
           <label>Available plan<select name="planId" required value={activePlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="" disabled>Select a plan</option>{availablePlans.map((plan) => <option value={plan.id} key={plan.id}>{plan.name}{isActiveSubscription && plan.id === restaurant.plan_id ? ' · renew current plan' : isActiveSubscription ? ` · upgrade (+${money(Number(plan.monthly_price) - Number(restaurant.monthly_price || 0))}/month)` : ''} — {money(plan.monthly_price)} / month · {quotaDescription(plan)}</option>)}</select></label>
@@ -958,7 +1012,7 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
             </div>
             {paymentMethods.length ? <>
               <label>Pay with<select name="paymentMethodId" required value={activeMethodId} onChange={(event) => setSelectedMethodId(event.target.value)}>{paymentMethods.map((method) => <option key={method.id} value={method.id}>{method.name}</option>)}</select></label>
-              {selectedMethod && <div className="subscription-receiving-account"><span>Send {money(amountDue)} to {selectedMethod.name}</span><strong>{selectedMethod.platform_receive_number}</strong></div>}
+              {selectedMethod && <div className="subscription-receiving-account"><span>Step 1 · Send exactly {money(amountDue)} to {selectedMethod.name}</span><strong>{selectedMethod.platform_receive_number}</strong><small>Step 2 · Enter the number you paid from and the transaction ID. Step 3 · Wait for admin verification; the selected plan activates after approval.</small></div>}
               <div className="subscription-charge-note">{selectedPlan?.id !== restaurant.plan_id && isActiveSubscription ? `Upgrade charge: (${money(selectedPlan?.monthly_price)} − ${money(restaurant.monthly_price)}) × ${paidMonths} paid month${paidMonths === 1 ? '' : 's'} = ${money(amountDue)}.` : `Subscription charge: ${money(selectedPlan?.monthly_price)}/month × ${paidMonths} paid month${paidMonths === 1 ? '' : 's'} = ${money(amountDue)}.`} {selectedMonths === 12 ? 'Two months are free; service is extended for 12 months.' : ''} Admin verification applies the selected plan.</div>
               <label>Number you paid from<input name="senderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label>
               <label>Transaction ID<input name="transactionId" required maxLength="100" placeholder="Enter the payment transaction ID" /></label>
@@ -974,14 +1028,35 @@ function SubscriptionPage({ restaurant, plans, paymentMethods, payments, onSubmi
   )
 }
 
-function MenuEditor({ item, onSubmit, onClose, busy }) {
+function MenuEditor({ item, categories, onAddCategory, onSubmit, onClose, busy }) {
   const [preview, setPreview] = useState(item.image_path ? `${window.location.origin}${item.image_path}` : '')
+  const [category, setCategory] = useState(item.category || categories[0] || '')
+  const [newCategory, setNewCategory] = useState('')
+  const [categoryError, setCategoryError] = useState('')
+  const [categoryBusy, setCategoryBusy] = useState(false)
+  const saveCategory = async () => {
+    const name = newCategory.trim()
+    if (!name) return
+    setCategoryBusy(true)
+    setCategoryError('')
+    try {
+      await onAddCategory(name)
+      setCategory(name)
+      setNewCategory('')
+    } catch (error) {
+      setCategoryError(error.message)
+    } finally {
+      setCategoryBusy(false)
+    }
+  }
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
       <form className="edit-modal" onSubmit={onSubmit} onMouseDown={(event) => event.stopPropagation()}>
         <div className="section-heading"><div><span className="eyebrow">RESTAURANT MENU</span><h2>{item.id ? 'Edit menu item' : 'Add menu item'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
         <label>Item name<input name="name" required maxLength="100" defaultValue={item.name} /></label>
-        <label>Category<input name="category" required maxLength="50" defaultValue={item.category} placeholder="Burger, Drinks…" /></label>
+        <label>Category<select name="category" required value={category} onChange={(event) => setCategory(event.target.value)}><option value="" disabled>Choose an existing category</option>{categories.map((name) => <option key={name}>{name}</option>)}</select></label>
+        <div className="menu-category-create"><label>Add a category once<input value={newCategory} onChange={(event) => setNewCategory(event.target.value)} maxLength="50" placeholder="e.g. Burgers, Drinks" /></label><button type="button" className="secondary-button small-button" disabled={categoryBusy || !newCategory.trim()} onClick={saveCategory}>{categoryBusy ? 'Saving…' : 'Save category'}</button>{categoryError && <small className="form-error" role="alert">{categoryError}</small>}</div>
+        {!!categories.length && <div className="menu-category-chips" aria-label="Quick category selection">{categories.map((name) => <button key={name} type="button" className={category === name ? 'selected' : ''} onClick={() => setCategory(name)}>{name}</button>)}</div>}
         <label>Description<input name="description" maxLength="300" defaultValue={item.description} /></label>
         <label>Promotion badge (optional)<input name="promotionLabel" maxLength="80" defaultValue={item.promotion_label || ''} placeholder="Best seller · 10% off" /></label>
         <label>Price (৳)<input name="price" type="number" min="1" max="10000000" step="1" required defaultValue={item.price} /></label>

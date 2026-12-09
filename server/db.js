@@ -417,6 +417,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_order_seats_active_table_seat
   ON order_seats(table_id, seat_number) WHERE is_reserved=1;
 CREATE INDEX IF NOT EXISTS idx_order_seats_order ON order_seats(order_id);`)
 addColumnIfMissing('menu_items', 'promotion_label', "TEXT NOT NULL DEFAULT ''")
+db.exec(`CREATE TABLE IF NOT EXISTS restaurant_menu_categories (
+  id TEXT PRIMARY KEY,
+  restaurant_id TEXT NOT NULL,
+  name TEXT NOT NULL COLLATE NOCASE,
+  created_at TEXT NOT NULL,
+  UNIQUE (restaurant_id,name),
+  FOREIGN KEY (restaurant_id) REFERENCES restaurants(id) ON DELETE CASCADE
+);
+INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
+  SELECT lower(hex(randomblob(16))),restaurant_id,category,CURRENT_TIMESTAMP FROM menu_items GROUP BY restaurant_id,category;
+CREATE TABLE IF NOT EXISTS tutorial_articles (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  video_url TEXT NOT NULL,
+  is_published INTEGER NOT NULL DEFAULT 1,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);`)
 const staffTableSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='restaurant_staff'").get()?.sql || ''
 if (!staffTableSchema.includes("'waiter'")) {
   db.transaction(() => {

@@ -146,6 +146,14 @@ const css = `
 .fw-plan-name { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .fw-plan-name span { padding: 3px 10px; border-radius: 99px; background: var(--gold); color: #1d1404; font-size: .62rem; font-weight: 800; letter-spacing: .12em; }
 .fw-price { font-family: var(--serif); font-size: 2.5rem; line-height: 1.15; }
+.fw-price-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.fw-price-option { min-width: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(18,57,43,.035); }
+.fw-price-option strong { display: block; font-family: var(--serif); font-size: clamp(1.05rem,2vw,1.45rem); overflow-wrap: anywhere; }
+.fw-price-option span { display: block; margin-top: 2px; font-size: .72rem; color: var(--muted); }
+.fw-plan.is-selected .fw-price-option { border-color: rgba(255,255,255,.2); background: rgba(255,255,255,.08); }
+.fw-plan.is-selected .fw-price-option span { color: rgba(255,255,255,.7); }
+.fw-plan-description { min-height: 3.2em; color: var(--muted); font-size: .82rem; }
+.fw-plan.is-selected .fw-plan-description { color: rgba(255,255,255,.72); }
 .fw-price small { font-family: ui-sans-serif, system-ui, sans-serif; font-size: .8rem; opacity: .7; }
 .fw .fw-plan ul { display: grid; gap: 11px; list-style: none; flex: 1; align-content: start; font-size: .9rem; }
 .fw-plan li { display: flex; align-items: center; gap: 10px; }
@@ -155,6 +163,15 @@ const css = `
 .fw-skeleton { min-height: 290px; animation: fw-pulse 1.2s ease-in-out infinite alternate; }
 @keyframes fw-pulse { to { opacity: .45; } }
 .fw .fw-error { margin-top: 20px; text-align: center; color: #a12d22; }
+.fw-compare { margin-top: 48px; }
+.fw-compare h3 { margin-bottom: 14px; font-family: var(--serif); font-size: 1.5rem; }
+.fw-compare-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 18px; background: #fff; -webkit-overflow-scrolling: touch; }
+.fw-compare table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; font-size: .84rem; }
+.fw-compare th,.fw-compare td { padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.fw-compare thead th { background: var(--green); color: #fff; }
+.fw-compare tbody th { color: var(--muted); font-weight: 650; }
+.fw-compare tbody tr:last-child th,.fw-compare tbody tr:last-child td { border-bottom: 0; }
+.fw-compare td { text-align: center; font-weight: 700; }
 /* Closing */
 .fw-cta-wrap { padding: 96px 0; }
 .fw-cta { display: flex; justify-content: space-between; align-items: center; gap: 36px; padding: 60px; border-radius: 30px; color: #fff; background: radial-gradient(ellipse at 90% 0, rgba(228, 189, 117, .28), transparent 55%), var(--green); }
@@ -238,7 +255,7 @@ const audiences = [
 const bars = [31, 47, 39, 67, 55, 79, 62, 92, 72, 83, 61, 100]
 
 const Brand = () => (
-  <a className="fw-brand" href="/" aria-label="Foodwell home"><BrandLogo /><span>Foodwell</span></a>
+  <a className="fw-brand" href="/" aria-label="FoodWell home"><BrandLogo /><span>FoodWell</span></a>
 )
 
 const Nav = memo(function Nav({ language, onChangeLanguage }) {
@@ -261,26 +278,26 @@ const Nav = memo(function Nav({ language, onChangeLanguage }) {
   )
 })
 
-const Hero = memo(function Hero() {
+const Hero = memo(function Hero({ language }) {
   return (
     <section className="fw-hero">
       <div className="fw-wrap fw-hero-grid">
         <div>
           <span className="fw-kicker">RESTAURANT OPERATIONS, MADE CLEAR</span>
-          <h1>Everything your restaurant needs to <em>serve better.</em></h1>
-          <p className="fw-lead">Foodwell brings your counter, online store, branches, tables, staff and sales reports into one dependable workspace.</p>
+          <h1>{language === 'bn' ? 'রেস্টুরেন্ট পরিচালনার সবকিছু—আরও ভালো সেবার জন্য।' : <>Everything your restaurant needs to <em>serve better.</em></>}</h1>
+          <p className="fw-lead">FoodWell brings your counter, online store, branches, tables, staff and sales reports into one dependable workspace.</p>
           <div className="fw-hero-actions">
             <a className="fw-btn fw-btn-gold" href="/signup">Start with the Free plan <ArrowRight size={17} /></a>
-            <a className="fw-btn fw-btn-ghost" href="#solutions">See what Foodwell does <ArrowDown size={16} /></a>
+            <a className="fw-btn fw-btn-ghost" href="#solutions">See what FoodWell does <ArrowDown size={16} /></a>
           </div>
           <div className="fw-proof"><ShieldCheck size={17} /><span>No trial countdown</span><i /><span>Start free, upgrade when you grow</span></div>
         </div>
 
-        <div className="fw-art" role="img" aria-label="Illustration of the Foodwell restaurant dashboard">
+        <div className="fw-art" role="img" aria-label="Illustration of the FoodWell restaurant dashboard">
           <div className="fw-window">
             <div className="fw-window-top">
               <span className="fw-window-logo"><BrandLogo /></span>
-              <span><b>Foodwell</b><small>Restaurant workspace</small></span>
+              <span><b>FoodWell</b><small>Restaurant workspace</small></span>
               <span className="fw-live"><i /> Live</span>
             </div>
             <div className="fw-window-body">
@@ -329,7 +346,7 @@ const Story = memo(function Story() {
           <div className="fw-heading">
             <span className="fw-kicker">ONE CONNECTED WORKFLOW</span>
             <h2>From the menu to the numbers, everything has a place.</h2>
-            <p>Foodwell is built to make daily restaurant work simpler—not add another disconnected tool.</p>
+            <p>FoodWell is built to make daily restaurant work simpler—not add another disconnected tool.</p>
           </div>
           <div className="fw-grid fw-grid-4">
             {benefits.map(({ icon: Icon, title, copy }, index) => (
@@ -404,8 +421,13 @@ function Plans({ plans, loading, error, selectedPlanId }) {
             return (
               <article className={`fw-plan${plan.id === selectedPlanId ? ' is-selected' : ''}`} key={plan.id}>
                 <div className="fw-plan-name"><strong>{plan.name}</strong>{plan.id === 'free' && <span>STARTER</span>}</div>
-                <div className="fw-price">{price ? money(price) : 'Free'}<small>{price ? ' / month' : ' to get started'}</small></div>
-                {price > 0 && <div className="fw-price" style={{ fontSize: '1.15rem' }}>{money(price * 10)}<small> / year</small></div>}
+                <div className="fw-price-pair">
+                  <div className="fw-price-option"><strong>{price ? money(price) : 'Free'}</strong><span>{price ? 'per month' : 'to get started'}</span></div>
+                  {price > 0
+                    ? <div className="fw-price-option"><strong>{money(price * 10)}</strong><span>per year · 2 months free</span></div>
+                    : <div className="fw-price-option"><strong>৳0</strong><span>no subscription fee</span></div>}
+                </div>
+                <p className="fw-plan-description">{plan.description || 'Restaurant tools for your team and customers.'}</p>
                 <ul>
                   <li><Check size={15} />{plan.daily_order_limit ? `${count(plan.daily_order_limit)} orders / day` : 'Unlimited daily orders'}</li>
                   <li><Check size={15} />{plan.max_products ? `${count(plan.max_products)} menu items` : 'Unlimited menu items'}</li>
@@ -421,6 +443,29 @@ function Plans({ plans, loading, error, selectedPlanId }) {
               </article>
             )
           })}
+        </div>
+        <div className="fw-compare">
+          <h3>Compare plans and features</h3>
+          <div className="fw-compare-scroll">
+            <table>
+              <thead><tr><th scope="col">Feature</th>{plans.map((plan) => <th scope="col" key={plan.id}>{plan.name}</th>)}</tr></thead>
+              <tbody>
+                {[
+                  ['Monthly price', (plan) => Number(plan.monthly_price) ? `${money(plan.monthly_price)} / month` : 'Free'],
+                  ['Yearly price · 2 months free', (plan) => Number(plan.monthly_price) ? `${money(Number(plan.monthly_price) * 10)} / year` : 'Free'],
+                  ['Orders per day', (plan) => plan.daily_order_limit ? count(plan.daily_order_limit) : 'Unlimited'],
+                  ['Menu items', (plan) => plan.max_products ? count(plan.max_products) : 'Unlimited'],
+                  ['Branches', (plan) => plan.max_branches ? count(plan.max_branches) : 'Unlimited'],
+                  ['Active team members', (plan) => plan.max_staff ? count(plan.max_staff) : 'Unlimited'],
+                  ['Online store & online orders', () => 'Included'],
+                  ['Point of sale & order management', () => 'Included'],
+                  ['QR ordering & table service', () => 'Included'],
+                  ['Customer and food ratings', () => 'Included'],
+                  ['Reports and sales overview', () => 'Included'],
+                ].map(([label, value]) => <tr key={label}><th scope="row">{label}</th>{plans.map((plan) => <td key={plan.id}>{value(plan)}</td>)}</tr>)}
+              </tbody>
+            </table>
+          </div>
         </div>
         {error && <p className="fw-error" role="status">{error}</p>}
       </div>
@@ -444,7 +489,7 @@ const Closing = memo(function Closing() {
       <footer className="fw-wrap fw-footer">
         <Brand />
         <span>Restaurant operations, connected.</span>
-        <div><a href="/login">Owner sign in</a><a href="/staff">Staff sign in</a></div>
+        <div><a href="/login">Owner sign in</a><a href="/staff">Staff sign in</a><a href="/contact">Contact Us</a><a href="/faq">FAQ</a><a href="/tutorial">Tutorial / Help</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refund">Refund Policy</a></div>
       </footer>
     </>
   )
@@ -474,7 +519,7 @@ export default function LandingPage({ request, language, onChangeLanguage }) {
     <main className="fw">
       <style>{css}</style>
       <Nav language={language} onChangeLanguage={onChangeLanguage} />
-      <Hero />
+      <Hero language={language} />
       <Story />
       <Calculator plans={plans} loading={loading} selectedPlanId={selectedPlanId} onSelect={setSelectedPlanId} />
       <Plans plans={plans} loading={loading} error={planError} selectedPlanId={selectedPlanId} />

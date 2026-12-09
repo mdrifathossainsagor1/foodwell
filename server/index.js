@@ -152,6 +152,21 @@ function cleanText(value, field, maxLength, { required = false } = {}) {
   return clean
 }
 
+function normalizeYoutubeUrl(value) {
+  const rawUrl = cleanText(value, 'YouTube URL', 500, { required: true })
+  let url
+  try { url = new URL(rawUrl) } catch { throw httpError(400, 'Enter a valid YouTube video URL.') }
+  if (!['https:', 'http:'].includes(url.protocol)
+    || !['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be'].includes(url.hostname.toLowerCase())) {
+    throw httpError(400, 'Tutorial videos must use a YouTube URL.')
+  }
+  const id = url.hostname.toLowerCase().endsWith('youtu.be')
+    ? url.pathname.split('/').filter(Boolean)[0]
+    : url.searchParams.get('v') || url.pathname.match(/^\/(?:embed|shorts|live)\/([^/]+)/)?.[1]
+  if (!id || !/^[\w-]{11}$/.test(id)) throw httpError(400, 'Enter a valid YouTube video link.')
+  return `https://www.youtube.com/watch?v=${id}`
+}
+
 function cleanPlanLimit(value, field) {
   const isIntegerInput = typeof value === 'number'
     || (typeof value === 'string' && /^\d+$/.test(value))
@@ -1042,25 +1057,81 @@ app.get('/api/public/plans', (_req, res) => {
     FROM plans WHERE is_active=1 ORDER BY monthly_price,name`).all()
   res.json({ plans })
 })
+app.get('/api/public/tutorials', (_req, res) => {
+  const tutorials = db.prepare(`SELECT id,title,description,video_url,sort_order
+    FROM tutorial_articles WHERE is_published=1 ORDER BY sort_order,title`).all()
+  res.json({ tutorials })
+})
+app.get('/api/public/areas', (req, res) => {
+  const division = cleanText(req.query.division || '', 'Division', 80)
+  const district = cleanText(req.query.district || '', 'District', 80)
+  if (!division || !district) return res.json({ areas: [] })
+  const areas = db.prepare(`SELECT DISTINCT area FROM restaurants
+    WHERE is_active=1 AND subscription_status='active' AND division=? COLLATE NOCASE
+      AND district=? COLLATE NOCASE AND area<>'' ORDER BY area LIMIT 200`).all(division, district)
+    .map(({ area }) => area)
+  res.json({ areas })
+})
 
 app.get('/api/public/stores', (req, res) => {
   const division = cleanText(req.query.division || '', 'Division', 80)
   const district = cleanText(req.query.district || '', 'District', 80)
   const area = cleanText(req.query.area || '', 'Area', 120)
+  const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 60)
+  const offset = Math.max(Number(req.query.offset) || 0, 0)
+  if (!Number.isInteger(limit) || !Number.isInteger(offset)) throw httpError(400, 'Store page is invalid.')
   let sql = `SELECT r.id,r.name,r.slug,r.phone,r.address,r.description,r.logo_path,r.division,r.district,r.area,r.detail_location,
     r.fulfillment_mode,r.preparation_time_minutes,
-    COALESCE((SELECT ROUND(AVG(rating),1) FROM (
-      SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=r.id
-      UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=r.id
-    )),0) AS average_rating,
+    COALESCE((SELECT ROUND(AVG(service_rating),1) FROM store_reviews WHERE restaurant_id=r.id),0) AS average_rating,
     (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=r.id) AS review_count
     FROM restaurants r WHERE r.is_active=1 AND r.subscription_status='active'`
   const params = []
   if (division) { sql += ' AND LOWER(r.division)=LOWER(?)'; params.push(division) }
   if (district) { sql += ' AND LOWER(r.district)=LOWER(?)'; params.push(district) }
-  if (area) { sql += ' AND LOWER(r.area)=LOWER(?)'; params.push(area) }
-  sql += ' ORDER BY average_rating DESC,r.name ASC'
-  res.json({ stores: db.prepare(sql).all(...params) })
+  if (area) { sql += ' AND LOWER(r.area) LIKE LOWER(?)'; params.push(`%${area}%`) }
+  sql += ' ORDER BY average_rating DESC,r.name ASC LIMIT ? OFFSET ?'
+  params.push(limit, offset)
+  const stores = db.prepare(sql).all(...params)
+  if (!stores.length) return res.json({ stores, hasMore: false })
+  const ids = stores.map((store) => store.id)
+  const marks = ids.map(() => '?').join(',')
+  const foodRatings = db.prepare(`SELECT restaurant_id,product_name,ROUND(AVG(rating),1) AS average_rating,COUNT(*) AS rating_count
+    FROM product_reviews WHERE restaurant_id IN (${marks})
+    GROUP BY restaurant_id,product_id,product_name ORDER BY average_rating DESC,product_name`).all(...ids)
+  const recentReviews = db.prepare(`SELECT id,restaurant_id,service_rating,note,created_at FROM (
+    SELECT sr.*,ROW_NUMBER() OVER (PARTITION BY restaurant_id ORDER BY created_at DESC) AS review_rank
+    FROM store_reviews sr WHERE restaurant_id IN (${marks})
+  ) WHERE review_rank<=3`).all(...ids)
+  const reviewIds = recentReviews.map((review) => review.id)
+  const foodByReview = new Map()
+  if (reviewIds.length) {
+    const reviewMarks = reviewIds.map(() => '?').join(',')
+    for (const food of db.prepare(`SELECT review_id,product_name,rating FROM product_reviews WHERE review_id IN (${reviewMarks})`).all(...reviewIds)) {
+      const current = foodByReview.get(food.review_id) || []
+      current.push({ name: food.product_name, rating: food.rating })
+      foodByReview.set(food.review_id, current)
+    }
+  }
+  const ratingsByStore = new Map()
+  for (const rating of foodRatings) {
+    const current = ratingsByStore.get(rating.restaurant_id) || []
+    current.push(rating)
+    ratingsByStore.set(rating.restaurant_id, current)
+  }
+  const reviewsByStore = new Map()
+  for (const review of recentReviews) {
+    const current = reviewsByStore.get(review.restaurant_id) || []
+    current.push({ ...review, foods: foodByReview.get(review.id) || [] })
+    reviewsByStore.set(review.restaurant_id, current)
+  }
+  res.json({
+    stores: stores.map((store) => ({
+      ...store,
+      food_ratings: ratingsByStore.get(store.id) || [],
+      recent_reviews: reviewsByStore.get(store.id) || [],
+    })),
+    hasMore: stores.length === limit,
+  })
 })
 
 app.get('/api/auth/csrf', (req, res) => {
@@ -1112,7 +1183,6 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   const email = cleanText(req.body.email, 'Email', 254, { required: true }).toLowerCase()
   const password = req.body.password
   const phone = cleanText(req.body.phone || '', 'Phone number', 40)
-  const address = cleanText(req.body.address || '', 'Address', 500)
   const division = cleanText(req.body.division || '', 'Division', 80)
   const district = cleanText(req.body.district || '', 'District', 80)
   const area = cleanText(req.body.area || '', 'Area', 120)
@@ -1122,6 +1192,8 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   const termsAccepted = req.body.termsAccepted === true || req.body.termsAccepted === 'true'
   const selectedPlanId = cleanText(req.body.planId || 'free', 'Subscription plan', 80)
   const selectedPlan = db.prepare('SELECT id,monthly_price,is_active FROM plans WHERE id=?').get(selectedPlanId)
+  const billingCycle = cleanText(req.body.billingCycle || 'monthly', 'Billing cycle', 20)
+  if (!['monthly', 'yearly'].includes(billingCycle)) throw httpError(400, 'Choose a monthly or yearly billing cycle.')
   const referralCode = cleanText(req.body.referralCode || '', 'Referral code', 32).toUpperCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw httpError(400, 'Enter a valid email address.')
   if (!termsAccepted) throw httpError(400, 'Accept the Terms and Conditions to create a store.')
@@ -1153,7 +1225,7 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
         (id, owner_user_id, name, slug, phone, address, division, district, area, detail_location, latitude, longitude,
          plan_id, is_active, subscription_status, subscription_started_at, subscription_expires_at, created_at, subscription_requested_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
-    `).run(restaurantId, userId, restaurantName, slug, phone, address, division, district, area, detailLocation,
+    `).run(restaurantId, userId, restaurantName, slug, phone, detailLocation || address, division, district, area, detailLocation,
       Number.isFinite(latitude) ? latitude : null, Number.isFinite(longitude) ? longitude : null,
       selectedPlanId, selectedPlan.monthly_price === 0 ? 1 : 0,
       selectedPlan.monthly_price === 0 ? 'active' : 'pending',
@@ -1176,7 +1248,13 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   }
   const user = { id: userId, email, full_name: fullName, role: 'owner', restaurant_id: restaurantId }
   const csrfToken = await establishSession(req, user)
-  res.status(201).json({ user: publicUser(user), csrfToken })
+  res.status(201).json({
+    user: publicUser(user),
+    csrfToken,
+    requiresPayment: selectedPlan.monthly_price > 0,
+    selectedPlanId,
+    billingMonths: billingCycle === 'yearly' ? 12 : 1,
+  })
 })
 
 app.post('/api/auth/login', authLimiter, async (req, res) => {
@@ -1507,7 +1585,18 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   const slug = createSlug(slugInput)
   if (!slug || slug !== slugInput) throw httpError(400, 'Store address can use only lowercase letters, numbers, and hyphens.')
   const phone = cleanText(req.body.phone || '', 'Phone number', 40)
-  const address = cleanText(req.body.address || '', 'Address', 500)
+  const division = cleanText(req.body.division ?? current.division ?? '', 'Division', 80)
+  const district = cleanText(req.body.district ?? current.district ?? '', 'District', 80)
+  const area = cleanText(req.body.area ?? current.area ?? '', 'Area', 120)
+  const detailLocation = cleanText(req.body.detailLocation ?? current.detail_location ?? req.body.address ?? '', 'Detailed location', 500)
+  const latitudeValue = req.body.latitude === undefined ? current.latitude : req.body.latitude === '' ? null : Number(req.body.latitude)
+  const longitudeValue = req.body.longitude === undefined ? current.longitude : req.body.longitude === '' ? null : Number(req.body.longitude)
+  if (!division || !district || !area) throw httpError(400, 'Select division, district, and area.')
+  if ((latitudeValue !== null && latitudeValue !== undefined && (!Number.isFinite(latitudeValue) || latitudeValue < -90 || latitudeValue > 90))
+    || (longitudeValue !== null && longitudeValue !== undefined && (!Number.isFinite(longitudeValue) || longitudeValue < -180 || longitudeValue > 180))) {
+    throw httpError(400, 'Store coordinates are invalid.')
+  }
+  const address = detailLocation
   const description = cleanText(req.body.description || '', 'Store description', 700)
   const promotionText = cleanText(req.body.promotionText || '', 'Store promotion', 300)
   const preparationTimeMinutes = req.body.preparationTimeMinutes === undefined
@@ -1542,11 +1631,13 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   const logoPath = logoFile ? await storeImage(logoFile) : current.logo_path
   const paymentQrPath = paymentQrFile ? await storeImage(paymentQrFile) : current.payment_qr_path
   db.prepare(`
-    UPDATE restaurants SET name = ?, slug = ?, phone = ?, address = ?, description = ?, promotion_text = ?, logo_path = ?,
+    UPDATE restaurants SET name = ?, slug = ?, phone = ?, address = ?, division = ?, district = ?, area = ?, detail_location = ?,
+      latitude = ?, longitude = ?, description = ?, promotion_text = ?, logo_path = ?,
       fulfillment_mode = ?, preparation_time_minutes = ?, max_seats_per_order = ?, prepayment_required = ?, payment_instructions = ?, payment_qr_path = ?
     WHERE id = ?
   `).run(
-    name, slug, phone, address, description, promotionText, logoPath, fulfillmentMode,
+    name, slug, phone, address, division, district, area, detailLocation, latitudeValue, longitudeValue,
+    description, promotionText, logoPath, fulfillmentMode,
     preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired, paymentInstructions, paymentQrPath, req.restaurantId,
   )
   if (logoFile && current.logo_path) deleteImage(current.logo_path)
@@ -1665,7 +1756,20 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
 app.get('/api/owner/menu', authenticate, requireOwner, (req, res) => {
   const menu = db.prepare('SELECT * FROM menu_items WHERE restaurant_id = ? ORDER BY category, name')
     .all(req.restaurantId)
-  res.json({ menu })
+  const categories = db.prepare(`SELECT name FROM restaurant_menu_categories WHERE restaurant_id=?
+    UNION SELECT DISTINCT category AS name FROM menu_items WHERE restaurant_id=?
+    ORDER BY name COLLATE NOCASE`).all(req.restaurantId, req.restaurantId).map((item) => item.name)
+  res.json({ menu, categories })
+})
+
+app.post('/api/owner/menu/categories', authenticate, requireOwner, (req, res) => {
+  const name = cleanText(req.body.name, 'Category', 50, { required: true })
+  db.prepare(`INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
+    VALUES (?,?,?,?)`).run(crypto.randomUUID(), req.restaurantId, name, new Date().toISOString())
+  const categories = db.prepare(`SELECT name FROM restaurant_menu_categories WHERE restaurant_id=?
+    UNION SELECT DISTINCT category AS name FROM menu_items WHERE restaurant_id=?
+    ORDER BY name COLLATE NOCASE`).all(req.restaurantId, req.restaurantId).map((item) => item.name)
+  res.status(201).json({ categories })
 })
 
 app.post('/api/owner/menu', authenticate, requireOwner, upload.single('image'), async (req, res) => {
@@ -1686,6 +1790,8 @@ app.post('/api/owner/menu', authenticate, requireOwner, upload.single('image'), 
     if (maxProducts > 0 && currentProductCount >= maxProducts) {
       throw httpError(403, `Your subscription plan allows up to ${maxProducts} menu products. Contact the platform administrator to change your plan.`)
     }
+    db.prepare(`INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
+      VALUES (?,?,?,?)`).run(crypto.randomUUID(), req.restaurantId, category, new Date().toISOString())
     db.prepare(`
       INSERT INTO menu_items (id, restaurant_id, name, category, description, price, image_path, promotion_label, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1716,6 +1822,8 @@ app.patch('/api/owner/menu/:id', authenticate, requireOwner, upload.single('imag
     UPDATE menu_items SET name = ?, category = ?, description = ?, price = ?, image_path = ?, promotion_label = ?, is_available = ?
     WHERE id = ? AND restaurant_id = ?
   `).run(name, category, description, price, imagePath, promotionLabel, isAvailable, req.params.id, req.restaurantId)
+  db.prepare(`INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
+    VALUES (?,?,?,?)`).run(crypto.randomUUID(), req.restaurantId, category, new Date().toISOString())
   if (req.file && current.image_path) deleteImage(current.image_path)
   res.json({ item: db.prepare('SELECT * FROM menu_items WHERE id = ? AND restaurant_id = ?').get(req.params.id, req.restaurantId) })
 })
@@ -1877,6 +1985,10 @@ app.get('/api/store/:slug', (req, res) => {
     slug: restaurant.slug,
     phone: restaurant.phone,
     address: restaurant.address,
+    division: restaurant.division,
+    district: restaurant.district,
+    area: restaurant.area,
+    detail_location: restaurant.detail_location,
     description: restaurant.description,
     logo_path: restaurant.logo_path,
     promotion_text: restaurant.promotion_text,
@@ -2500,6 +2612,43 @@ app.delete('/api/admin/restaurants/:id', authenticate, requirePlatformAdmin, asy
     console.error(`Restaurant ${restaurant.id} was deleted, but media cleanup failed:`, error)
     throw httpError(500, 'Restaurant data was deleted, but uploaded files could not all be removed.')
   }
+  res.json({ deleted: true })
+})
+
+app.get('/api/admin/tutorials', authenticate, requirePlatformAdmin, (_req, res) => {
+  res.json({ tutorials: db.prepare('SELECT * FROM tutorial_articles ORDER BY sort_order,title').all() })
+})
+
+app.post('/api/admin/tutorials', authenticate, requirePlatformAdmin, (req, res) => {
+  const title = cleanText(req.body.title, 'Tutorial title', 120, { required: true })
+  const description = cleanText(req.body.description || '', 'Tutorial description', 1000)
+  const videoUrl = normalizeYoutubeUrl(req.body.videoUrl)
+  const sortOrder = cleanPlanLimit(req.body.sortOrder ?? 0, 'Sort order')
+  const isPublished = req.body.isPublished === false || req.body.isPublished === 'false' ? 0 : 1
+  const now = new Date().toISOString()
+  const id = crypto.randomUUID()
+  db.prepare(`INSERT INTO tutorial_articles (id,title,description,video_url,is_published,sort_order,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?)`).run(id, title, description, videoUrl, isPublished, sortOrder, now, now)
+  res.status(201).json({ tutorial: db.prepare('SELECT * FROM tutorial_articles WHERE id=?').get(id) })
+})
+
+app.patch('/api/admin/tutorials/:id', authenticate, requirePlatformAdmin, (req, res) => {
+  const existing = db.prepare('SELECT * FROM tutorial_articles WHERE id=?').get(req.params.id)
+  if (!existing) throw httpError(404, 'Tutorial not found.')
+  const title = req.body.title === undefined ? existing.title : cleanText(req.body.title, 'Tutorial title', 120, { required: true })
+  const description = req.body.description === undefined ? existing.description : cleanText(req.body.description, 'Tutorial description', 1000)
+  const videoUrl = req.body.videoUrl === undefined ? existing.video_url : normalizeYoutubeUrl(req.body.videoUrl)
+  const sortOrder = req.body.sortOrder === undefined ? existing.sort_order : cleanPlanLimit(req.body.sortOrder, 'Sort order')
+  const isPublished = req.body.isPublished === undefined ? existing.is_published
+    : req.body.isPublished === false || req.body.isPublished === 'false' ? 0 : 1
+  db.prepare(`UPDATE tutorial_articles SET title=?,description=?,video_url=?,is_published=?,sort_order=?,updated_at=? WHERE id=?`)
+    .run(title, description, videoUrl, isPublished, sortOrder, new Date().toISOString(), existing.id)
+  res.json({ tutorial: db.prepare('SELECT * FROM tutorial_articles WHERE id=?').get(existing.id) })
+})
+
+app.delete('/api/admin/tutorials/:id', authenticate, requirePlatformAdmin, (req, res) => {
+  const result = db.prepare('DELETE FROM tutorial_articles WHERE id=?').run(req.params.id)
+  if (!result.changes) throw httpError(404, 'Tutorial not found.')
   res.json({ deleted: true })
 })
 

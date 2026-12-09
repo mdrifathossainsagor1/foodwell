@@ -217,7 +217,7 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
     return (
       <main className="staff-login-page">
         <form className="staff-login-card" onSubmit={login}>
-          <div className="staff-login-topbar"><a className="staff-brand" href="/"><BrandLogo /><span>Foodwell<small>STAFF PORTAL</small></span></a><LanguageControl language={language} onChange={onChangeLanguage} compact /></div>
+          <div className="staff-login-topbar"><a className="staff-brand" href="/"><BrandLogo /><span>FoodWell<small>STAFF PORTAL</small></span></a><LanguageControl language={language} onChange={onChangeLanguage} compact /></div>
           <h1>Sign in to your shift</h1>
           <p>Use your restaurant address, registered phone number and private staff PIN.</p>
           <label>Restaurant address<input name="store" required maxLength="50" placeholder="your-restaurant" autoComplete="organization" /></label>
@@ -234,7 +234,7 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
   return (
     <main className="staff-workspace">
       <header className="staff-header">
-        <a className="staff-brand" href="/"><BrandLogo /><span>Foodwell<small>STAFF PORTAL</small></span></a>
+        <a className="staff-brand" href="/"><BrandLogo /><span>FoodWell<small>STAFF PORTAL</small></span></a>
         <LanguageControl language={language} onChange={onChangeLanguage} compact />
         <div><strong>{staff.name}</strong><span>{roleLabels[staff.role] || staff.role}</span><small>{staff.phone}</small></div>
         <button className="secondary-button" disabled={busy} onClick={logout}><LogOut size={15} /> Sign out</button>

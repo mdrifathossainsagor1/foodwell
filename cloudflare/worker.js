@@ -31,6 +31,21 @@ function cleanText(value, field, maxLength, { required = false } = {}) {
   return clean
 }
 
+function normalizeYoutubeUrl(value) {
+  const rawUrl = cleanText(value, 'YouTube URL', 500, { required: true })
+  let url
+  try { url = new URL(rawUrl) } catch { fail(400, 'Enter a valid YouTube video URL.') }
+  if (!['https:', 'http:'].includes(url.protocol)
+    || !['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be'].includes(url.hostname.toLowerCase())) {
+    fail(400, 'Tutorial videos must use a YouTube URL.')
+  }
+  const id = url.hostname.toLowerCase().endsWith('youtu.be')
+    ? url.pathname.split('/').filter(Boolean)[0]
+    : url.searchParams.get('v') || url.pathname.match(/^\/(?:embed|shorts|live)\/([^/]+)/)?.[1]
+  if (!id || !/^[\w-]{11}$/.test(id)) fail(400, 'Enter a valid YouTube video link.')
+  return `https://www.youtube.com/watch?v=${id}`
+}
+
 function cleanLimit(value, field, maximum = 10000000) {
   const validInput = typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))
   const number = Number(value)
@@ -939,24 +954,79 @@ async function handleApi(request, env, ctx) {
     return json({ plans: await dbAll(env, `SELECT id,name,description,monthly_price,max_products,daily_order_limit,max_branches,max_staff
       FROM plans WHERE is_active=1 ORDER BY monthly_price,name`) })
   }
+  if (path === '/api/public/tutorials' && method === 'GET') {
+    return json({ tutorials: await dbAll(env, `SELECT id,title,description,video_url,sort_order
+      FROM tutorial_articles WHERE is_published=1 ORDER BY sort_order,title`) })
+  }
+  if (path === '/api/public/areas' && method === 'GET') {
+    const division = cleanText(url.searchParams.get('division') || '', 'Division', 80)
+    const district = cleanText(url.searchParams.get('district') || '', 'District', 80)
+    if (!division || !district) return json({ areas: [] })
+    const areas = await dbAll(env, `SELECT DISTINCT area FROM restaurants
+      WHERE is_active=1 AND subscription_status='active' AND LOWER(division)=LOWER(?)
+        AND LOWER(district)=LOWER(?) AND area<>'' ORDER BY area LIMIT 200`, division, district)
+    return json({ areas: areas.map(({ area }) => area) })
+  }
   if (path === '/api/public/stores' && method === 'GET') {
     const division = cleanText(url.searchParams.get('division') || '', 'Division', 80)
     const district = cleanText(url.searchParams.get('district') || '', 'District', 80)
     const area = cleanText(url.searchParams.get('area') || '', 'Area', 120)
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 24, 1), 60)
+    const offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0)
+    if (!Number.isInteger(limit) || !Number.isInteger(offset)) fail(400, 'Store page is invalid.')
     let sql = `SELECT r.id,r.name,r.slug,r.phone,r.address,r.description,r.logo_path,r.division,r.district,r.area,r.detail_location,
       r.fulfillment_mode,r.preparation_time_minutes,
-      COALESCE((SELECT ROUND(AVG(rating),1) FROM (
-        SELECT service_rating AS rating FROM store_reviews WHERE restaurant_id=r.id
-        UNION ALL SELECT rating FROM product_reviews WHERE restaurant_id=r.id
-      )),0) AS average_rating,
+      COALESCE((SELECT ROUND(AVG(service_rating),1) FROM store_reviews WHERE restaurant_id=r.id),0) AS average_rating,
       (SELECT COUNT(*) FROM store_reviews WHERE restaurant_id=r.id) AS review_count
       FROM restaurants r WHERE r.is_active=1 AND r.subscription_status='active'`
     const params = []
     if (division) { sql += ' AND LOWER(r.division)=LOWER(?)'; params.push(division) }
     if (district) { sql += ' AND LOWER(r.district)=LOWER(?)'; params.push(district) }
-    if (area) { sql += ' AND LOWER(r.area)=LOWER(?)'; params.push(area) }
-    sql += ' ORDER BY average_rating DESC,r.name ASC'
-    return json({ stores: await dbAll(env, sql, ...params) })
+    if (area) { sql += ' AND LOWER(r.area) LIKE LOWER(?)'; params.push(`%${area}%`) }
+    sql += ' ORDER BY average_rating DESC,r.name ASC LIMIT ? OFFSET ?'
+    params.push(limit, offset)
+    const stores = await dbAll(env, sql, ...params)
+    if (!stores.length) return json({ stores, hasMore: false })
+    const ids = stores.map((store) => store.id)
+    const marks = ids.map(() => '?').join(',')
+    const foodRatings = await dbAll(env, `SELECT restaurant_id,product_name,ROUND(AVG(rating),1) AS average_rating,COUNT(*) AS rating_count
+      FROM product_reviews WHERE restaurant_id IN (${marks})
+      GROUP BY restaurant_id,product_id,product_name ORDER BY average_rating DESC,product_name`, ...ids)
+    const recentReviews = await dbAll(env, `SELECT id,restaurant_id,service_rating,note,created_at FROM (
+      SELECT sr.*,ROW_NUMBER() OVER (PARTITION BY restaurant_id ORDER BY created_at DESC) AS review_rank
+      FROM store_reviews sr WHERE restaurant_id IN (${marks})
+    ) WHERE review_rank<=3`, ...ids)
+    const reviewIds = recentReviews.map((review) => review.id)
+    const foodByReview = new Map()
+    if (reviewIds.length) {
+      const reviewMarks = reviewIds.map(() => '?').join(',')
+      for (const food of await dbAll(env, `SELECT review_id,product_name,rating FROM product_reviews
+        WHERE review_id IN (${reviewMarks})`, ...reviewIds)) {
+        const current = foodByReview.get(food.review_id) || []
+        current.push({ name: food.product_name, rating: food.rating })
+        foodByReview.set(food.review_id, current)
+      }
+    }
+    const ratingsByStore = new Map()
+    for (const rating of foodRatings) {
+      const current = ratingsByStore.get(rating.restaurant_id) || []
+      current.push(rating)
+      ratingsByStore.set(rating.restaurant_id, current)
+    }
+    const reviewsByStore = new Map()
+    for (const review of recentReviews) {
+      const current = reviewsByStore.get(review.restaurant_id) || []
+      current.push({ ...review, foods: foodByReview.get(review.id) || [] })
+      reviewsByStore.set(review.restaurant_id, current)
+    }
+    return json({
+      stores: stores.map((store) => ({
+        ...store,
+        food_ratings: ratingsByStore.get(store.id) || [],
+        recent_reviews: reviewsByStore.get(store.id) || [],
+      })),
+      hasMore: stores.length === limit,
+    })
   }
   if (path === '/api/auth/csrf' && method === 'GET') {
     if (!ctx.session.csrfToken) {
@@ -987,8 +1057,6 @@ async function handleApi(request, env, ctx) {
     const fullName = cleanText(input.fullName, 'Full name', 100, { required: true })
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.')
-    if (!division || !district || !area) fail(400, 'Select division, district, and area.')
-    if (!selectedPlan || !selectedPlan.is_active) fail(400, 'That subscription plan is unavailable.')
     const passwordLength = Number(input.passwordLength)
     if (!Number.isInteger(passwordLength) || passwordLength < 16 || passwordLength > 128) fail(400, 'Administrator password must be between 16 and 128 characters.')
     const passwordSalt = validateCredentialSalt(input.passwordSalt)
@@ -1021,6 +1089,8 @@ async function handleApi(request, env, ctx) {
     const termsAccepted = input.termsAccepted === true || input.termsAccepted === 'true'
     const selectedPlanId = cleanText(input.planId || 'free', 'Subscription plan', 80)
     const selectedPlan = await dbFirst(env, 'SELECT id,monthly_price,is_active FROM plans WHERE id=?', selectedPlanId)
+    const billingCycle = cleanText(input.billingCycle || 'monthly', 'Billing cycle', 20)
+    if (!['monthly', 'yearly'].includes(billingCycle)) fail(400, 'Choose a monthly or yearly billing cycle.')
     const referralCode = cleanText(input.referralCode || '', 'Referral code', 32).toUpperCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email address.')
     if (!termsAccepted) fail(400, 'Accept the Terms and Conditions to create a store.')
@@ -1048,7 +1118,7 @@ async function handleApi(request, env, ctx) {
           (id,owner_user_id,name,slug,phone,address,division,district,area,detail_location,latitude,longitude,
            plan_id,subscription_status,is_active,subscription_started_at,subscription_requested_at,created_at)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,?,?)`).bind(
-            restaurantId, userId, restaurantName, slug, phone, address || detailLocation,
+            restaurantId, userId, restaurantName, slug, phone, detailLocation || address,
             division, district, area, detailLocation,
             Number.isFinite(latitude) ? latitude : null, Number.isFinite(longitude) ? longitude : null,
             selectedPlanId,
@@ -1074,7 +1144,13 @@ async function handleApi(request, env, ctx) {
     const user = { id: userId, email, full_name: fullName, role: 'owner', restaurant_id: restaurantId }
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
     await setSession({ userId, sessionVersion: 0, csrfToken, storeCustomers: {} })
-    return json({ user: publicUser(user), csrfToken }, 201)
+    return json({
+      user: publicUser(user),
+      csrfToken,
+      requiresPayment: selectedPlan.monthly_price > 0,
+      selectedPlanId,
+      billingMonths: billingCycle === 'yearly' ? 12 : 1,
+    }, 201)
   }
   if (path === '/api/auth/login' && method === 'POST') {
     const email = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
@@ -1394,7 +1470,18 @@ async function handleApi(request, env, ctx) {
     const slug = createSlug(slugInput)
     if (!slug || slug !== slugInput) fail(400, 'Store address can use only lowercase letters, numbers, and hyphens.')
     const phone = cleanText(input.phone || '', 'Phone number', 40)
-    const address = cleanText(input.address || '', 'Address', 500)
+    const division = cleanText(input.division ?? current.division ?? '', 'Division', 80)
+    const district = cleanText(input.district ?? current.district ?? '', 'District', 80)
+    const area = cleanText(input.area ?? current.area ?? '', 'Area', 120)
+    const detailLocation = cleanText(input.detailLocation ?? current.detail_location ?? input.address ?? '', 'Detailed location', 500)
+    const latitudeValue = input.latitude === undefined ? current.latitude : input.latitude === '' ? null : Number(input.latitude)
+    const longitudeValue = input.longitude === undefined ? current.longitude : input.longitude === '' ? null : Number(input.longitude)
+    if (!division || !district || !area) fail(400, 'Select division, district, and area.')
+    if ((latitudeValue !== null && latitudeValue !== undefined && (!Number.isFinite(latitudeValue) || latitudeValue < -90 || latitudeValue > 90))
+      || (longitudeValue !== null && longitudeValue !== undefined && (!Number.isFinite(longitudeValue) || longitudeValue < -180 || longitudeValue > 180))) {
+      fail(400, 'Store coordinates are invalid.')
+    }
+    const address = detailLocation
     const description = cleanText(input.description || '', 'Store description', 700)
     const promotionText = cleanText(input.promotionText || '', 'Store promotion', 300)
     const preparationTimeMinutes = input.preparationTimeMinutes === undefined
@@ -1425,9 +1512,11 @@ async function handleApi(request, env, ctx) {
     let paymentQr = current.payment_qr_path
     try {
       paymentQr = input.paymentQr instanceof File && input.paymentQr.size ? await uploadImage(env, input.paymentQr) : current.payment_qr_path
-      await dbRun(env, `UPDATE restaurants SET name=?,slug=?,phone=?,address=?,description=?,promotion_text=?,logo_path=?,
-        fulfillment_mode=?,preparation_time_minutes=?,max_seats_per_order=?,prepayment_required=?,payment_instructions=?,payment_qr_path=? WHERE id=?`,
-      name, slug, phone, address, description, promotionText, logo, fulfillmentMode, preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
+      await dbRun(env, `UPDATE restaurants SET name=?,slug=?,phone=?,address=?,division=?,district=?,area=?,detail_location=?,
+        latitude=?,longitude=?,description=?,promotion_text=?,logo_path=?,fulfillment_mode=?,preparation_time_minutes=?,
+        max_seats_per_order=?,prepayment_required=?,payment_instructions=?,payment_qr_path=? WHERE id=?`,
+      name, slug, phone, address, division, district, area, detailLocation, latitudeValue, longitudeValue, description,
+      promotionText, logo, fulfillmentMode, preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
     } catch (error) {
       if (logo !== current.logo_path) await deleteImage(env, logo)
       if (paymentQr !== current.payment_qr_path) await deleteImage(env, paymentQr)
@@ -1553,7 +1642,24 @@ async function handleApi(request, env, ctx) {
   const menuPath = route('/api/owner/menu')
   if (menuPath && method === 'GET') {
     const user = await ensureOwner()
-    return json({ menu: await dbAll(env, 'SELECT * FROM menu_items WHERE restaurant_id=? ORDER BY category,name', user.restaurant_id) })
+    const [menu, savedCategories, itemCategories] = await Promise.all([
+      dbAll(env, 'SELECT * FROM menu_items WHERE restaurant_id=? ORDER BY category,name', user.restaurant_id),
+      dbAll(env, 'SELECT name FROM restaurant_menu_categories WHERE restaurant_id=?', user.restaurant_id),
+      dbAll(env, 'SELECT DISTINCT category AS name FROM menu_items WHERE restaurant_id=?', user.restaurant_id),
+    ])
+    const categories = [...new Set([...savedCategories, ...itemCategories].map((item) => item.name))]
+      .sort((left, right) => left.localeCompare(right))
+    return json({ menu, categories })
+  }
+  if (path === '/api/owner/menu/categories' && method === 'POST') {
+    const user = await ensureOwner()
+    const name = cleanText(input.name, 'Category', 50, { required: true })
+    await dbRun(env, `INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
+      VALUES (?,?,?,?)`, crypto.randomUUID(), user.restaurant_id, name, new Date().toISOString())
+    const categories = await dbAll(env, `SELECT name FROM restaurant_menu_categories WHERE restaurant_id=?
+      UNION SELECT DISTINCT category AS name FROM menu_items WHERE restaurant_id=? ORDER BY name COLLATE NOCASE`,
+    user.restaurant_id, user.restaurant_id)
+    return json({ categories: categories.map((item) => item.name) }, 201)
   }
   if (menuPath && method === 'POST') {
     const user = await ensureOwner()
@@ -1569,6 +1675,8 @@ async function handleApi(request, env, ctx) {
     try {
       const count = await dbFirst(env, 'SELECT COUNT(*) AS count FROM menu_items WHERE restaurant_id=?', user.restaurant_id)
       if (restaurant.plan_max_products > 0 && count.count >= restaurant.plan_max_products) fail(403, `Your subscription plan allows up to ${restaurant.plan_max_products} menu products. Contact the platform administrator to change your plan.`)
+      await dbRun(env, `INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
+        VALUES (?,?,?,?)`, crypto.randomUUID(), user.restaurant_id, category, new Date().toISOString())
       await dbRun(env, `INSERT INTO menu_items (id,restaurant_id,name,category,description,price,image_path,promotion_label,created_at)
         VALUES (?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, name, category, description, price, imagePath, promotionLabel, new Date().toISOString())
       return json({ item: await dbFirst(env, 'SELECT * FROM menu_items WHERE id=? AND restaurant_id=?', id, user.restaurant_id) }, 201)
@@ -1592,6 +1700,8 @@ async function handleApi(request, env, ctx) {
     const isAvailable = input.isAvailable === 'false' ? 0 : 1
     await dbRun(env, `UPDATE menu_items SET name=?,category=?,description=?,price=?,image_path=?,promotion_label=?,is_available=?
       WHERE id=? AND restaurant_id=?`, name, category, description, price, imagePath, promotionLabel, isAvailable, menuItemRoute.id, user.restaurant_id)
+    await dbRun(env, `INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
+      VALUES (?,?,?,?)`, crypto.randomUUID(), user.restaurant_id, category, new Date().toISOString())
     if (imagePath !== current.image_path) await deleteImage(env, current.image_path)
     return json({ item: await dbFirst(env, 'SELECT * FROM menu_items WHERE id=? AND restaurant_id=?', menuItemRoute.id, user.restaurant_id) })
   }
@@ -1780,7 +1890,8 @@ async function handleApi(request, env, ctx) {
     return json({
       restaurant: {
         id: restaurant.id, name: restaurant.name, slug: restaurant.slug, phone: restaurant.phone,
-        address: restaurant.address, description: restaurant.description, logo_path: restaurant.logo_path,
+        address: restaurant.address, division: restaurant.division, district: restaurant.district, area: restaurant.area,
+        detail_location: restaurant.detail_location, description: restaurant.description, logo_path: restaurant.logo_path,
         promotion_text: restaurant.promotion_text,
         tax_rate: restaurant.tax_rate, fulfillment_mode: restaurant.fulfillment_mode,
         preparation_time_minutes: restaurant.preparation_time_minutes,
@@ -2217,6 +2328,44 @@ async function handleApi(request, env, ctx) {
       console.error(`Restaurant ${restaurant.id} was deleted, but media cleanup failed:`, error)
       fail(500, 'Restaurant data was deleted, but uploaded files could not all be removed.')
     }
+    return json({ deleted: true })
+  }
+  if (path === '/api/admin/tutorials' && method === 'GET') {
+    await ensureAdmin()
+    return json({ tutorials: await dbAll(env, 'SELECT * FROM tutorial_articles ORDER BY sort_order,title') })
+  }
+  if (path === '/api/admin/tutorials' && method === 'POST') {
+    await ensureAdmin()
+    const title = cleanText(input.title, 'Tutorial title', 120, { required: true })
+    const description = cleanText(input.description || '', 'Tutorial description', 1000)
+    const videoUrl = normalizeYoutubeUrl(input.videoUrl)
+    const sortOrder = cleanLimit(input.sortOrder ?? 0, 'Sort order')
+    const isPublished = input.isPublished === false || input.isPublished === 'false' ? 0 : 1
+    const now = new Date().toISOString()
+    const id = crypto.randomUUID()
+    await dbRun(env, `INSERT INTO tutorial_articles (id,title,description,video_url,is_published,sort_order,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?)`, id, title, description, videoUrl, isPublished, sortOrder, now, now)
+    return json({ tutorial: await dbFirst(env, 'SELECT * FROM tutorial_articles WHERE id=?', id) }, 201)
+  }
+  const tutorialRoute = route('/api/admin/tutorials/:id')
+  if (tutorialRoute && method === 'PATCH') {
+    await ensureAdmin()
+    const current = await dbFirst(env, 'SELECT * FROM tutorial_articles WHERE id=?', tutorialRoute.id)
+    if (!current) fail(404, 'Tutorial not found.')
+    const title = input.title === undefined ? current.title : cleanText(input.title, 'Tutorial title', 120, { required: true })
+    const description = input.description === undefined ? current.description : cleanText(input.description, 'Tutorial description', 1000)
+    const videoUrl = input.videoUrl === undefined ? current.video_url : normalizeYoutubeUrl(input.videoUrl)
+    const sortOrder = input.sortOrder === undefined ? current.sort_order : cleanLimit(input.sortOrder, 'Sort order')
+    const isPublished = input.isPublished === undefined ? current.is_published
+      : input.isPublished === false || input.isPublished === 'false' ? 0 : 1
+    await dbRun(env, `UPDATE tutorial_articles SET title=?,description=?,video_url=?,is_published=?,sort_order=?,updated_at=? WHERE id=?`,
+      title, description, videoUrl, isPublished, sortOrder, new Date().toISOString(), current.id)
+    return json({ tutorial: await dbFirst(env, 'SELECT * FROM tutorial_articles WHERE id=?', current.id) })
+  }
+  if (tutorialRoute && method === 'DELETE') {
+    await ensureAdmin()
+    const result = await dbRun(env, 'DELETE FROM tutorial_articles WHERE id=?', tutorialRoute.id)
+    if (!result.changes) fail(404, 'Tutorial not found.')
     return json({ deleted: true })
   }
   if (path === '/api/admin/plans' && method === 'GET') {

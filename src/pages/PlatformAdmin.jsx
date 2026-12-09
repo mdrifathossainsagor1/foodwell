@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  BarChart3, Check, CreditCard, ExternalLink, Gift, KeyRound, LayoutDashboard,
+  BarChart3, BookOpen, Check, CreditCard, ExternalLink, Gift, KeyRound, LayoutDashboard,
   LogOut, Plus, Star, Store, Trash2, X,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
@@ -457,7 +457,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
   return (
     <div className="workspace">
       <aside className="workspace-sidebar admin-sidebar">
-        <div className="workspace-brand"><BrandLogo className="admin-brand-mark" /><span><strong>Foodwell</strong><small>PLATFORM ADMIN</small></span></div>
+        <div className="workspace-brand"><BrandLogo className="admin-brand-mark" /><span><strong>FoodWell</strong><small>PLATFORM ADMIN</small></span></div>
         <div className="workspace-restaurant"><BrandLogo className="workspace-logo-fallback" /><span><strong>All restaurants</strong><small>Platform overview</small></span></div>
         <nav className="workspace-nav" aria-label="Platform administration">
           <button className={section === 'overview' ? 'selected' : ''} aria-label="Overview" title="Overview" onClick={() => setSection('overview')}><LayoutDashboard size={18} /><span>Overview</span></button>
@@ -465,6 +465,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           <button className={section === 'reviews' ? 'selected' : ''} aria-label="Ratings and feedback" title="Ratings and feedback" onClick={() => setSection('reviews')}><Star size={18} /><span>Ratings</span></button>
           <button className={section === 'reports' ? 'selected' : ''} aria-label="Reports" title="Reports" onClick={() => { setSection('reports'); setError(''); setNotice('') }}><BarChart3 size={18} /><span>Reports</span></button>
           <button className={section === 'plans' ? 'selected' : ''} aria-label="Subscription plans" title="Subscription plans" onClick={() => setSection('plans')}><CreditCard size={18} /><span>Subscription plans</span></button>
+          <button className={section === 'tutorials' ? 'selected' : ''} aria-label="Tutorials and help" title="Tutorials and help" onClick={() => setSection('tutorials')}><BookOpen size={18} /><span>Tutorials & help</span></button>
           <button className={section === 'payments' ? 'selected' : ''} aria-label="Payment verification" title="Payment verification" onClick={() => { setSection('payments'); setError(''); setNotice('') }}><CreditCard size={18} /><span>Payments</span></button>
           <button className={section === 'referrals' ? 'selected' : ''} aria-label="Referrals" title="Referrals" onClick={() => { setSection('referrals'); setError(''); setNotice('') }}><Gift size={18} /><span>Referrals</span></button>
           <button className={section === 'old-orders' ? 'selected' : ''} aria-label="Order retention" title="Order retention" onClick={() => { setSection('old-orders'); setError(''); setNotice('') }}><Trash2 size={18} /><span>Order history</span></button>
@@ -474,7 +475,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
       </aside>
 
       <main className="workspace-main">
-        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reviews' ? 'Ratings & feedback' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : section === 'payments' ? 'Payment verification' : section === 'old-orders' ? 'Order retention' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : section === 'reviews' ? loadReviews : section === 'payments' ? loadPayments : section === 'old-orders' ? loadOldOrders : loadData}>Refresh data</button></header>
+        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reviews' ? 'Ratings & feedback' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : section === 'payments' ? 'Payment verification' : section === 'tutorials' ? 'Tutorials & help' : section === 'old-orders' ? 'Order retention' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : section === 'reviews' ? loadReviews : section === 'payments' ? loadPayments : section === 'old-orders' ? loadOldOrders : loadData}>Refresh data</button></header>
         {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
         {section === 'overview' && <AdminOverview overview={overview} restaurants={restaurants} setSection={setSection} />}
         {section === 'restaurants' && <RestaurantManagement restaurants={restaurants} review={reviewSubscription} openOrders={openOrders} onDelete={deleteRestaurant} busy={busy} />}
@@ -489,11 +490,12 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
           />
           : <section className="owner-page"><div className="empty-state">Full platform reports are loading…{error && <button className="secondary-button" onClick={() => loadReport()}>Try again</button>}</div></section>)}
         {section === 'plans' && <PlanManagement plans={plans} onCreate={createPlan} onUpdate={updatePlan} busy={busy} />}
+        {section === 'tutorials' && <TutorialManagement request={request} />}
         {section === 'payments' && <PaymentManagement data={paymentData} onCreate={createPaymentMethod} onUpdate={updatePaymentMethod} onReview={reviewSubscriptionPayment} busy={busy} onRefresh={loadPayments} />}
         {section === 'referrals' && <ReferralManagement data={referralData} onCreate={createReferral} onUpdate={updateReferral} onUpdateCommission={updateCommission} busy={busy} onRefresh={loadReferrals} />}
         {section === 'old-orders' && <OrderRetentionManagement data={oldOrderData} loading={oldOrdersLoading} busy={busy} onDelete={deleteOldOrder} onPurge={purgeOldOrders} onRefresh={loadOldOrders} />}
         {section === 'security' && <>
-          <div className="language-settings-card"><div><strong>Language</strong><small>Choose the language used across Foodwell on this device.</small></div><LanguageControl language={language} onChange={onChangeLanguage} /></div>
+          <div className="language-settings-card"><div><strong>Language</strong><small>Choose the language used across FoodWell on this device.</small></div><LanguageControl language={language} onChange={onChangeLanguage} /></div>
           <AdminSecurity onSubmit={changePassword} busy={busy} />
         </>}
       </main>
@@ -823,6 +825,106 @@ function PlanManagement({ plans, onCreate, onUpdate, busy }) {
       <div className="plan-admin-list">
         {plans.map((plan) => <PlanEditor key={plan.id} plan={plan} onUpdate={onUpdate} busy={busy} />)}
         {!plans.length && <div className="empty-state">Create a monthly plan. Restaurant owners can request activation after plans are published.</div>}
+      </div>
+    </section>
+  )
+}
+
+function TutorialManagement({ request }) {
+  const emptyDraft = { id: '', title: '', description: '', videoUrl: '', sortOrder: 0, isPublished: true }
+  const [tutorials, setTutorials] = useState(null)
+  const [draft, setDraft] = useState(emptyDraft)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const loadTutorials = useCallback(() => request('/api/admin/tutorials')
+    .then(({ tutorials: items }) => setTutorials(items || []))
+    .catch((requestError) => setError(requestError.message)), [request])
+
+  const refreshTutorials = useCallback(() => {
+    setTutorials(null)
+    setError('')
+    return loadTutorials()
+  }, [loadTutorials])
+
+  useEffect(() => { loadTutorials() }, [loadTutorials])
+
+  const save = async (event) => {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    setNotice('')
+    const body = {
+      title: draft.title,
+      description: draft.description,
+      videoUrl: draft.videoUrl,
+      sortOrder: Number(draft.sortOrder),
+      isPublished: Boolean(draft.isPublished),
+    }
+    try {
+      await request(draft.id ? `/api/admin/tutorials/${draft.id}` : '/api/admin/tutorials', {
+        method: draft.id ? 'PATCH' : 'POST',
+        body,
+      })
+      setDraft(emptyDraft)
+      setNotice(draft.id ? 'Tutorial updated.' : 'Tutorial added and published.')
+      await refreshTutorials()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async (tutorial) => {
+    if (!window.confirm(`Delete “${tutorial.title}”?`)) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await request(`/api/admin/tutorials/${tutorial.id}`, { method: 'DELETE' })
+      setNotice('Tutorial deleted.')
+      if (draft.id === tutorial.id) setDraft(emptyDraft)
+      await refreshTutorials()
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="owner-page">
+      <div className="section-heading"><div><h2>Manage tutorial and help videos</h2><p>Add a heading, short description and YouTube video link. Published entries appear on the public Tutorial / Help page.</p></div><a className="secondary-button" href="/tutorial" target="_blank" rel="noreferrer">Preview public page <ExternalLink size={14} /></a></div>
+      {(error || notice) && <div className={`notice-banner ${error ? 'error' : 'success'}`} role={error ? 'alert' : 'status'}>{error || notice}</div>}
+      <form className="tutorial-editor" onSubmit={save}>
+        <h3>{draft.id ? 'Edit tutorial' : 'Add tutorial'}</h3>
+        <label>Title<input value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} maxLength="120" required /></label>
+        <label>Description<textarea value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} maxLength="1000" rows="3" /></label>
+        <label>YouTube video URL<input type="url" value={draft.videoUrl} onChange={(event) => setDraft((current) => ({ ...current, videoUrl: event.target.value }))} placeholder="https://youtu.be/..." maxLength="500" required /></label>
+        <div className="form-columns">
+          <label>Display order<input type="number" min="0" max="10000000" value={draft.sortOrder} onChange={(event) => setDraft((current) => ({ ...current, sortOrder: event.target.value }))} /></label>
+          <label className="checkbox-label"><input type="checkbox" checked={draft.isPublished} onChange={(event) => setDraft((current) => ({ ...current, isPublished: event.target.checked }))} /> Published on help page</label>
+        </div>
+        <div className="modal-buttons"><button type="button" className="secondary-button" disabled={busy || !draft.id} onClick={() => setDraft(emptyDraft)}>Cancel edit</button><button className="primary-button" disabled={busy}>{busy ? 'Saving…' : draft.id ? 'Save tutorial' : 'Add tutorial'}</button></div>
+      </form>
+      <div className="tutorial-admin-list">
+        <div className="section-heading"><div><h2>Help content</h2><p>{tutorials?.length || 0} tutorial{tutorials?.length === 1 ? '' : 's'} configured</p></div><button className="secondary-button" onClick={refreshTutorials} disabled={!tutorials}>Refresh list</button></div>
+        {!tutorials && !error && <div className="empty-state">Loading help content…</div>}
+        {tutorials?.map((tutorial) => <article className="tutorial-admin-card" key={tutorial.id}>
+          <div><strong>{tutorial.title}</strong><p>{tutorial.description || 'No description'}</p><small>{tutorial.video_url}</small></div>
+          <span className={`subscription-chip ${tutorial.is_published ? 'active' : 'expired'}`}>{tutorial.is_published ? 'Published' : 'Draft'}</span>
+          <div><button className="secondary-button small-button" disabled={busy} onClick={() => setDraft({
+            id: tutorial.id,
+            title: tutorial.title,
+            description: tutorial.description,
+            videoUrl: tutorial.video_url,
+            sortOrder: tutorial.sort_order,
+            isPublished: Boolean(tutorial.is_published),
+          })}>Edit</button><button className="text-danger" disabled={busy} onClick={() => remove(tutorial)}>Delete</button></div>
+        </article>)}
+        {tutorials && !tutorials.length && <div className="empty-state">No tutorials yet. Add the first help video above.</div>}
       </div>
     </section>
   )
