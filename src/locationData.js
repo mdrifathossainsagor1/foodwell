@@ -1,3 +1,5 @@
+import { normalizeArea } from './bangladeshAreas'
+
 export const districtsByDivision = {
   Dhaka: ['Dhaka', 'Faridpur', 'Gazipur', 'Gopalganj', 'Kishoreganj', 'Madaripur', 'Manikganj', 'Munshiganj', 'Narsingdi', 'Narayanganj', 'Rajbari', 'Shariatpur', 'Tangail'],
   Chattogram: ['Bandarban', 'Brahmanbaria', 'Chandpur', 'Chattogram', 'Cumilla', 'Coxs Bazar', 'Feni', 'Khagrachhari', 'Lakshmipur', 'Noakhali', 'Rangamati'],
@@ -16,9 +18,22 @@ const divisionAliases = new Map(divisions.flatMap((division) => [
   [division.toLowerCase(), division],
   [`${division.toLowerCase()} division`, division],
 ]))
+divisionAliases.set('chittagong', 'Chattogram')
+divisionAliases.set('chittagong division', 'Chattogram')
 const districtAliases = new Map(Object.entries(districtsByDivision).flatMap(([, districts]) =>
   districts.flatMap((district) => [[district.toLowerCase(), district], [`${district.toLowerCase()} district`, district]])
 ))
+for (const [alias, district] of [
+  ["cox's bazar", 'Coxs Bazar'],
+  ["cox's bazar district", 'Coxs Bazar'],
+  ['chapai nawabganj', 'Chapainawabganj'],
+  ['khagrachari', 'Khagrachhari'],
+  ['barisal', 'Barishal'],
+  ['chittagong', 'Chattogram'],
+  ['chittagong district', 'Chattogram'],
+  ['comilla', 'Cumilla'],
+  ['jessore', 'Jashore'],
+]) districtAliases.set(alias, district)
 
 export function normalizeDivision(value = '') {
   return divisionAliases.get(value.trim().toLowerCase()) || ''
@@ -49,14 +64,18 @@ export async function reverseGeocodeBangladesh(latitude, longitude) {
   }
   const division = normalizeDivision(address.state || '')
   const district = normalizeDistrict(address.county || address.state_district || address.city_district || '')
-  const area = [
+  const area = normalizeArea(district,
+    address.subdistrict,
+    address.sub_district,
+    address.city_district,
     address.suburb,
     address.neighbourhood,
     address.quarter,
     address.village,
     address.town,
     address.city,
-  ].find(Boolean) || ''
+    address.county,
+  )
   return {
     division,
     district,

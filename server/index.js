@@ -1062,17 +1062,6 @@ app.get('/api/public/tutorials', (_req, res) => {
     FROM tutorial_articles WHERE is_published=1 ORDER BY sort_order,title`).all()
   res.json({ tutorials })
 })
-app.get('/api/public/areas', (req, res) => {
-  const division = cleanText(req.query.division || '', 'Division', 80)
-  const district = cleanText(req.query.district || '', 'District', 80)
-  if (!division || !district) return res.json({ areas: [] })
-  const areas = db.prepare(`SELECT DISTINCT area FROM restaurants
-    WHERE is_active=1 AND subscription_status='active' AND division=? COLLATE NOCASE
-      AND district=? COLLATE NOCASE AND area<>'' ORDER BY area LIMIT 200`).all(division, district)
-    .map(({ area }) => area)
-  res.json({ areas })
-})
-
 app.get('/api/public/stores', (req, res) => {
   const division = cleanText(req.query.division || '', 'Division', 80)
   const district = cleanText(req.query.district || '', 'District', 80)

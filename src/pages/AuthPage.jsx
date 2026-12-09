@@ -5,6 +5,7 @@ import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
 import { divisions, districtsByDivision, reverseGeocodeBangladesh } from '../locationData'
+import { areasByDistrict } from '../bangladeshAreas'
 
 export default function AuthPage({ request, setUser, setCsrfToken, setAdminExists, cloudflareRuntime, mode, language, onChangeLanguage }) {
   const [signup, setSignup] = useState(mode === 'signup')
@@ -14,8 +15,6 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
   const [district, setDistrict] = useState('')
   const [locationBusy, setLocationBusy] = useState(false)
   const [area, setArea] = useState('')
-  const [areaSuggestions, setAreaSuggestions] = useState({ key: '', areas: [] })
-  const [areaLoadError, setAreaLoadError] = useState('')
   const [detailLocation, setDetailLocation] = useState('')
   const [coordinates, setCoordinates] = useState({ latitude: '', longitude: '' })
   const [availablePlans, setAvailablePlans] = useState([])
@@ -37,24 +36,6 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
     return () => { active = false }
   }, [request, signup, isAdminSetup])
 
-  useEffect(() => {
-    if (!signup || !division || !district) return undefined
-    let active = true
-    const key = `${division}|${district}`
-    const params = new URLSearchParams({ division, district })
-    request(`/api/public/areas?${params}`)
-      .then(({ areas: items }) => {
-        if (active) {
-          setAreaSuggestions({ key, areas: items || [] })
-          setAreaLoadError('')
-        }
-      })
-      .catch((loadError) => { if (active) setAreaLoadError(loadError.message) })
-    return () => { active = false }
-  }, [request, signup, division, district])
-
-  const areaOptions = areaSuggestions.key === `${division}|${district}` ? areaSuggestions.areas : []
-
   const getCurrentLocation = () => {
     if (!navigator.geolocation) {
       setError('Location access is not supported by this browser.')
@@ -66,11 +47,12 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
       setCoordinates({ latitude: String(latitude), longitude: String(longitude) })
       try {
         const result = await reverseGeocodeBangladesh(latitude, longitude)
-        if (result.division) {
+        if (result.division && result.district) {
           setDivision(result.division)
           setDistrict(result.district)
           setArea(result.area)
           setDetailLocation(result.detailLocation)
+          if (!result.area) setError('Choose an area from the list; this location could not be matched automatically.')
         } else {
           setError('We saved your coordinates, but could not identify the area. Please select division, district and area manually.')
         }
@@ -189,12 +171,10 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
               </div>
               <label>Referral code (optional)<input name="referralCode" autoComplete="off" maxLength="32" placeholder="Enter a referral code" /></label>
               <div className="form-columns">
-                <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
-                <label>District<select name="district" required value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
+                <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict(''); setArea('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
+                <label>District<select name="district" required value={district} onChange={(event) => { setDistrict(event.target.value); setArea('') }} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
               </div>
-              <label>Area / Thana<input name="area" list="signup-area-options" required maxLength="120" value={area} onChange={(event) => setArea(event.target.value)} placeholder="Choose a listed area or type yours" /></label>
-              <datalist id="signup-area-options">{areaOptions.map((item) => <option value={item} key={item} />)}</datalist>
-              {areaLoadError && division && district && <small className="form-error" role="alert">{areaLoadError}. You can still enter the area manually.</small>}
+              <label>Area / Thana<select name="area" required value={area} onChange={(event) => setArea(event.target.value)} disabled={!district}><option value="" disabled>{district ? 'Select area / thana' : 'Select district first'}</option>{(areasByDistrict[district] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
               <label>Detailed location / address<textarea name="detailLocation" rows="2" maxLength="500" value={detailLocation} onChange={(event) => setDetailLocation(event.target.value)} placeholder="House, road, landmark or shop address" /></label>
               <input type="hidden" name="latitude" value={coordinates.latitude} />
               <input type="hidden" name="longitude" value={coordinates.longitude} />

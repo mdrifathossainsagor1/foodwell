@@ -3,13 +3,13 @@ import { ArrowRight, MapPin, Search, Star, Store, Navigation } from 'lucide-reac
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
+import { areasByDistrict } from '../bangladeshAreas'
 
 export default function DiscoveryLanding({ request, language, onChangeLanguage }) {
   const [division, setDivision] = useState('')
   const [district, setDistrict] = useState('')
   const [area, setArea] = useState('')
-  const [areaSuggestions, setAreaSuggestions] = useState({ key: '', areas: [] })
-  const [areaLoadError, setAreaLoadError] = useState('')
+  const [customerAccessMode, setCustomerAccessMode] = useState('')
   const [stores, setStores] = useState([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -26,24 +26,6 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
       .catch((requestError) => setError(requestError.message))
       .finally(() => setLoading(false))
   }, [request])
-
-  useEffect(() => {
-    if (!division || !district) return undefined
-    let active = true
-    const key = `${division}|${district}`
-    const params = new URLSearchParams({ division, district })
-    request(`/api/public/areas?${params}`)
-      .then(({ areas: items }) => {
-        if (active) {
-          setAreaSuggestions({ key, areas: items || [] })
-          setAreaLoadError('')
-        }
-      })
-      .catch((requestError) => { if (active) setAreaLoadError(requestError.message) })
-    return () => { active = false }
-  }, [request, division, district])
-
-  const areaOptions = areaSuggestions.key === `${division}|${district}` ? areaSuggestions.areas : []
 
   const searchStores = async (event, location = null) => {
     event?.preventDefault()
@@ -114,15 +96,15 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
         .discover-hero{padding:78px 0 44px;background:radial-gradient(circle at 80% 20%,rgba(220,182,110,.22),transparent 30%),#0a1712;color:#fff}.discover-hero h1{font-family:Georgia,"Noto Serif Bengali",serif;font-size:clamp(2.2rem,6vw,4.6rem);line-height:1.08;margin:0 0 16px;max-width:760px}.discover-hero p{color:rgba(255,255,255,.72);font-size:1.05rem}.discover-search{margin-top:32px;padding:16px;border-radius:22px;background:#fff;display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:10px;box-shadow:0 24px 60px rgba(0,0,0,.22)}.discover-search label{display:grid;gap:5px;color:#667069;font-size:.72rem;font-weight:800}        .discover-search select,.discover-search input{width:100%;height:48px;border:1px solid #ddd8cc;border-radius:12px;background:#fbfaf7;color:#112019;padding:0 12px;font:inherit}.discover-search button{align-self:end;height:48px;border:0;border-radius:12px;background:var(--gold);color:#241a09;font-weight:800;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}.discover-location{padding:14px 0 18px;text-align:right}.discover-location button{border:0;background:none;color:#fff;text-decoration:underline;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
         .discover-results{padding:52px 0 80px}.discover-heading{display:flex;justify-content:space-between;align-items:end;margin-bottom:24px}.discover-heading h2{font-family:Georgia,"Noto Serif Bengali",serif;font-size:clamp(1.8rem,4vw,3rem);margin:0}.discover-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.discover-card{display:block;color:inherit;text-decoration:none;background:#fff;border:1px solid #e4dfd3;border-radius:20px;overflow:hidden;transition:.18s}.discover-card:hover{transform:translateY(-4px);box-shadow:0 18px 40px rgba(17,32,25,.10)}.discover-logo{height:180px;background:linear-gradient(135deg,#e8eadf,#cbd9ce);display:grid;place-items:center;color:#557264;font-size:2rem}.discover-logo img{width:100%;height:100%;object-fit:cover}.discover-card-body{padding:20px}.discover-card-name{display:flex;justify-content:space-between;gap:12px}.discover-card-name h3{margin:0;font-size:1.15rem}.discover-rating{display:flex;align-items:center;gap:5px;color:#80601e;font-weight:800}.discover-address{display:flex;gap:7px;margin-top:12px;color:#67736d;font-size:.88rem}.discover-card-footer{display:flex;justify-content:space-between;align-items:center;margin-top:16px;padding-top:14px;border-top:1px solid #ebe7de}.discover-card-footer span{font-size:.78rem;color:#67736d}.discover-foods{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}.discover-foods span{padding:5px 8px;border-radius:99px;background:#f1eee5;font-size:.72rem;color:#634d21}.discover-review{margin-top:12px;padding:12px;border-radius:12px;background:#f7f5ef;color:#536058;font-size:.8rem}.discover-review strong{display:block;margin-bottom:4px;color:#25382e}.discover-more{display:flex;justify-content:center;margin-top:28px}.discover-more button{min-height:48px;padding:0 22px;border:1px solid #d5cfbf;border-radius:99px;background:#fff;color:#173d30;font-weight:750;cursor:pointer}.discover-empty{grid-column:1/-1;text-align:center;padding:70px 20px;border:1px dashed #d7d1c2;border-radius:20px;color:#667069}.discover-footer{border-top:1px solid #ddd7c9;padding:28px 0}.discover-footer-inner{display:flex;align-items:center;justify-content:space-between;gap:16px}.discover-footer-links{display:flex;gap:16px;flex-wrap:wrap}.discover-footer a{color:inherit;text-decoration:none;font-size:.85rem}
         @media(max-width:900px){.discover-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.discover-search{grid-template-columns:1fr 1fr}.discover-search button{width:100%}}
-        @media(max-width:600px){.discover-wrap{width:calc(100% - 24px)}.discover-nav,.discover-nav-inner{height:68px}.discover-brand{gap:6px;font-size:1.1rem}.discover-actions>a:first-of-type{display:none}.discover-hero{padding:48px 0 28px}.discover-hero h1{font-size:2.2rem}.discover-search{grid-template-columns:1fr;padding:12px}.discover-location{text-align:left}.discover-grid{grid-template-columns:1fr}.discover-heading{align-items:flex-start;flex-direction:column}.discover-footer-inner{align-items:flex-start;flex-direction:column}.discover-actions{gap:6px}.discover-actions a{padding:8px 10px}}
+        .discover-actions button{color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.18);border-radius:999px;padding:9px 14px;background:transparent;font-size:.82rem;font-weight:700;white-space:nowrap}.discover-modal-backdrop{position:fixed;inset:0;z-index:50;display:grid;place-items:center;padding:18px;background:rgba(5,15,10,.72)}.discover-modal{width:min(520px,100%);max-height:min(80vh,680px);overflow:auto;padding:22px;border-radius:20px;background:#fff;color:#112019;box-shadow:0 24px 80px rgba(0,0,0,.28)}.discover-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}.discover-modal h2{margin:0;font:700 1.4rem Georgia,serif}.discover-modal p{margin:9px 0 16px;color:#667069;font-size:.9rem}.discover-modal-close{border:0;background:#f1eee5;border-radius:50%;width:36px;height:36px;font-size:1.2rem}.discover-store-choice{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-top:1px solid #e8e4da}.discover-store-choice small{display:block;color:#667069;margin-top:3px}.discover-store-choice a{flex:none;padding:9px 12px;border-radius:99px;background:#173d30;color:#fff;text-decoration:none;font-size:.8rem;font-weight:700}.discover-modal-error{color:#9e3129!important}.discover-modal-empty{padding:18px;border-radius:12px;background:#f7f4ed;color:#667069;font-size:.9rem}.discover-footer nav{display:flex;gap:14px;flex-wrap:wrap}@media(max-width:600px){.discover-wrap{width:calc(100% - 24px)}.discover-nav,.discover-nav-inner{height:68px}.discover-brand{gap:6px;font-size:1.1rem}.discover-hero{padding:48px 0 28px}.discover-hero h1{font-size:2.2rem}.discover-search{grid-template-columns:1fr;padding:12px}.discover-location{text-align:left}.discover-grid{grid-template-columns:1fr}.discover-heading{align-items:flex-start;flex-direction:column}.discover-footer-inner{align-items:flex-start;flex-direction:column}.discover-actions{gap:5px}.discover-actions a,.discover-actions button{padding:7px 8px;font-size:.72rem}}@media(max-width:360px){.discover-nav .discover-brand span{display:none}.discover-actions button{padding-inline:6px}}
       `}</style>
       <header className="discover-nav">
         <div className="discover-wrap discover-nav-inner">
           <a className="discover-brand" href="/" style={{ color: '#fff', textDecoration: 'none' }}><BrandLogo /><span>FoodWell</span></a>
           <div className="discover-actions">
             <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
-            <a href="/login">Sign in</a>
-            <a className="owner-link" href="/for-store-owners">Open a store</a>
+            <button type="button" onClick={() => setCustomerAccessMode('login')}>{language === 'bn' ? 'লগইন' : 'Login'}</button>
+            <button type="button" onClick={() => setCustomerAccessMode('signup')}>{language === 'bn' ? 'সাইন আপ' : 'Sign up'}</button>
           </div>
         </div>
       </header>
@@ -132,18 +114,16 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
           <p>{language === 'bn' ? 'কাছের স্টোর, রেটিং ও খাবারের রিভিউ দেখে বিশ্বাসযোগ্য জায়গা থেকে অর্ডার করুন।' : 'Compare local stores, ratings and food reviews, then order from the place you trust.'}</p>
           <form className="discover-search" onSubmit={searchStores}>
             <label>Division
-              <select value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}><option value="">{language === 'bn' ? 'সব বিভাগ' : 'All divisions'}</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select>
+              <select value={division} onChange={(event) => { setDivision(event.target.value); setDistrict(''); setArea('') }}><option value="">{language === 'bn' ? 'সব বিভাগ' : 'All divisions'}</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select>
             </label>
             <label>District
-              <select value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}><option value="">{language === 'bn' ? 'সব জেলা' : 'All districts'}</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select>
+              <select value={district} onChange={(event) => { setDistrict(event.target.value); setArea('') }} disabled={!division}><option value="">{language === 'bn' ? 'সব জেলা' : 'All districts'}</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select>
             </label>
             <label>Area
-              <input list="discovery-area-options" value={area} onChange={(event) => setArea(event.target.value)} placeholder={language === 'bn' ? 'এলাকা বাছুন বা লিখুন' : 'Choose or enter an area'} />
+              <select value={area} onChange={(event) => setArea(event.target.value)} disabled={!district}><option value="">{district ? language === 'bn' ? 'সব এলাকা' : 'All areas' : language === 'bn' ? 'আগে জেলা বাছুন' : 'Select a district first'}</option>{(areasByDistrict[district] || []).map((item) => <option value={item} key={item}>{item}</option>)}</select>
             </label>
-            <datalist id="discovery-area-options">{areaOptions.map((item) => <option value={item} key={item} />)}</datalist>
             <button type="submit"><Search size={17} /> {loading ? 'Searching...' : 'Find stores'}</button>
           </form>
-          {areaLoadError && division && district && <small role="alert" style={{ color: '#ffc8c2' }}>{areaLoadError}. {language === 'bn' ? 'এলাকা নিজেও লিখতে পারেন।' : 'You can still enter an area manually.'}</small>}
           <div className="discover-location"><button type="button" onClick={useLocation}><Navigation size={15} /> {language === 'bn' ? 'আমার বর্তমান লোকেশন ব্যবহার করুন' : 'Use my current location'}</button><small>{language === 'bn' ? 'অনুমতি দিলে লোকেশন ঠিকানা জানতে OpenStreetMap-এ পাঠানো হবে।' : 'With your permission, location is sent to OpenStreetMap to look up the address.'}</small></div>
         </div>
       </section>
@@ -169,7 +149,17 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
           {hasMore && <div className="discover-more"><button type="button" disabled={loadingMore} onClick={loadMore}>{loadingMore ? (language === 'bn' ? 'লোড হচ্ছে...' : 'Loading...') : (language === 'bn' ? 'আরও স্টোর দেখুন' : 'Load more stores')}</button></div>}
         </div>
       </section>
-      <footer className="discover-footer"><div className="discover-wrap discover-footer-inner"><a className="discover-brand" href="/" style={{ color: 'inherit', textDecoration: 'none' }}><BrandLogo /><span>FoodWell</span></a><span>{language === 'bn' ? 'আপনার এলাকার স্বাদ, এক জায়গায়।' : 'Taste around you, all in one place.'}</span><a href="/for-store-owners">{language === 'bn' ? 'স্টোর পার্টনার হোন' : 'Become a store partner'}</a></div></footer>
+      <footer className="discover-footer"><div className="discover-wrap discover-footer-inner"><a className="discover-brand" href="/" style={{ color: 'inherit', textDecoration: 'none' }}><BrandLogo /><span>FoodWell</span></a><span>{language === 'bn' ? 'আপনার এলাকার স্বাদ, এক জায়গায়।' : 'Taste around you, all in one place.'}</span><nav><a href="/login">{language === 'bn' ? 'স্টোর মালিক লগইন' : 'Store owner login'}</a><a href="/for-store-owners">{language === 'bn' ? 'স্টোর খুলুন' : 'Open a store'}</a></nav></div></footer>
+      {customerAccessMode && <div className="discover-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerAccessMode('') }}>
+        <section className="discover-modal" role="dialog" aria-modal="true" aria-labelledby="customer-access-title">
+          <div className="discover-modal-head"><h2 id="customer-access-title">{language === 'bn' ? customerAccessMode === 'login' ? 'কাস্টমার লগইন' : 'কাস্টমার অ্যাকাউন্ট তৈরি' : customerAccessMode === 'login' ? 'Customer login' : 'Create a customer account'}</h2><button className="discover-modal-close" type="button" aria-label={language === 'bn' ? 'বন্ধ করুন' : 'Close'} onClick={() => setCustomerAccessMode('')}>×</button></div>
+          <p>{language === 'bn' ? 'কাস্টমার অ্যাকাউন্ট নির্দিষ্ট স্টোরের সঙ্গে যুক্ত। চালিয়ে যেতে একটি স্টোর বেছে নিন।' : 'Customer accounts are linked to a specific store. Choose a store to continue.'}</p>
+          {loading && <div className="discover-modal-empty">{language === 'bn' ? 'স্টোর লোড হচ্ছে…' : 'Loading stores…'}</div>}
+          {!loading && error && <div className="discover-modal-empty discover-modal-error" role="alert">{error}</div>}
+          {!loading && !error && !stores.length && <div className="discover-modal-empty">{language === 'bn' ? 'এই মুহূর্তে কোনো স্টোর পাওয়া যায়নি।' : 'No stores are available right now.'}</div>}
+          {!loading && !error && stores.map((store) => <article className="discover-store-choice" key={store.id}><div><strong>{store.name}</strong><small>{[store.area, store.district, store.division].filter(Boolean).join(', ') || store.address}</small></div><a href={`/store/${encodeURIComponent(store.slug)}?customer=${customerAccessMode}#checkout`}>{language === 'bn' ? 'এগিয়ে যান' : 'Continue'} <ArrowRight size={14} /></a></article>)}
+        </section>
+      </div>}
     </main>
   )
 }

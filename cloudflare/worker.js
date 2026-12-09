@@ -958,15 +958,6 @@ async function handleApi(request, env, ctx) {
     return json({ tutorials: await dbAll(env, `SELECT id,title,description,video_url,sort_order
       FROM tutorial_articles WHERE is_published=1 ORDER BY sort_order,title`) })
   }
-  if (path === '/api/public/areas' && method === 'GET') {
-    const division = cleanText(url.searchParams.get('division') || '', 'Division', 80)
-    const district = cleanText(url.searchParams.get('district') || '', 'District', 80)
-    if (!division || !district) return json({ areas: [] })
-    const areas = await dbAll(env, `SELECT DISTINCT area FROM restaurants
-      WHERE is_active=1 AND subscription_status='active' AND LOWER(division)=LOWER(?)
-        AND LOWER(district)=LOWER(?) AND area<>'' ORDER BY area LIMIT 200`, division, district)
-    return json({ areas: areas.map(({ area }) => area) })
-  }
   if (path === '/api/public/stores' && method === 'GET') {
     const division = cleanText(url.searchParams.get('division') || '', 'Division', 80)
     const district = cleanText(url.searchParams.get('district') || '', 'District', 80)

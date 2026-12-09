@@ -156,6 +156,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const { slug } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const storeContext = searchParams.toString()
+  const customerRouteMode = searchParams.get('customer')
   const [loadResult, setLoadResult] = useState({ slug: '', context: '', record: null, error: '' })
   const [cart, setCart] = useState([])
   const [category, setCategory] = useState('All')
@@ -168,7 +169,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const [selectedSeatNumbers, setSelectedSeatNumbers] = useState([])
   const [customer, setCustomer] = useState(null)
   const [customerOrders, setCustomerOrders] = useState([])
-  const [accountMode, setAccountMode] = useState('login')
+  const [accountMode, setAccountMode] = useState(() => customerRouteMode === 'signup' ? 'register' : 'login')
   const [accountError, setAccountError] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
   const [seatAvailabilityError, setSeatAvailabilityError] = useState('')
@@ -185,6 +186,11 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const isCurrentStoreContext = loadResult.slug === slug && loadResult.context === storeContext
   const record = isCurrentStoreContext ? loadResult.record : null
   const storeError = isCurrentStoreContext ? loadResult.error : ''
+  const recordId = record?.restaurant?.id
+  useEffect(() => {
+    if (recordId && customerRouteMode) document.getElementById('checkout')?.scrollIntoView({ behavior: 'smooth' })
+  }, [recordId, customerRouteMode])
+
   const selectedBranchId = record?.selectedBranch?.id
   const qrTableId = record?.selectedTable?.id
   const hasRecord = Boolean(record)

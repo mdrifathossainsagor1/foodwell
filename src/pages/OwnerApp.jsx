@@ -12,6 +12,7 @@ import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 import { getLocale } from '../i18n'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
+import { areasByDistrict } from '../bangladeshAreas'
 
 const ownerSections = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -902,12 +903,12 @@ function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubm
       setCoordinates({ latitude: String(coords.latitude), longitude: String(coords.longitude) })
       try {
         const location = await reverseGeocodeBangladesh(coords.latitude, coords.longitude)
-        if (!location.division) throw new Error('Could not identify the area. Please select division, district and area manually.')
+        if (!location.division || !location.district) throw new Error('Could not identify the area. Please select division, district and area manually.')
         setDivision(location.division)
         setDistrict(location.district)
         setArea(location.area)
         setDetailLocation(location.detailLocation)
-        setError('')
+        setError(location.area ? '' : 'Select an area from the list; this location could not be matched automatically.')
       } catch (locationError) {
         setError(locationError.message)
       } finally {
@@ -928,10 +929,10 @@ function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubm
           <label>Store URL slug<input name="slug" required maxLength="50" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" defaultValue={restaurant.slug} /><small>Public link: /store/{restaurant.slug}</small></label>
           <label>Contact phone<input name="phone" maxLength="40" defaultValue={restaurant.phone} /></label>
           <div className="form-columns">
-            <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
-            <label>District<select name="district" required value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
+            <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict(''); setArea('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
+            <label>District<select name="district" required value={district} onChange={(event) => { setDistrict(event.target.value); setArea('') }} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
           </div>
-          <label>Area / Thana<input name="area" required maxLength="120" value={area} onChange={(event) => setArea(event.target.value)} /></label>
+          <label>Area / Thana<select name="area" required value={area} onChange={(event) => setArea(event.target.value)} disabled={!district}><option value="" disabled>Select area / thana</option>{area && !areasByDistrict[district]?.includes(area) && <option value={area}>{area}</option>}{(areasByDistrict[district] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
           <label>Detailed location / address<textarea name="detailLocation" rows="2" maxLength="500" value={detailLocation} onChange={(event) => setDetailLocation(event.target.value)} /></label>
           <input type="hidden" name="latitude" value={coordinates.latitude} />
           <input type="hidden" name="longitude" value={coordinates.longitude} />
