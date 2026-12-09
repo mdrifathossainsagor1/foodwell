@@ -1,4 +1,4 @@
-import { normalizeArea } from './bangladeshAreas'
+import { normalizeArea, normalizeGeographyName } from './bangladeshAreas'
 
 export const districtsByDivision = {
   Dhaka: ['Dhaka', 'Faridpur', 'Gazipur', 'Gopalganj', 'Kishoreganj', 'Madaripur', 'Manikganj', 'Munshiganj', 'Narsingdi', 'Narayanganj', 'Rajbari', 'Shariatpur', 'Tangail'],
@@ -15,13 +15,16 @@ export const divisions = Object.keys(districtsByDivision)
 let lastReverseLookup = 0
 
 const divisionAliases = new Map(divisions.flatMap((division) => [
-  [division.toLowerCase(), division],
-  [`${division.toLowerCase()} division`, division],
+  [normalizeGeographyName(division), division],
+  [normalizeGeographyName(`${division} division`), division],
 ]))
-divisionAliases.set('chittagong', 'Chattogram')
-divisionAliases.set('chittagong division', 'Chattogram')
+divisionAliases.set(normalizeGeographyName('Chittagong'), 'Chattogram')
+divisionAliases.set(normalizeGeographyName('Chittagong division'), 'Chattogram')
 const districtAliases = new Map(Object.entries(districtsByDivision).flatMap(([, districts]) =>
-  districts.flatMap((district) => [[district.toLowerCase(), district], [`${district.toLowerCase()} district`, district]])
+  districts.flatMap((district) => [
+    [normalizeGeographyName(district), district],
+    [normalizeGeographyName(`${district} district`), district],
+  ])
 ))
 for (const [alias, district] of [
   ["cox's bazar", 'Coxs Bazar'],
@@ -33,14 +36,14 @@ for (const [alias, district] of [
   ['chittagong district', 'Chattogram'],
   ['comilla', 'Cumilla'],
   ['jessore', 'Jashore'],
-]) districtAliases.set(alias, district)
+]) districtAliases.set(normalizeGeographyName(alias), district)
 
 export function normalizeDivision(value = '') {
-  return divisionAliases.get(value.trim().toLowerCase()) || ''
+  return divisionAliases.get(normalizeGeographyName(value)) || ''
 }
 
 export function normalizeDistrict(value = '') {
-  return districtAliases.get(value.trim().toLowerCase()) || ''
+  return districtAliases.get(normalizeGeographyName(value)) || ''
 }
 
 export async function reverseGeocodeBangladesh(latitude, longitude) {
@@ -50,6 +53,7 @@ export async function reverseGeocodeBangladesh(latitude, longitude) {
   const query = new URLSearchParams({
     format: 'jsonv2',
     addressdetails: '1',
+    'accept-language': 'en',
     lat: String(latitude),
     lon: String(longitude),
   })
@@ -62,11 +66,20 @@ export async function reverseGeocodeBangladesh(latitude, longitude) {
   if ((address.country_code || '').toLowerCase() !== 'bd') {
     throw new Error('Automatic address fill is currently available only for Bangladesh.')
   }
-  const division = normalizeDivision(address.state || '')
-  const district = normalizeDistrict(address.county || address.state_district || address.city_district || '')
+  const district = [
+    address.state_district,
+    address.county,
+    address.city_district,
+    address.district,
+    address.municipality,
+  ].map(normalizeDistrict).find(Boolean) || ''
+  const division = normalizeDivision(address.state || '') ||
+    Object.entries(districtsByDivision).find(([, districts]) => districts.includes(district))?.[0] || ''
   const area = normalizeArea(district,
     address.subdistrict,
     address.sub_district,
+    address.upazila,
+    address.upazilla,
     address.city_district,
     address.suburb,
     address.neighbourhood,

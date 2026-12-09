@@ -65,16 +65,23 @@ export const areasByDistrict = {
   Sylhet: ['Balaganj', 'Beanibazar', 'Bishwanath', 'Companigonj', 'Dakshin Surma', 'Fenchuganj', 'Golapganj', 'Gowainghat', 'Jaintiapur', 'Kanaighat', 'Osmani Nagar', 'Sylhet Sadar', 'Zakiganj'],
 }
 
+export const normalizeGeographyName = (value = '') => String(value)
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .replace(/[’']/g, '')
+  .replace(/\b(?:division|district|upazila|upazilla|thana)\b/g, ' ')
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim()
+
 const areaAliases = new Map(Object.entries(areasByDistrict).flatMap(([district, areas]) =>
-  areas.flatMap((area) => [[`${district.toLowerCase()}|${area.toLowerCase()}`, area],
-    [`${district.toLowerCase()}|${area.toLowerCase()} upazila`, area],
-    [`${district.toLowerCase()}|${area.toLowerCase()} upazilla`, area]])
+  areas.map((area) => [`${normalizeGeographyName(district)}|${normalizeGeographyName(area)}`, area])
 ))
 
 export function normalizeArea(district, ...values) {
-  const key = district.trim().toLowerCase()
+  const key = normalizeGeographyName(district)
   for (const value of values) {
-    const area = areaAliases.get(`${key}|${String(value || '').trim().toLowerCase()}`)
+    const area = areaAliases.get(`${key}|${normalizeGeographyName(value)}`)
     if (area) return area
   }
   return ''
