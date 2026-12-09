@@ -2831,6 +2831,9 @@ app.delete('/api/admin/restaurants/:id', authenticate, requirePlatformAdmin, asy
   if (!restaurant) throw httpError(404, 'Restaurant not found.')
   const menuImages = db.prepare('SELECT image_path FROM menu_items WHERE restaurant_id=?').all(restaurant.id)
   const paymentProofs = db.prepare('SELECT payment_proof_path FROM orders WHERE restaurant_id=?').all(restaurant.id)
+  const globalCustomerIds = new Set(db.prepare(`SELECT global_customer_id FROM customers
+    WHERE restaurant_id=? AND global_customer_id IS NOT NULL`).all(restaurant.id)
+    .map((customer) => customer.global_customer_id))
   const publicMedia = [
     restaurant.logo_path,
     restaurant.payment_qr_path,
@@ -2864,6 +2867,9 @@ app.delete('/api/admin/restaurants/:id', authenticate, requirePlatformAdmin, asy
     db.prepare(`DELETE FROM users WHERE id=? AND role='owner'
       AND NOT EXISTS (SELECT 1 FROM restaurants WHERE owner_user_id=?)`)
       .run(restaurant.owner_user_id, restaurant.owner_user_id)
+    const deleteOrphanGlobalCustomer = db.prepare(`DELETE FROM global_customers
+      WHERE id=? AND NOT EXISTS (SELECT 1 FROM customers WHERE global_customer_id=?)`)
+    for (const id of globalCustomerIds) deleteOrphanGlobalCustomer.run(id, id)
   })
   deleteRestaurant()
 

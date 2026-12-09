@@ -2586,6 +2586,10 @@ async function handleApi(request, env, ctx) {
     if (!restaurant) fail(404, 'Restaurant not found.')
     const menuImages = await dbAll(env, 'SELECT image_path FROM menu_items WHERE restaurant_id=?', restaurant.id)
     const paymentProofs = await dbAll(env, 'SELECT payment_proof_path FROM orders WHERE restaurant_id=?', restaurant.id)
+    const globalCustomerIds = [...new Set((await dbAll(env,
+      'SELECT global_customer_id FROM customers WHERE restaurant_id=? AND global_customer_id IS NOT NULL',
+      restaurant.id,
+    )).map((customer) => customer.global_customer_id))]
     const publicPaths = [restaurant.logo_path, restaurant.payment_qr_path, ...menuImages.map((item) => item.image_path)].filter(Boolean)
     const privatePaths = paymentProofs.map((order) => order.payment_proof_path).filter(Boolean)
     const publicKeys = publicPaths.map((imagePath) => {
@@ -2607,6 +2611,8 @@ async function handleApi(request, env, ctx) {
       env.DB.prepare(`DELETE FROM users WHERE id=? AND role='owner'
         AND NOT EXISTS (SELECT 1 FROM restaurants WHERE owner_user_id=?)`)
         .bind(restaurant.owner_user_id, restaurant.owner_user_id),
+      ...globalCustomerIds.map((id) => env.DB.prepare(`DELETE FROM global_customers
+        WHERE id=? AND NOT EXISTS (SELECT 1 FROM customers WHERE global_customer_id=?)`).bind(id, id)),
     ])
     try {
       const mediaKeys = [...new Set([...publicKeys, ...privateKeys])]
