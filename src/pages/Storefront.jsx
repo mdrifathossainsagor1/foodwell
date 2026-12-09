@@ -83,6 +83,10 @@ const css = `
 .fs-total strong{padding-top:9px;border-top:1px solid var(--line);font-family:var(--serif);font-size:1.4rem}
 .fs-note,.fs-pay,.fs-ready{display:grid;gap:3px;padding:13px 15px;border-radius:13px;background:#eaf1eb;color:var(--green);font-size:.78rem;text-align:left}
 .fs-pay{background:#fbeed0;color:#59400f;overflow-wrap:anywhere}
+.fs-payment-instructions{white-space:pre-line}
+.fs-payment-destinations{display:grid;gap:8px}
+.fs-payment-destination{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#fff;font-size:.82rem}
+.fs-payment-destination strong{overflow-wrap:anywhere}
 .fs-ready{background:var(--green);color:#fff}
 .fs-fields{display:grid;gap:14px}
 .fs .fs-seat-picker{min-width:0;margin:0;padding:12px;border:1px solid var(--line);border-radius:12px}
@@ -554,7 +558,19 @@ export default function Storefront({ request, language, onChangeLanguage }) {
                 {fulfillment === 'dine_in' && seatAvailabilityError && <div className="fs-error" role="alert">Could not refresh seat availability: {seatAvailabilityError}</div>}
                 {fulfillment === 'delivery' && <label>Delivery address<input name="deliveryAddress" required maxLength="500" autoComplete="street-address" /></label>}
                 <label>Order note (optional)<textarea name="notes" rows="2" maxLength="500" /></label>
-                {Boolean(restaurant.prepayment_required) && <><div className="fs-pay"><strong>Pay before sending your order</strong><p>Choose an MFS number configured by this restaurant, then enter the transaction ID and the phone number you paid from.</p></div><label>Payment provider<select name="paymentMethodId" required defaultValue=""><option value="" disabled>Choose a provider</option>{record.paymentMethods.map((method) => <option value={method.id} key={method.id}>{method.name} · {method.receive_number}</option>)}</select></label><label>Number you paid from<input name="paymentSenderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label><label>Transaction ID<input name="paymentReference" required maxLength="100" placeholder="Enter the transfer transaction ID" /></label></>}
+                {Boolean(restaurant.prepayment_required) && <>
+                  <div className="fs-pay">
+                    <strong>How to pay</strong>
+                    <p className="fs-payment-instructions">{restaurant.payment_instructions || 'Send the order total to one of the payment numbers below. Then select the provider you used and enter your sender number and transaction ID.'}</p>
+                    <span>Send exactly {money(subtotal + tax)} to one of these accounts:</span>
+                  </div>
+                  <div className="fs-payment-destinations" aria-label="Restaurant payment accounts">
+                    {record.paymentMethods.map((method) => <div className="fs-payment-destination" key={method.id}><span>{method.name}</span><strong>{method.receive_number}</strong></div>)}
+                  </div>
+                  <label>Which provider did you pay with?<select name="paymentMethodId" required defaultValue=""><option value="" disabled>Choose the provider you used</option>{record.paymentMethods.map((method) => <option value={method.id} key={method.id}>{method.name}</option>)}</select></label>
+                  <label>Number you paid from<input name="paymentSenderNumber" type="tel" required maxLength="40" placeholder="Your MFS sender number" /></label>
+                  <label>Transaction ID<input name="paymentReference" required maxLength="100" placeholder="Enter the transfer transaction ID" /></label>
+                </>}
               </div>
               {orderError && <div className="fs-error" role="alert">{orderError}</div>}
               <div className="fs-hint">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>

@@ -1932,6 +1932,7 @@ app.get('/api/store/:slug', (req, res) => {
     preparation_time_minutes: restaurant.preparation_time_minutes,
     max_seats_per_order: restaurant.max_seats_per_order,
     prepayment_required: restaurant.prepayment_required,
+    payment_instructions: restaurant.prepayment_required ? restaurant.payment_instructions : '',
     daily_order_limit: restaurant.plan_daily_order_limit,
   }
   const viewDate = getDhakaDate()
