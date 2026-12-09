@@ -191,7 +191,7 @@ function normalizePhone(value, { required = true } = {}) {
 function getGlobalCustomer(req) {
   const customerId = req.session.globalCustomerId
   if (!customerId) return null
-  return db.prepare('SELECT id, full_name, email, phone, pin_hash, created_at FROM global_customers WHERE id = ?')
+  return db.prepare('SELECT id, full_name, email, phone, created_at FROM global_customers WHERE id = ?')
     .get(customerId) || null
 }
 
@@ -206,7 +206,7 @@ function getGlobalStoreCustomer(req, restaurant, globalCustomer = getGlobalCusto
       (id, restaurant_id, global_customer_id, full_name, phone, pin_hash, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run(id, restaurant.id, globalCustomer.id, globalCustomer.full_name, globalCustomer.phone,
-        globalCustomer.pin_hash, globalCustomer.created_at)
+        '', globalCustomer.created_at)
     customer = db.prepare(`SELECT id, restaurant_id, global_customer_id, full_name, phone
       FROM customers WHERE restaurant_id = ? AND global_customer_id = ?`)
       .get(restaurant.id, globalCustomer.id)
@@ -1373,8 +1373,7 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   const restaurantName = cleanText(req.body.restaurantName, 'Restaurant name', 100, { required: true })
   const submittedEmail = cleanText(req.body.email, 'Email', 254, { required: true }).toLowerCase()
   if (googleProfile && submittedEmail !== googleProfile.email) throw httpError(403, 'The signup email must match the verified Google account.')
-  const email = googleProfile ? googleProfile.email : submittedEmail
-  const password = req.body.password
+  const email = googleProfile.email
   const phone = cleanText(req.body.phone || '', 'Phone number', 40)
   const address = cleanText(req.body.address || '', 'Address', 500)
   const division = cleanText(req.body.division || '', 'Division', 80)
@@ -1393,9 +1392,6 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   if (!termsAccepted) throw httpError(400, 'Accept the Terms and Conditions to create a store.')
   if (!division || !district) throw httpError(400, 'Select division and district.')
   if (!selectedPlan || !selectedPlan.is_active) throw httpError(400, 'That subscription plan is unavailable.')
-  if (!googleProfile && (typeof password !== 'string' || password.length < 12 || password.length > 128)) {
-    throw httpError(400, 'Password must be between 12 and 128 characters.')
-  }
   const referral = referralCode
     ? db.prepare('SELECT id, monthly_commission FROM referral_codes WHERE code = ? COLLATE NOCASE AND is_active = 1').get(referralCode)
     : null
@@ -1407,13 +1403,12 @@ app.post('/api/auth/signup', authLimiter, async (req, res) => {
   if (db.prepare('SELECT id FROM restaurants WHERE slug = ? COLLATE NOCASE').get(slug)) {
     slug = `${baseSlug.slice(0, 42)}-${crypto.randomBytes(3).toString('hex')}`
   }
-  const passwordHash = await bcrypt.hash(googleProfile ? crypto.randomBytes(32).toString('hex') : password, 12)
   const createdAt = new Date().toISOString()
   const createAccount = db.transaction(() => {
     db.prepare(`
       INSERT INTO users (id, email, full_name, password_hash, role, restaurant_id, created_at)
       VALUES (?, ?, ?, ?, 'owner', NULL, ?)
-    `).run(userId, email, fullName, passwordHash, createdAt)
+    `).run(userId, email, fullName, '', createdAt)
     db.prepare(`
       INSERT INTO restaurants
         (id, owner_user_id, name, slug, phone, address, division, district, area, detail_location, latitude, longitude,
@@ -1727,12 +1722,11 @@ app.post('/api/owner/staff', authenticate, requireOwner, async (req, res) => {
     .get(req.body.branchId, req.restaurantId)
   if (!branch) throw httpError(400, 'Choose an active branch for this staff member.')
   const id = crypto.randomUUID()
-  const pinHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12)
   const now = new Date().toISOString()
   try {
     db.prepare(`INSERT INTO restaurant_staff
       (id,restaurant_id,branch_id,full_name,email,phone,pin_hash,role,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, req.restaurantId, branch.id, name, email, phone, pinHash, role, now, now)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, req.restaurantId, branch.id, name, email, phone, '', role, now, now)
   } catch (error) {
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'That staff email or phone number is already in use.')
     throw error
@@ -2265,7 +2259,7 @@ app.get('/api/customer/google/pending', (req, res) => {
 app.post('/api/customer/google/complete', authLimiter, async (req, res) => {
   const profile = req.session.googleCustomerSignupProfile
   if (!profile) throw httpError(401, 'Google customer setup has expired. Sign in with Google again.')
-  const existingByEmail = db.prepare('SELECT id,full_name,email,phone,pin_hash FROM global_customers WHERE email=? COLLATE NOCASE')
+  const existingByEmail = db.prepare('SELECT id,full_name,email,phone FROM global_customers WHERE email=? COLLATE NOCASE')
     .get(profile.email)
   const submittedPhone = cleanText(req.body.phone || '', 'Phone number', 40)
   const phone = submittedPhone ? normalizePhone(submittedPhone) : existingByEmail?.phone || ''
@@ -2276,23 +2270,15 @@ app.post('/api/customer/google/complete', authLimiter, async (req, res) => {
   const name = cleanText(req.body.name || profile.name, 'Customer name', 100, { required: true })
   let customer = existingByEmail
   let newCustomer = false
-  let linkLegacyCustomer = false
-  let pinHash = ''
   if (!customer) {
-    customer = db.prepare('SELECT id,full_name,email,phone,pin_hash FROM global_customers WHERE phone=?').get(phone)
+    customer = db.prepare('SELECT id,full_name,email,phone FROM global_customers WHERE phone=?').get(phone)
     if (customer) {
-      const pin = cleanText(req.body.legacyPin || '', 'Existing account PIN', 12, { required: true })
-      if (!/^\d{6,12}$/.test(pin) || !(await bcrypt.compare(pin, customer.pin_hash))) {
-        throw httpError(401, 'Enter the existing customer PIN to securely link its order history.')
-      }
       if (customer.email && customer.email.toLowerCase() !== profile.email) {
         throw httpError(409, 'That phone number is linked to a different Google account.')
       }
-      linkLegacyCustomer = true
-      customer = { ...customer, email: profile.email }
+      throw httpError(409, 'That phone number belongs to an older customer profile. To protect its order history, contact FoodWell support to recover it.')
     } else {
       const id = crypto.randomUUID()
-      pinHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12)
       newCustomer = true
       customer = { id, full_name: name, email: profile.email, phone }
     }
@@ -2301,9 +2287,7 @@ app.post('/api/customer/google/complete', authLimiter, async (req, res) => {
     const linkCustomer = db.transaction(() => {
       if (newCustomer) {
         db.prepare(`INSERT INTO global_customers (id,full_name,email,phone,pin_hash,created_at)
-          VALUES (?,?,?,?,?,?)`).run(customer.id, customer.full_name, profile.email, phone, pinHash, new Date().toISOString())
-      } else if (linkLegacyCustomer) {
-        db.prepare('UPDATE global_customers SET email=? WHERE id=?').run(profile.email, customer.id)
+          VALUES (?,?,?,?,?,?)`).run(customer.id, customer.full_name, profile.email, phone, '', new Date().toISOString())
       }
       db.prepare(`INSERT INTO customer_oauth_identities (provider,provider_user_id,customer_id,created_at)
         VALUES ('google',?,?,?)`).run(profile.subject, customer.id, new Date().toISOString())

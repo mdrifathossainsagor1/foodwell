@@ -194,7 +194,7 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
         <form className="auth-card" onSubmit={submit}>
           <span className="eyebrow">{isAdminSetup ? 'FIRST-TIME SETUP' : isAdminLogin ? 'PLATFORM ADMINISTRATOR' : signup ? 'GET STARTED' : 'WELCOME BACK'}</span>
           <h2>{isAdminSetup ? 'Create the platform administrator' : isAdminLogin ? 'Platform administrator sign in' : signup ? 'Create your restaurant account' : 'Sign in to your account'}</h2>
-          <p className="auth-subtitle">{isAdminSetup ? 'This is a one-time setup. Only one platform administrator can be created.' : isAdminLogin ? 'Sign in with the single platform administrator account.' : signup ? 'Your store is created after signup. An admin will review your monthly subscription.' : 'Enter your account details to continue.'}</p>
+          <p className="auth-subtitle">{isAdminSetup ? 'This is a one-time setup. Only one platform administrator can be created.' : isAdminLogin ? 'Sign in with the single platform administrator account.' : signup ? 'Your store is created after signup. An admin will review your monthly subscription.' : 'Continue with your Google account to access your restaurant.'}</p>
 
           {!isAdminLogin && !isAdminSetup && (
             <div className="auth-google-section">
@@ -202,7 +202,6 @@ export default function AuthPage({ request, setUser, setCsrfToken, setAdminExist
                 <span className="auth-google-mark" aria-hidden="true">G</span>
                 {language === 'bn' ? `Google দিয়ে ${signup ? 'অ্যাকাউন্ট তৈরি করুন' : 'লগইন করুন'}` : `${signup ? 'Sign up' : 'Sign in'} with Google`}
               </a>}
-              {googleEnabled && <div className="auth-divider"><span>{language === 'bn' ? 'অথবা ইমেইল ব্যবহার করুন' : 'OR CONTINUE WITH EMAIL'}</span></div>}
               {googleEnabled === false && <p className="auth-google-setup-note">{language === 'bn'
                 ? cloudflareRuntime
                   ? 'Cloudflare Worker-এর active environment-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET secret সেট করে deploy করুন। GOOGLE_REDIRECT_URI Google Console-এর callback URI-এর সঙ্গে মিলতে হবে।'

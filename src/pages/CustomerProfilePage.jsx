@@ -85,7 +85,6 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
         body: {
           name: formData.get('name'),
           phone: formData.get('phone'),
-          legacyPin: formData.get('legacyPin'),
         },
       })
       setCsrfToken(result.csrfToken)
@@ -152,7 +151,7 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
               <label>Name<input name="name" required maxLength="100" value={name} onChange={(event) => setName(event.target.value)} /></label>
               <label>Google email<input type="email" value={pendingProfile.email} readOnly /></label>
               <label>Phone number<input name="phone" type="tel" required maxLength="40" autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value)} /></label>
-              <label>Existing customer PIN (optional)<input name="legacyPin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength="6" maxLength="12" autoComplete="off" /><small>Only enter this if you want to link the order history from an older FoodWell phone/PIN account.</small></label>
+              <small>Older order history is not linked automatically. Contact FoodWell support if you need help recovering an older profile.</small>
               {error && <div className="form-error" role="alert">{error}</div>}
               <button className="primary-button full-button" disabled={busy}>{busy ? 'Saving profile…' : 'Continue to my profile'}</button>
             </form>

@@ -709,6 +709,10 @@ db.exec(`
     ON orders(restaurant_id, order_day, daily_serial)
     WHERE order_day IS NOT NULL AND daily_serial IS NOT NULL;
   CREATE INDEX IF NOT EXISTS idx_store_daily_views_date ON store_daily_views(view_date, restaurant_id);
+  UPDATE users SET password_hash='' WHERE role='owner';
+  UPDATE global_customers SET pin_hash='';
+  UPDATE customers SET pin_hash='';
+  UPDATE restaurant_staff SET pin_hash='';
 `)
 
 export function closeDatabase() {

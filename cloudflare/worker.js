@@ -151,13 +151,6 @@ async function verifyPassword(env, user, salt, proof) {
   return constantTimeEqual(actualMac.split('$')[2], expectedMac)
 }
 
-async function verifyCustomerPin(env, customerId, pin, storedHash) {
-  const [scheme, salt, expectedMac] = String(storedHash || '').split('$')
-  if (scheme !== 'pin1' || !/^[A-Za-z0-9_-]{22}$/.test(salt || '') || !expectedMac) return false
-  const actualMac = await hmacCredential(env, `customer-pin:v1:${customerId}:${salt}:${pin}`)
-  return constantTimeEqual(actualMac, expectedMac)
-}
-
 async function signSession(session, secret) {
   const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify({
     ...session,
@@ -549,7 +542,7 @@ async function getBranchManagementData(env, restaurantId) {
 
 async function findGlobalCustomer(env, session) {
   return session.globalCustomerId
-    ? dbFirst(env, 'SELECT id,full_name,email,phone,pin_hash,created_at FROM global_customers WHERE id=?', session.globalCustomerId)
+    ? dbFirst(env, 'SELECT id,full_name,email,phone,created_at FROM global_customers WHERE id=?', session.globalCustomerId)
     : null
 }
 
@@ -566,7 +559,7 @@ async function globalStoreProfile(env, restaurant, globalCustomer) {
     await dbRun(env, `INSERT OR IGNORE INTO customers
       (id,restaurant_id,global_customer_id,full_name,phone,pin_hash,created_at) VALUES (?,?,?,?,?,?,?)`,
     crypto.randomUUID(), restaurant.id, globalCustomer.id, globalCustomer.full_name, globalCustomer.phone,
-    globalCustomer.pin_hash, globalCustomer.created_at)
+    '', globalCustomer.created_at)
     customer = await dbFirst(env, `SELECT id,restaurant_id,global_customer_id,full_name,phone
       FROM customers WHERE restaurant_id=? AND global_customer_id=?`, restaurant.id, globalCustomer.id)
     if (!customer) throw new Error('Unable to create the customer profile for this store.')
@@ -1313,7 +1306,7 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/customer/google/complete' && method === 'POST') {
     const profile = ctx.session.googleCustomerSignupProfile
     if (!profile) fail(401, 'Google customer setup has expired. Sign in with Google again.')
-    const existingByEmail = await dbFirst(env, `SELECT id,full_name,email,phone,pin_hash FROM global_customers
+    const existingByEmail = await dbFirst(env, `SELECT id,full_name,email,phone FROM global_customers
       WHERE email=? COLLATE NOCASE`, profile.email)
     const submittedPhone = cleanText(input.phone || '', 'Phone number', 40)
     const phone = submittedPhone ? normalizePhone(submittedPhone) : existingByEmail?.phone || ''
@@ -1323,23 +1316,17 @@ async function handleApi(request, env, ctx) {
     let customer = existingByEmail
     const statements = []
     if (!customer) {
-      customer = await dbFirst(env, 'SELECT id,full_name,email,phone,pin_hash FROM global_customers WHERE phone=?', phone)
+      customer = await dbFirst(env, 'SELECT id,full_name,email,phone FROM global_customers WHERE phone=?', phone)
       if (customer) {
-        const pin = cleanText(input.legacyPin || '', 'Existing account PIN', 12, { required: true })
-        if (!/^\d{6,12}$/.test(pin) || !(await verifyCustomerPin(env, customer.id, pin, customer.pin_hash))) {
-          fail(401, 'Enter the existing customer PIN to securely link its order history.')
-        }
         if (customer.email && customer.email.toLowerCase() !== profile.email) {
           fail(409, 'That phone number is linked to a different Google account.')
         }
-        statements.push(env.DB.prepare('UPDATE global_customers SET email=? WHERE id=?').bind(profile.email, customer.id))
-        customer = { ...customer, email: profile.email }
+        fail(409, 'That phone number belongs to an older customer profile. To protect its order history, contact FoodWell support to recover it.')
       } else {
         const id = crypto.randomUUID()
-        const pinHash = `oauth$${randomHex(32)}`
         statements.push(env.DB.prepare(`INSERT INTO global_customers
           (id,full_name,email,phone,pin_hash,created_at) VALUES (?,?,?,?,?,?)`)
-          .bind(id, name, profile.email, phone, pinHash, new Date().toISOString()))
+          .bind(id, name, profile.email, phone, '', new Date().toISOString()))
         customer = { id, full_name: name, email: profile.email, phone }
       }
     }
@@ -1381,8 +1368,10 @@ async function handleApi(request, env, ctx) {
   if (path === '/api/auth/credential' && method === 'GET') {
     const email = url.searchParams.get('email')
     const user = email === null
-      ? await dbFirst(env, 'SELECT id,password_hash FROM users WHERE id=?', (await authorize(request, env, ctx.session)).id)
-      : await dbFirst(env, 'SELECT id,password_hash FROM users WHERE email=? COLLATE NOCASE', cleanText(email, 'Email', 254, { required: true }).toLowerCase())
+      ? await dbFirst(env, "SELECT id,password_hash FROM users WHERE id=? AND role='platform_admin'",
+        (await authorize(request, env, ctx.session, 'platform_admin')).id)
+      : await dbFirst(env, "SELECT id,password_hash FROM users WHERE email=? COLLATE NOCASE AND role='platform_admin'",
+        cleanText(email, 'Email', 254, { required: true }).toLowerCase())
     return json({ salt: storedCredentialSalt(user?.password_hash, 'p2') || base64UrlEncode(crypto.getRandomValues(new Uint8Array(16))) })
   }
   if (path === '/api/auth/admin-status' && method === 'GET') {
@@ -1419,7 +1408,7 @@ async function handleApi(request, env, ctx) {
     const restaurantName = cleanText(input.restaurantName, 'Restaurant name', 100, { required: true })
     const submittedEmail = cleanText(input.email, 'Email', 254, { required: true }).toLowerCase()
     if (googleProfile && submittedEmail !== googleProfile.email) fail(403, 'The signup email must match the verified Google account.')
-    const email = googleProfile ? googleProfile.email : submittedEmail
+    const email = googleProfile.email
     const phone = cleanText(input.phone || '', 'Phone number', 40)
     const address = cleanText(input.address || '', 'Address', 500)
     const division = cleanText(input.division || '', 'Division', 80)
@@ -1438,10 +1427,6 @@ async function handleApi(request, env, ctx) {
     if (!termsAccepted) fail(400, 'Accept the Terms and Conditions to create a store.')
     if (!division || !district) fail(400, 'Select division and district.')
     if (!selectedPlan || !selectedPlan.is_active) fail(400, 'That subscription plan is unavailable.')
-    const passwordLength = Number(input.passwordLength)
-    if (!googleProfile && (!Number.isInteger(passwordLength) || passwordLength < 12 || passwordLength > 128)) {
-      fail(400, 'Password must be between 12 and 128 characters.')
-    }
     const referral = referralCode
       ? await dbFirst(env, 'SELECT id,monthly_commission FROM referral_codes WHERE code=? COLLATE NOCASE AND is_active=1', referralCode)
       : null
@@ -1449,9 +1434,6 @@ async function handleApi(request, env, ctx) {
     const userId = crypto.randomUUID()
     const restaurantId = crypto.randomUUID()
     const mainBranchId = crypto.randomUUID()
-    const passwordHashValue = googleProfile
-      ? `oauth$${randomHex(32)}`
-      : await passwordHash(env, userId, validateCredentialSalt(input.passwordSalt), input.passwordProof)
     const baseSlug = createSlug(restaurantName) || `restaurant-${randomHex(3)}`
     const slug = await dbFirst(env, 'SELECT id FROM restaurants WHERE slug = ? COLLATE NOCASE', baseSlug)
       ? `${baseSlug.slice(0, 42)}-${randomHex(3)}` : baseSlug
@@ -1459,7 +1441,7 @@ async function handleApi(request, env, ctx) {
     try {
       const signupStatements = [
         env.DB.prepare(`INSERT INTO users (id, email, full_name, password_hash, role, restaurant_id, created_at)
-          VALUES (?, ?, ?, ?, 'owner', ?, ?)`).bind(userId, email, fullName, passwordHashValue, restaurantId, createdAt),
+          VALUES (?, ?, ?, ?, 'owner', ?, ?)`).bind(userId, email, fullName, '', restaurantId, createdAt),
         env.DB.prepare(`INSERT INTO restaurants
           (id,owner_user_id,name,slug,phone,address,division,district,area,detail_location,latitude,longitude,
            plan_id,subscription_status,is_active,subscription_started_at,subscription_requested_at,created_at)
@@ -1777,7 +1759,7 @@ async function handleApi(request, env, ctx) {
     try {
       await dbRun(env, `INSERT INTO restaurant_staff
         (id,restaurant_id,branch_id,full_name,email,phone,pin_hash,role,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, branch.id, name, email, phone, `oauth$${randomHex(32)}`, role, now, now)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, branch.id, name, email, phone, '', role, now, now)
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'That staff email or phone number is already in use.')
       throw error
@@ -2283,7 +2265,7 @@ async function handleApi(request, env, ctx) {
     const restaurant = await findAvailableStore(env, customerOrdersRoute.slug)
     if (!restaurant) fail(404, 'This restaurant store is not available.')
     const customer = await currentStoreCustomer(env, ctx.session, restaurant)
-    if (!customer) fail(401, 'Sign in with your phone number and PIN to view orders.')
+    if (!customer) fail(401, 'Sign in with your Google account to view orders.')
     return json({ orders: await readCustomerOrders(env, restaurant, customer) })
   }
   const customerReviewRoute = route('/api/store/:slug/customer/orders/:orderId/review')
@@ -2291,7 +2273,7 @@ async function handleApi(request, env, ctx) {
     const restaurant = await findAvailableStore(env, customerReviewRoute.slug)
     if (!restaurant) fail(404, 'This restaurant store is not available.')
     const customer = await currentStoreCustomer(env, ctx.session, restaurant)
-    if (!customer) fail(401, 'Sign in with your phone number and PIN to leave feedback.')
+    if (!customer) fail(401, 'Sign in with your Google account to leave feedback.')
     const order = await dbFirst(env, `SELECT id FROM orders WHERE id=? AND restaurant_id=? AND customer_id=?
       AND source='store' AND status='completed'`, customerReviewRoute.orderId, restaurant.id, customer.id)
     if (!order) fail(409, 'Feedback is available after this customer order is completed.')
