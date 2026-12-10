@@ -222,7 +222,7 @@ export default function StaffPortal({ request, setCsrfToken, language, onChangeL
         <Link className="staff-brand" to="/"><BrandLogo /><span>FoodWell<small>STAFF PORTAL</small></span></Link>
         <LanguageControl language={language} onChange={onChangeLanguage} compact />
         <div><strong>{staff.name}</strong><span>{roleLabels[staff.role] || staff.role}</span><small>{staff.phone}</small></div>
-        <button className="secondary-button" disabled={busy} onClick={logout}><LogOut size={15} /> Sign out</button>
+        <button className="secondary-button" aria-label="Sign out" title="Sign out" disabled={busy} onClick={logout}><LogOut size={15} /> Sign out</button>
       </header>
       <section className="staff-orders">
         <div className="section-heading"><div><span className="eyebrow">{`${(roleLabels[staff.role] || staff.role).toUpperCase()} WORKSPACE`}</span><h1>Branch order queue</h1><p>Only orders assigned to your branch are shown.</p></div><button className="secondary-button" disabled={busy} onClick={loadOrders}><RefreshCw size={14} /> Refresh</button></div>

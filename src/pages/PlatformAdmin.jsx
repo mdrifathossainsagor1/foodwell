@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   BarChart3, BookOpen, Check, CreditCard, ExternalLink, Gift, KeyRound, LayoutDashboard,
-  LogOut, Plus, Star, Store, Trash2, X,
+  LogOut, Plus, RefreshCw, Star, Store, Trash2, X,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -486,7 +486,7 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
       </aside>
 
       <main className="workspace-main">
-        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reviews' ? 'Ratings & feedback' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : section === 'payments' ? 'Payment verification' : section === 'tutorials' ? 'Tutorials & help' : section === 'old-orders' ? 'Order retention' : 'Subscription plans'}</h1></div><button className="secondary-button" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : section === 'reviews' ? loadReviews : section === 'payments' ? loadPayments : section === 'old-orders' ? loadOldOrders : loadData}>Refresh data</button></header>
+        <header className="workspace-header"><div><span className="eyebrow">PLATFORM ADMINISTRATION</span><h1>{section === 'overview' ? 'Overview' : section === 'restaurants' ? 'Restaurants' : section === 'reviews' ? 'Ratings & feedback' : section === 'reports' ? 'Reports' : section === 'security' ? 'Security' : section === 'referrals' ? 'Referrals' : section === 'payments' ? 'Payment verification' : section === 'tutorials' ? 'Tutorials & help' : section === 'old-orders' ? 'Order retention' : 'Subscription plans'}</h1></div><button className="secondary-button workspace-header-action" aria-label="Refresh data" title="Refresh data" onClick={section === 'reports' ? () => loadReport(report?.range ? { ...report.range, page: report.pagination.page } : {}) : section === 'referrals' ? loadReferrals : section === 'reviews' ? loadReviews : section === 'payments' ? loadPayments : section === 'old-orders' ? loadOldOrders : loadData}><RefreshCw size={15} /><span>Refresh data</span></button></header>
         {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
         {section === 'overview' && <AdminOverview overview={overview} restaurants={restaurants} setSection={setSection} />}
         {section === 'restaurants' && <RestaurantManagement restaurants={restaurants} review={reviewSubscription} openOrders={openOrders} onDelete={deleteRestaurant} busy={busy} />}

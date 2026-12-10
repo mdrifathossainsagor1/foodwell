@@ -593,7 +593,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
           <div><span className="eyebrow">{restaurant.name}</span><h1>{ownerSections.find((item) => item.id === section)?.label}</h1></div>
           <div className="header-tools">
             <span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span>
-            <a className="secondary-button" href={`${window.location.origin}${overview.publicStorePath}`} target="_blank" rel="noreferrer">View public store <ExternalLink size={15} /></a>
+            <a className="secondary-button" href={`${window.location.origin}${overview.publicStorePath}`} target="_blank" rel="noreferrer" aria-label="View public store" title="View public store">View public store <ExternalLink size={15} /></a>
           </div>
         </header>
         {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}

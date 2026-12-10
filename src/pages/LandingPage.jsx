@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDown, ArrowRight, BarChart3, Building2, Check, ChevronRight,
-  ClipboardList, LogIn, QrCode, ShieldCheck, ShoppingBag, Users,
+  ClipboardList, LogIn, QrCode, ShieldCheck, ShoppingBag, UserPlus, Users,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -55,6 +55,7 @@ const css = `
 .fw .fw-nav-links a, .fw .fw-login { color: rgba(255, 255, 255, .72); }
 .fw .fw-nav-links a:hover, .fw .fw-login:hover { color: #fff; }
 .fw .fw-login svg { display: none; }
+.fw-nav-action-icon { display: none; }
 .fw-nav-actions { display: flex; align-items: center; gap: 20px; font-size: .9rem; }
 /* Hero */
 .fw-hero { background: radial-gradient(ellipse at 82% 25%, rgba(54, 128, 94, .38), transparent 52%), radial-gradient(ellipse at 5% 100%, rgba(228, 189, 117, .13), transparent 45%), var(--deep); color: #fff; padding: 88px 0 28px; }
@@ -191,34 +192,41 @@ const css = `
   .fw-cta { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 600px) {
-  .fw-nav-inner { height: auto; min-height: 74px; padding-block: 8px; flex-wrap: wrap; }
+  .fw-nav-inner { height: 64px; min-height: 64px; padding-block: 6px; flex-wrap: nowrap; }
   .fw-nav-actions { margin-left: auto; gap: 8px; }
-  .fw .fw-login { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid rgba(228, 189, 117, .55); border-radius: 999px; background: rgba(228, 189, 117, .1); color: #f3d89f; font-size: .78rem; font-weight: 700; white-space: nowrap; transition: background-color .18s, transform .18s; }
+  .fw .fw-login { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 12px; border: 1px solid rgba(228, 189, 117, .55); border-radius: 999px; background: rgba(228, 189, 117, .1); color: #f3d89f; font-size: .78rem; font-weight: 700; white-space: nowrap; transition: background-color .18s, transform .18s; }
   .fw .fw-login svg { display: block; }
+  .fw-nav-action-icon { display: block; flex: none; }
+  .fw-nav-action-label { display: none; }
+  .fw-nav-actions { gap: 8px; }
+  .fw-nav-actions .language-control button { min-height: 44px; }
+  .fw .fw-nav-actions > .fw-btn { width: 44px; min-width: 44px; padding: 0; gap: 0; }
+  .fw .fw-nav-actions > .fw-btn > svg:last-child { display: none; }
   .fw .fw-login:hover { transform: translateY(-1px); background: rgba(228, 189, 117, .18); }
   .fw-brand { font-size: 1.15rem; }
   .fw h1 { font-size: clamp(1.75rem, 8vw, 2.2rem); line-height: 1.08; }
   .fw h2 { font-size: clamp(1.6rem, 6.5vw, 2rem); }
   .fw h3 { font-size: 1rem; }
   .fw .fw-btn-sm { padding: 0 13px; font-size: .78rem; }
-  .fw-hero { padding-top: 56px; }
+  .fw-hero { padding-top: 68px; }
   .fw-hero-actions .fw-btn { width: 100%; }
-  .fw-section { padding: 72px 0; }
+  .fw-section { padding: 82px 0; }
   .fw-grid-4, .fw-results { grid-template-columns: 1fr; }
   .fw-calc-card { gap: 17px; padding: 20px; border-radius: 20px; }
   .fw-results strong { font-size: 1.8rem; }
   .fw-plan { gap: 17px; padding: 23px; border-radius: 18px; }
   .fw-price { font-size: 2rem; }
   .fw-float { position: static; margin-top: 14px; }
-  .fw-cta-wrap { padding: 56px 0; }
+  .fw-cta-wrap { padding: 68px 0; }
   .fw-cta { gap: 20px; padding: 28px 20px; border-radius: 20px; }
   .fw-footer { gap: 12px; padding: 22px 0 30px; font-size: .75rem; }
   .fw-footer div { gap: 14px; }
 }
 @media (max-width: 380px) {
   .fw-wrap { width: min(100% - 28px, 1160px); }
-  .fw-nav-inner { height: auto; }
-  .fw-nav-actions { width: 100%; min-width: 0; justify-content: space-between; }
+  .fw-nav-inner { height: 60px; min-height: 60px; }
+  .fw-nav-actions { width: auto; min-width: 0; justify-content: flex-end; }
+  .fw-brand > span { display: none; }
   .fw-nav-actions > .fw-btn { min-width: 0; }
   .fw-brand { font-size: 1rem; }
   .fw-brand > :first-child { width: 29px; height: 29px; }
@@ -271,8 +279,8 @@ const Nav = memo(function Nav({ language, onChangeLanguage }) {
         </nav>
         <div className="fw-nav-actions">
           <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
-          <Link className="fw-login" to="/login"><LogIn size={15} aria-hidden="true" /><span>Sign in</span></Link>
-          <Link className="fw-btn fw-btn-gold fw-btn-sm" to="/signup">Create your store <ArrowRight size={15} /></Link>
+          <Link className="fw-login" to="/login" aria-label="Sign in" title="Sign in"><LogIn size={17} aria-hidden="true" /><span className="fw-nav-action-label">Sign in</span></Link>
+          <Link className="fw-btn fw-btn-gold fw-btn-sm" to="/signup" aria-label="Create your store" title="Create your store"><UserPlus className="fw-nav-action-icon" size={17} aria-hidden="true" /><span className="fw-nav-action-label">Create your store</span><ArrowRight size={15} /></Link>
         </div>
       </div>
     </header>

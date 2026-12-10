@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -119,7 +120,7 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
     <main className="customer-profile-page">
       <header className="customer-profile-header">
         <Link className="customer-profile-brand" to="/"><BrandLogo /><strong>FoodWell</strong></Link>
-        <div><LanguageControl language={language} onChange={onChangeLanguage} compact /><Link className="customer-profile-back" to="/">Browse restaurants</Link></div>
+        <div><LanguageControl language={language} onChange={onChangeLanguage} compact /><Link className="customer-profile-back" to="/" aria-label="Browse restaurants" title="Browse restaurants"><ArrowLeft size={16} /><span>Browse restaurants</span></Link></div>
       </header>
       <section className="customer-profile-content">
         {loading ? <div className="customer-profile-state" role="status">Loading your profile…</div> : customer ? (

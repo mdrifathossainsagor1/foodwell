@@ -1,6 +1,6 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { Minus, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
+import { Minus, Phone, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import SeatPicker from '../components/SeatPicker'
@@ -138,7 +138,7 @@ const css = `
 @keyframes fs-spin{to{transform:rotate(1turn)}}
 @media(max-width:960px){.fs-layout{grid-template-columns:minmax(0,1fr)}.fs-seal{display:none}.fs .fs-cartbar{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px;border-radius:99px;background:var(--green);color:#fff;box-shadow:0 14px 34px rgba(0,0,0,.3);font-weight:700;font-size:.9rem}.fs.has-cartbar .fs-footer{padding-bottom:100px}}
 @media(max-width:600px){.fs-hero{padding:38px 0 44px}.fs-layout{padding-top:30px}.fs .fs-search{width:100%}.fs-grid{gap:12px}.fs-product{flex-direction:row;contain-intrinsic-size:auto 150px}.fs-image{flex:none;width:108px;aspect-ratio:auto;align-self:stretch}.fs-details{min-width:0;padding:13px}.fs-panel,.fs-account{padding:18px}.fs .fs-phone{min-height:44px;padding:9px 13px;font-size:.74rem}.fs .fs-tabs button{min-height:44px}.fs .fs-categories button{min-height:44px}.fs .fs-row button{width:44px;height:44px}.fs .fs-link{min-height:44px;padding:8px}.fs .language-control button{min-height:44px}.fs .fs-brand h1{font-size:1.08rem}}
-@media(max-width:420px){.fs-wrap{width:calc(100% - 24px)}.fs-header-inner{min-height:66px;gap:8px;flex-wrap:wrap;padding-block:8px}.fs-header-actions{margin-left:auto}.fs-logo{width:40px;height:40px;border-radius:12px}.fs .fs-brand h1{font-size:.98rem;line-height:1.25}.fs-brand small{font-size:.66rem}.fs .fs-phone{max-width:112px;padding:7px 9px;font-size:.68rem;white-space:normal;text-align:center}.fs-hero{padding:30px 0 35px}.fs .fs-hero h2{font-size:clamp(1.7rem,8vw,2rem)}.fs-layout{padding:22px 0 45px}.fs .fs-menu-head h2{font-size:1.65rem}.fs-grid{gap:9px}.fs-image{width:84px}.fs-details{gap:5px;padding:9px}.fs .fs-details h3{font-size:.92rem}.fs-details p{font-size:.74rem;line-height:1.4}.fs-buy{gap:5px}.fs-buy strong{font-size:1.15rem}.fs .fs-buy button{min-height:44px;padding:0 10px;font-size:.74rem}.fs-panel,.fs-account{padding:14px;border-radius:18px}.fs .fs-panel h2,.fs .fs-account h2{font-size:1.35rem}.fs .fs-cartbar{left:10px;right:10px;bottom:calc(9px + env(safe-area-inset-bottom));gap:8px;padding:12px 15px;font-size:.82rem}.fs-serial{font-size:2.8rem}.fs-success{font-size:.82rem}}
+@media(max-width:420px){.fs-wrap{width:calc(100% - 24px)}.fs-header-inner{min-height:62px;gap:7px;flex-wrap:nowrap;padding-block:7px}.fs-header-actions{flex-wrap:nowrap;gap:5px;margin-left:auto}.fs-brand{gap:8px}.fs-brand>div{min-width:0}.fs-logo{width:36px;height:36px;border-radius:11px}.fs .fs-brand h1{overflow:hidden;font-size:.9rem;line-height:1.25;text-overflow:ellipsis;white-space:nowrap}.fs-brand small{overflow:hidden;font-size:.61rem;text-overflow:ellipsis;white-space:nowrap}.fs .fs-phone{width:44px;height:44px;justify-content:center;padding:0;border-radius:50%;font-size:0}.fs .fs-phone svg{width:16px;height:16px}.fs-hero{padding:30px 0 35px}.fs .fs-hero h2{font-size:clamp(1.7rem,8vw,2rem)}.fs-layout{padding:22px 0 45px}.fs .fs-menu-head h2{font-size:1.65rem}.fs-grid{gap:9px}.fs-image{width:84px}.fs-details{gap:5px;padding:9px}.fs .fs-details h3{font-size:.92rem}.fs-details p{font-size:.74rem;line-height:1.4}.fs-buy{gap:5px}.fs-buy strong{font-size:1.15rem}.fs .fs-buy button{min-height:44px;padding:0 10px;font-size:.74rem}.fs-panel,.fs-account{padding:14px;border-radius:18px}.fs .fs-panel h2,.fs .fs-account h2{font-size:1.35rem}.fs .fs-cartbar{left:10px;right:10px;bottom:calc(9px + env(safe-area-inset-bottom));gap:8px;padding:12px 15px;font-size:.82rem}.fs-serial{font-size:2.8rem}.fs-success{font-size:.82rem}}
 `
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
@@ -512,7 +512,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
           <div><h1>{restaurant.name}</h1><small>{restaurantLocation || 'Restaurant · Online ordering'}</small></div>
         </div>
         <div className="fs-header-actions">
-          {restaurant.phone && <a className="fs-phone" href={`tel:${restaurant.phone}`}>Call {restaurant.phone}</a>}
+          {restaurant.phone && <a className="fs-phone" href={`tel:${restaurant.phone}`} aria-label={`Call ${restaurant.phone}`} title={`Call ${restaurant.phone}`}><Phone size={17} aria-hidden="true" /><span>Call {restaurant.phone}</span></a>}
           <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
         </div>
         </div>

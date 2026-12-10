@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from 'react'
 import { Link, useLocation as useRouterLocation } from 'react-router-dom'
-import { ArrowRight, MapPin, Search, Star, Store, Navigation } from 'lucide-react'
+import { ArrowRight, LogIn, LogOut, MapPin, Navigation, Search, Star, Store, UserPlus, UserRound } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
@@ -17,17 +17,19 @@ const CSS = `
 
 .dp-top{background:radial-gradient(520px 300px at 100% 0,rgba(201,162,79,.26),transparent 70%),linear-gradient(165deg,#06180f,#0f3a2b 60%,#08211a);color:#fff}
 .dp-nav{position:sticky;top:0;z-index:20;background:var(--deep);border-bottom:1px solid rgba(255,255,255,.06)}
-.dp-nav-in{height:60px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dp-nav-in{height:64px;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .dp-brand{display:flex;align-items:center;gap:8px;color:inherit;text-decoration:none;font:600 1.2rem var(--serif);letter-spacing:.01em}
 .dp-brand img{width:30px;height:30px;border-radius:9px;object-fit:cover}
 .dp-actions{display:flex;align-items:center;gap:6px}
-.dp-btn{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:transparent;color:#fff;font:600 .8rem var(--sans);white-space:nowrap;cursor:pointer}
-.dp-btn.gold{background:var(--gold);border-color:var(--gold);color:#1e1606}
-.dp-greet{max-width:88px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--gold2);font-size:.76rem;font-weight:600}
+.dp-icon-btn{width:40px;height:40px;display:inline-flex;flex:none;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.22);border-radius:50%;background:transparent;color:#fff;text-decoration:none;cursor:pointer}
+.dp-icon-btn.gold{border-color:var(--gold);background:var(--gold);color:#1e1606}
+.dp-icon-btn:active{transform:scale(.96)}
 
-.dp-hero{padding:34px 0 0}
+.dp-hero{padding:58px 0 0}
+.dp-hero-eyebrow{display:inline-flex;align-items:center;gap:9px;margin-bottom:12px;color:var(--gold2);font-size:.72rem;font-weight:750;letter-spacing:.13em;text-transform:uppercase}
+.dp-hero-eyebrow i{width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 4px rgba(201,162,79,.16)}
 .dp-hero h1{margin:0 0 14px;font:500 clamp(2.15rem,9.5vw,4.8rem)/1.05 var(--serif);letter-spacing:-.02em;max-width:14ch;text-wrap:balance}
-.dp-hero p{margin:0;max-width:34rem;color:rgba(255,255,255,.74);font-size:1rem;line-height:1.6}
+.dp-hero p{margin:0;max-width:34rem;color:rgba(255,255,255,.74);font-size:1.02rem;line-height:1.7}
 
 .dp-panel{position:relative;z-index:2;margin:28px 0 -44px;padding:10px;border-radius:22px;background:#fff;box-shadow:0 0 0 1px rgba(201,162,79,.35),0 24px 48px -22px rgba(0,0,0,.55)}
 .dp-search{display:grid;grid-template-columns:1fr;gap:8px}
@@ -41,12 +43,8 @@ const CSS = `
 .dp-loc button{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--forest);font:600 .82rem var(--sans);cursor:pointer}
 .dp-loc small{color:var(--muted);font-size:.74rem;line-height:1.45}
 
-.dp-results{padding:68px 0 72px}
-.dp-chips{display:flex;gap:8px;overflow-x:auto;margin:0 -14px 26px;padding:2px 14px 6px;scroll-snap-type:x proximity;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-.dp-chips::-webkit-scrollbar{display:none}
-.dp-chip{flex:none;scroll-snap-align:start;min-height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--forest);font:600 .84rem var(--sans);cursor:pointer}
-.dp-chip[aria-pressed="true"]{background:var(--forest);border-color:var(--forest);color:#fff}
-.dp-heading{display:flex;flex-direction:column;gap:4px;margin-bottom:20px}
+.dp-results{padding:84px 0 88px}
+.dp-heading{display:flex;flex-direction:column;gap:6px;margin-bottom:26px}
 .dp-heading h2{margin:0;font:500 clamp(1.7rem,6vw,2.7rem)/1.15 var(--serif);letter-spacing:-.015em}
 .dp-heading small{color:var(--muted);font-size:.86rem}
 .dp-error{padding:12px 14px;border-radius:12px;background:#fff1ee;color:#a12d22;font-size:.9rem;margin:0 0 18px}
@@ -105,13 +103,12 @@ const CSS = `
 
 @media(min-width:640px){
   .dp-wrap{width:calc(100% - 56px)}
-  .dp-nav-in{height:68px}.dp-brand{font-size:1.35rem}.dp-brand img{width:34px;height:34px}
-  .dp-btn{padding:0 18px;font-size:.84rem}.dp-greet{max-width:200px;font-size:.86rem}
-  .dp-hero{padding-top:56px}.dp-hero p{font-size:1.08rem}
+  .dp-nav-in{height:72px}.dp-brand{font-size:1.35rem}.dp-brand img{width:34px;height:34px}
+  .dp-hero{padding-top:70px}.dp-hero p{font-size:1.08rem}
   .dp-panel{margin:40px 0 -52px;padding:14px;border-radius:26px}
   .dp-search{grid-template-columns:1fr 1fr}.dp-go-btn{grid-column:1/-1}
   .dp-loc{flex-direction:row;align-items:center;gap:12px;padding:12px 6px 2px}
-  .dp-results{padding:92px 0 88px}.dp-chips{margin:0 0 30px;padding:2px 0 6px}
+  .dp-results{padding:96px 0 104px}
   .dp-heading{flex-direction:row;justify-content:space-between;align-items:flex-end}
   .dp-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
   .dp-footer-in{flex-direction:row;align-items:center;justify-content:space-between}
@@ -125,14 +122,30 @@ const CSS = `
   .dp-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:26px}
   .dp-card{transition:box-shadow .2s,transform .2s}
   .dp-card:hover{transform:translateY(-4px);box-shadow:0 0 0 1px rgba(201,162,79,.6),0 26px 46px -26px rgba(15,58,43,.45)}
-  .dp-btn:hover{background:rgba(255,255,255,.12)}.dp-btn.gold:hover{background:#d6b261}
   .dp-open:hover{background:#d8b366}
 }
-@media(max-width:359px){.dp-nav .dp-brand span{display:none}}
 @media(max-width:420px){
-  .dp-nav-in{height:auto;min-height:60px;flex-wrap:wrap;padding-block:8px}
-  .dp-brand{flex:1 0 100%}
-  .dp-actions{width:100%;justify-content:center;flex-wrap:wrap}
+  .dp-wrap{width:calc(100% - 24px)}
+  .dp-nav-in{height:60px;gap:7px}
+  .dp-brand{gap:6px;font-size:1.04rem}
+  .dp-brand img{width:28px;height:28px}
+  .dp-actions{gap:4px}
+  .dp-actions .language-control{gap:0;padding:2px}
+  .dp-actions .language-control button{min-height:44px;padding-inline:5px;font-size:9px}
+  .dp-icon-btn{width:44px;height:44px}
+  .dp-icon-btn svg{width:16px;height:16px}
+  .dp-hero{padding-top:38px}
+  .dp-hero-eyebrow{font-size:.64rem;letter-spacing:.1em}
+  .dp-hero h1{font-size:clamp(2rem,10vw,2.65rem)}
+  .dp-panel{margin-top:22px;border-radius:18px}
+  .dp-results{padding:76px 0 72px}
+  .dp-heading{margin-bottom:20px}
+  .dp-body{padding:16px}
+  .dp-footer{padding-top:30px}
+}
+@media(max-width:360px){
+  .dp-nav .dp-brand span{display:none}
+  .dp-brand{flex:0 0 auto}
 }
 @media(prefers-reduced-motion:reduce){.dp *{animation:none!important;transition:none!important}}
 `
@@ -249,12 +262,6 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
     return runSearch(division, district)
   }
 
-  const pickDivision = (item) => {
-    setDivision(item)
-    setDistrict('')
-    runSearch(item, '')
-  }
-
   const useLocation = () => {
     if (!navigator.geolocation) return setError('Location access is not supported.')
     setLoading(true)
@@ -321,14 +328,13 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
               <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
               {customer ? (
                 <>
-                  <Link className="dp-greet" to="/customer/profile">{bn ? 'আমার প্রোফাইল' : 'My Profile'}</Link>
-                  <span className="dp-greet">{bn ? `স্বাগতম, ${customer.name}` : `Hi, ${customer.name}`}</span>
-                  <button className="dp-btn" type="button" disabled={customerBusy} onClick={signOutCustomer}>{bn ? 'লগআউট' : 'Sign out'}</button>
+                  <Link className="dp-icon-btn" to="/customer/profile" aria-label={bn ? 'আমার প্রোফাইল' : 'My profile'} title={bn ? 'আমার প্রোফাইল' : 'My profile'}><UserRound size={18} /></Link>
+                  <button className="dp-icon-btn" type="button" aria-label={bn ? 'লগআউট' : 'Sign out'} title={bn ? 'লগআউট' : 'Sign out'} disabled={customerBusy} onClick={signOutCustomer}><LogOut size={17} /></button>
                 </>
               ) : (
                 <>
-                  <button className="dp-btn" type="button" onClick={() => openAccess('login')}>{bn ? 'লগইন' : 'Login'}</button>
-                  <button className="dp-btn gold" type="button" onClick={() => openAccess('signup')}>{bn ? 'সাইন আপ' : 'Sign up'}</button>
+                  <button className="dp-icon-btn" type="button" aria-label={bn ? 'লগইন' : 'Sign in'} title={bn ? 'লগইন' : 'Sign in'} onClick={() => openAccess('login')}><LogIn size={17} /></button>
+                  <button className="dp-icon-btn gold" type="button" aria-label={bn ? 'সাইন আপ' : 'Sign up'} title={bn ? 'সাইন আপ' : 'Sign up'} onClick={() => openAccess('signup')}><UserPlus size={17} /></button>
                 </>
               )}
             </div>
@@ -337,6 +343,7 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
 
         <section className="dp-hero">
           <div className="dp-wrap">
+            <span className="dp-hero-eyebrow"><i aria-hidden="true" />{bn ? 'আপনার এলাকার বাছাই করা স্বাদ' : 'A better way to discover local food'}</span>
             <h1>{bn ? 'আপনার কাছের সঠিক স্টোর খুঁজুন।' : 'Find the right store near you.'}</h1>
             <p>{bn ? 'কাছের স্টোর, রেটিং ও খাবারের রিভিউ দেখে বিশ্বাসযোগ্য জায়গা থেকে অর্ডার করুন।' : 'Compare local stores, ratings and food reviews, then order from the place you trust.'}</p>
 
@@ -367,10 +374,6 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
 
       <section className="dp-results">
         <div className="dp-wrap">
-          <div className="dp-chips" role="group" aria-label={bn ? 'বিভাগ অনুযায়ী দেখুন' : 'Browse by division'}>
-            <button className="dp-chip" type="button" aria-pressed={!division} onClick={() => pickDivision('')}>{bn ? 'সব' : 'All'}</button>
-            {divisions.map((item) => <button key={item} className="dp-chip" type="button" aria-pressed={division === item} onClick={() => pickDivision(item)}>{item}</button>)}
-          </div>
           <div className="dp-heading">
             <h2>{searched ? (bn ? 'আপনার কাছের স্টোর' : 'Stores near you') : (bn ? 'জনপ্রিয় স্টোর' : 'Popular stores')}</h2>
             {!showSkeleton && <small>{stores.length} {bn ? 'টি স্টোর পাওয়া গেছে' : 'stores found'}</small>}

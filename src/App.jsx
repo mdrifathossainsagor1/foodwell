@@ -25,16 +25,21 @@ function App() {
   const [language, setLanguage] = useState(getSavedLanguage)
   const languageRef = useRef(language)
   const [csrfToken, setCsrfToken] = useState('')
+  const csrfTokenRef = useRef(csrfToken)
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
   const [serverError, setServerError] = useState('')
   const [adminExists, setAdminExists] = useState(null)
   const [cloudflareRuntime, setCloudflareRuntime] = useState(false)
-  const request = useCallback((path, options) => apiRequest(path, options, csrfToken), [csrfToken])
+  const request = useCallback((path, options) => apiRequest(path, options, csrfTokenRef.current), [])
   const changeLanguage = (nextLanguage) => {
     saveLanguage(nextLanguage)
     setLanguage(nextLanguage)
   }
+
+  useEffect(() => {
+    csrfTokenRef.current = csrfToken
+  }, [csrfToken])
 
   useEffect(() => observeDocumentTranslations(() => languageRef.current), [])
   useEffect(() => {
@@ -47,20 +52,25 @@ function App() {
     let active = true
     const initialize = async () => {
       try {
-        const health = await apiRequest('/api/health')
-        if (active) setCloudflareRuntime(health.runtime === 'cloudflare-workers')
-        const session = await apiRequest('/api/auth/csrf')
+        const [healthResult, sessionResult] = await Promise.allSettled([
+          apiRequest('/api/health'),
+          apiRequest('/api/auth/csrf'),
+        ])
         if (!active) return
-        setCsrfToken(session.csrfToken)
-        const adminStatus = await apiRequest('/api/auth/admin-status')
+        if (healthResult.status === 'rejected') throw healthResult.reason
+        if (sessionResult.status === 'rejected') throw sessionResult.reason
+        setCloudflareRuntime(healthResult.value.runtime === 'cloudflare-workers')
+        setCsrfToken(sessionResult.value.csrfToken)
+
+        const [adminResult, userResult] = await Promise.allSettled([
+          apiRequest('/api/auth/admin-status'),
+          apiRequest('/api/auth/me'),
+        ])
         if (!active) return
-        setAdminExists(adminStatus.adminExists)
-        try {
-          const result = await apiRequest('/api/auth/me')
-          if (active) setUser(result.user)
-        } catch (error) {
-          if (!error.message.includes('sign in')) throw error
-        }
+        if (adminResult.status === 'rejected') throw adminResult.reason
+        setAdminExists(adminResult.value.adminExists)
+        if (userResult.status === 'fulfilled') setUser(userResult.value.user)
+        else if (!userResult.reason.message.includes('sign in')) throw userResult.reason
       } catch (error) {
         if (active) setServerError(error.message)
       } finally {
