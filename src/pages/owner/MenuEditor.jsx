@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Check, X } from 'lucide-react'
+import { compressImageFile } from '../../imageCompression'
 
 export default function MenuEditor({ item, categories, onAddCategory, onSubmit, onClose, busy }) {
   const [preview, setPreview] = useState(item.image_path ? `${window.location.origin}${item.image_path}` : '')
@@ -7,6 +8,7 @@ export default function MenuEditor({ item, categories, onAddCategory, onSubmit, 
   const [newCategory, setNewCategory] = useState('')
   const [categoryError, setCategoryError] = useState('')
   const [categoryBusy, setCategoryBusy] = useState(false)
+  const [imageError, setImageError] = useState('')
   const saveCategory = async () => {
     const name = newCategory.trim()
     if (!name) return
@@ -33,7 +35,18 @@ export default function MenuEditor({ item, categories, onAddCategory, onSubmit, 
         <label>Description<input name="description" maxLength="300" defaultValue={item.description} /></label>
         <label>Promotion badge (optional)<input name="promotionLabel" maxLength="80" defaultValue={item.promotion_label || ''} placeholder="Best seller · 10% off" /></label>
         <label>Price (৳)<input name="price" type="number" min="1" max="10000000" step="1" required defaultValue={item.price} /></label>
-        <label className="upload-field">Product photo<input name="image" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPreview(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : preview)} /><small>Choose a file from your device. JPEG, PNG or WebP, max 5 MB. No image URL.</small>{preview && <img className="product-preview" src={preview} alt="Selected product preview" />}</label>
+        <label className="upload-field">Product photo<input name="image" type="file" accept="image/jpeg,image/png,image/webp" onChange={async (event) => {
+          const file = event.target.files?.[0]
+          if (!file) return
+          setImageError('')
+          try {
+            const compressed = await compressImageFile(file)
+            const transfer = new DataTransfer()
+            transfer.items.add(compressed)
+            event.target.files = transfer.files
+            setPreview(URL.createObjectURL(compressed))
+          } catch (error) { setImageError(error.message) }
+        }} /><small>JPEG, PNG or WebP. Images are automatically compressed to 500 KB or less.</small>{imageError && <small className="form-error" role="alert">{imageError}</small>}{preview && <img className="product-preview" src={preview} alt="Selected product preview" />}</label>
         {item.id &&         <label className="checkbox-label"><input type="hidden" name="isAvailable" value={item.is_available ? 'true' : 'false'} /><input type="checkbox" checked={Boolean(item.is_available)} onChange={(event) => { event.currentTarget.form.elements.namedItem('isAvailable').value = String(event.currentTarget.checked) }} /> Available in public store</label>}
         <div className="modal-buttons"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={busy}><Check size={16} /> Save item</button></div>
       </form>

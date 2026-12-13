@@ -3,6 +3,7 @@ import { Check } from 'lucide-react'
 import LanguageControl from '../../components/LanguageControl'
 import StoreQrCard from '../../components/StoreQrCard'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../../locationData'
+import { compressImageFile } from '../../imageCompression'
 
 export default function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy, language, onChangeLanguage }) {
   const [preview, setPreview] = useState(restaurant.logo_path ? `${window.location.origin}${restaurant.logo_path}` : '')
@@ -12,6 +13,17 @@ export default function StoreSettings({ restaurant, paymentMethods, onSavePaymen
   const [detailLocation, setDetailLocation] = useState(restaurant.detail_location || restaurant.address || '')
   const [coordinates, setCoordinates] = useState({ latitude: restaurant.latitude || '', longitude: restaurant.longitude || '' })
   const [locationBusy, setLocationBusy] = useState(false)
+  const [scheduleMode, setScheduleMode] = useState(() => {
+    try { return JSON.parse(restaurant.opening_schedule || '{}').mode || 'always' } catch { return 'always' }
+  })
+  const [weeklySchedule, setWeeklySchedule] = useState(() => {
+    try { return JSON.parse(restaurant.opening_schedule || '{}').weekly || {} } catch { return {} }
+  })
+  const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+  const updateDay = (day, field, value) => setWeeklySchedule((current) => ({
+    ...current,
+    [day]: { open: '09:00', close: '22:00', enabled: true, ...(current[day] || {}), [field]: value },
+  }))
   const submit = async (event) => {
     setError('')
     try { await onSubmit(event) } catch (submitError) { setError(submitError.message) }
@@ -51,7 +63,7 @@ export default function StoreSettings({ restaurant, paymentMethods, onSavePaymen
           <label>Store URL slug<input name="slug" required maxLength="50" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" defaultValue={restaurant.slug} /><small>Public link: /store/{restaurant.slug}</small></label>
           <label>Contact phone<input name="phone" maxLength="40" defaultValue={restaurant.phone} /></label>
           <div className="form-columns">
-            <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict(''); setArea('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
+            <label>Division<select name="division" required value={division} onChange={(event) => { setDivision(event.target.value); setDistrict('') }}><option value="" disabled>Select division</option>{divisions.map((item) => <option key={item}>{item}</option>)}</select></label>
             <label>District<select name="district" required value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!division}><option value="" disabled>Select district</option>{(districtsByDivision[division] || []).map((item) => <option key={item}>{item}</option>)}</select></label>
           </div>
           <label>Detailed location / address<textarea name="detailLocation" rows="2" maxLength="500" value={detailLocation} onChange={(event) => setDetailLocation(event.target.value)} /></label>
@@ -65,10 +77,37 @@ export default function StoreSettings({ restaurant, paymentMethods, onSavePaymen
           <label className="full-span">Store description<textarea name="description" rows="3" maxLength="700" defaultValue={restaurant.description} /></label>
           <label className="full-span">Store promotion<textarea name="promotionText" rows="2" maxLength="300" defaultValue={restaurant.promotion_text || ''} placeholder="Example: Weekend offer · 10% off family meals" /><small>This promotion appears on your customer storefront and premium menu card.</small></label>
         </div>
-        <label className="upload-field">Restaurant logo<input name="logo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setPreview(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : '')} /><small>JPEG, PNG or WebP; maximum 5 MB.</small>{preview && <img className="logo-preview" src={preview} alt="Restaurant logo preview" />}</label>
+        <label className="upload-field">Restaurant logo<input name="logo" type="file" accept="image/jpeg,image/png,image/webp" onChange={async (event) => {
+          const file = event.target.files?.[0]
+          if (!file) return
+          try {
+            const compressed = await compressImageFile(file)
+            const transfer = new DataTransfer()
+            transfer.items.add(compressed)
+            event.target.files = transfer.files
+            setPreview(URL.createObjectURL(compressed))
+          } catch (compressionError) { setError(compressionError.message) }
+        }} /><small>JPEG, PNG or WebP. Images are automatically compressed to 500 KB or less.</small>{preview && <img className="logo-preview" src={preview} alt="Restaurant logo preview" />}</label>
         <div className="store-prepayment-settings">
           <label className="checkbox-label"><input type="checkbox" name="prepaymentRequired" value="true" defaultChecked={Boolean(restaurant.prepayment_required)} /> Require customers to pay before placing online orders</label>
+          <label className="checkbox-label"><input type="checkbox" name="scheduledPrepaymentRequired" value="true" defaultChecked={Boolean(restaurant.scheduled_prepayment_required)} /> Require advance payment for scheduled orders</label>
           <small>Select this only after adding at least one active receiving account below.</small>
+        </div>
+        <div className="store-hours-settings">
+          <div className="section-heading"><div><h2>Store open and close</h2><p>Manually control availability or use an automatic weekly schedule.</p></div></div>
+          <input type="hidden" name="openingSchedule" value={JSON.stringify({ mode: scheduleMode, weekly: weeklySchedule })} />
+          <label className="checkbox-label"><input type="checkbox" name="isStoreOpen" value="true" defaultChecked={Boolean(restaurant.is_store_open)} /> Store is currently open</label>
+          <label>Automatic schedule<select value={scheduleMode} onChange={(event) => setScheduleMode(event.target.value)}><option value="always">Always open unless manually closed</option><option value="weekly">Use weekly opening hours</option></select></label>
+          {scheduleMode === 'weekly' && <div className="store-weekly-schedule">
+            {dayNames.map((day, dayIndex) => {
+              const schedule = weeklySchedule[String(dayIndex)] || {}
+              return <div className="store-day-row" key={day}>
+                <label className="checkbox-label"><input type="checkbox" checked={Boolean(schedule.enabled)} onChange={(event) => updateDay(String(dayIndex), 'enabled', event.target.checked)} /> {day}</label>
+                <label>Opens<input type="time" value={schedule.open || '09:00'} disabled={!schedule.enabled} onChange={(event) => updateDay(String(dayIndex), 'open', event.target.value)} /></label>
+                <label>Closes<input type="time" value={schedule.close || '22:00'} disabled={!schedule.enabled} onChange={(event) => updateDay(String(dayIndex), 'close', event.target.value)} /></label>
+              </div>
+            })}
+          </div>}
         </div>
         <p className="subtle-copy">The public store is visible only after a platform admin activates your subscription.</p>
         {error && <div className="form-error" role="alert">{error}</div>}

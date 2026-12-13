@@ -1,6 +1,6 @@
 const COOKIE_NAME = 'restaurant.sid'
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 500 * 1024
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' }
 
 class HttpError extends Error {
@@ -216,7 +216,7 @@ async function readBody(request) {
 
 function validateImage(file) {
   if (!(file instanceof File) || file.size === 0) fail(400, 'Choose an image file to upload.')
-  if (file.size > MAX_UPLOAD_BYTES) fail(413, 'Image must be 5 MB or smaller.')
+  if (file.size > MAX_UPLOAD_BYTES) fail(413, 'Image must be 500 KB or smaller.')
   return file.arrayBuffer().then((buffer) => {
     const bytes = new Uint8Array(buffer)
     const png = bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value)
@@ -321,7 +321,7 @@ async function getRestaurant(env, restaurantId) {
 }
 
 async function findAvailableStore(env, slug) {
-  return dbFirst(env, `
+  const restaurant = await dbFirst(env, `
     SELECT r.*, COALESCE(p.max_products, 0) AS plan_max_products,
       COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
       COALESCE(p.daily_order_limit, 0) AS plan_daily_order_limit
@@ -329,6 +329,23 @@ async function findAvailableStore(env, slug) {
     WHERE r.slug = ? COLLATE NOCASE AND r.is_active = 1 AND r.subscription_status = 'active'
       AND (r.subscription_expires_at IS NULL OR r.subscription_expires_at > ?)
   `, slug, new Date().toISOString())
+  if (!restaurant) return null
+  if (!restaurant.is_store_open) return null
+  let schedule = {}
+  try { schedule = JSON.parse(restaurant.opening_schedule || '{}') } catch { schedule = {} }
+  if (schedule.mode === 'weekly') {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Dhaka', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date()).reduce((result, part) => ({ ...result, [part.type]: part.value }), {})
+    const dayMap = { Sun: '0', Mon: '1', Tue: '2', Wed: '3', Thu: '4', Fri: '5', Sat: '6' }
+    const row = schedule.weekly?.[dayMap[parts.weekday]]
+    const current = parts.hour + ':' + parts.minute
+    if (!row?.enabled || !row.open || !row.close) return null
+    if (row.close > row.open) {
+      if (current < row.open || current >= row.close) return null
+    } else if (current < row.open && current >= row.close) return null
+  }
+  return restaurant
 }
 
 async function getDailyOrderUsage(env, restaurantId, dailyOrderLimit = 0) {
@@ -808,6 +825,18 @@ async function addOrderSeats(env, orders) {
 async function createOrder(env, restaurant, input, source, customerId = null, orderOptions = {}) {
   const name = cleanText(input.customerName || (source === 'pos' ? 'Walk-in customer' : ''), 'Customer name', 100, { required: true })
   const phone = source === 'store' ? normalizePhone(input.customerPhone) : cleanText(input.customerPhone || '', 'Phone number', 40)
+  const scheduledAtRaw = source === 'store' ? cleanText(input.scheduledAt || '', 'Scheduled order time', 40) : ''
+  let scheduledAt = ''
+  if (scheduledAtRaw) {
+    const scheduledDate = new Date(scheduledAtRaw)
+    if (Number.isNaN(scheduledDate.getTime())) fail(400, 'Choose a valid scheduled order time.')
+    const earliest = Date.now() + 30 * 60 * 1000
+    const latest = Date.now() + 30 * 24 * 60 * 60 * 1000
+    if (scheduledDate.getTime() < earliest || scheduledDate.getTime() > latest) {
+      fail(400, 'Scheduled orders must be between 30 minutes and 30 days from now.')
+    }
+    scheduledAt = scheduledDate.toISOString()
+  }
   const fulfillment = input.fulfillmentType
   const validFulfillment = source === 'store'
     ? (restaurant.fulfillment_mode === 'pickup_only' ? ['pickup', 'dine_in'].includes(fulfillment) : ['delivery', 'pickup', 'dine_in'].includes(fulfillment))
@@ -845,22 +874,24 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
   const total = subtotal + tax
   const orderId = crypto.randomUUID()
   const preparationTimeMinutes = Number(restaurant.preparation_time_minutes) || 20
-  const storePaymentMethod = source === 'store' && restaurant.prepayment_required
+  const scheduledPrepaymentRequired = Boolean(scheduledAt && restaurant.scheduled_prepayment_required)
+  const requiresStorePrepayment = source === 'store' && (restaurant.prepayment_required || scheduledPrepaymentRequired)
+  const storePaymentMethod = requiresStorePrepayment
     ? await dbFirst(env, `SELECT p.id,p.name,a.receive_number FROM restaurant_payment_accounts a
       JOIN mfs_providers p ON p.id=a.provider_id
       WHERE a.restaurant_id=? AND a.provider_id=? AND a.is_active=1 AND p.is_active=1`,
     restaurant.id, cleanText(input.paymentMethodId, 'Payment method', 80, { required: true }))
     : null
-  if (source === 'store' && restaurant.prepayment_required && !storePaymentMethod) fail(400, 'Choose an active store payment method.')
+  if (requiresStorePrepayment && !storePaymentMethod) fail(400, 'Choose an active store payment method.')
   const paymentMethod = source === 'pos' ? cleanText(input.paymentMethod || '', 'Payment method', 30, { required: orderOptions.requirePaymentMethod ?? true })
     : storePaymentMethod?.name || ''
-  const paymentReference = source === 'store' && restaurant.prepayment_required
+  const paymentReference = requiresStorePrepayment
     ? cleanText(input.paymentReference, 'Payment transaction reference', 100, { required: true }) : ''
-  const paymentSenderNumber = source === 'store' && restaurant.prepayment_required
+  const paymentSenderNumber = requiresStorePrepayment
     ? normalizePhone(input.paymentSenderNumber) : ''
   const paymentReceiverNumber = storePaymentMethod?.receive_number || ''
-  const proofPath = source === 'store' && restaurant.prepayment_required ? input.paymentProofPath || '' : ''
-  const requiresPrepayment = source === 'store' && restaurant.prepayment_required ? 1 : 0
+  const proofPath = requiresStorePrepayment ? input.paymentProofPath || '' : ''
+  const requiresPrepayment = requiresStorePrepayment ? 1 : 0
   const day = dhakaDate()
   const usageDay = day
   const dailyOrderLimit = Number(restaurant.plan_daily_order_limit) || 0
@@ -885,11 +916,11 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
     INSERT INTO orders (id, restaurant_id, order_number, source, customer_name, customer_phone, customer_id,branch_id,table_id,
       delivery_address, fulfillment_type, notes, status, payment_status, payment_method, payment_reference,
       preparation_time_minutes, estimated_ready_at, payment_proof_path, payment_sender_number,
-      payment_receiver_number, requires_prepayment, order_day, daily_serial, subtotal, tax, total, created_at)
+      payment_receiver_number, requires_prepayment, scheduled_at, order_day, daily_serial, subtotal, tax, total, created_at)
     SELECT ?, ?, nums.next_number,
       ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, seq.last_serial, ?, ?, ?, ?
+    ?, ?, seq.last_serial, ?, ?, ?, ?
     FROM order_number_sequences nums JOIN order_daily_sequences seq ON seq.restaurant_id = nums.restaurant_id
       AND seq.order_day = ? WHERE nums.restaurant_id = ?
       AND EXISTS (SELECT 1 FROM restaurant_daily_order_usage usage
@@ -898,7 +929,7 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
     orderId, restaurant.id, source, name, phone, customerId, branch.id, table?.id || null, address, fulfillment, notes,
     'pending', orderOptions.paymentStatus || (source === 'pos' ? 'paid' : 'unpaid'),
     paymentMethod, paymentReference, preparationTimeMinutes, '', proofPath, paymentSenderNumber, paymentReceiverNumber,
-    requiresPrepayment,
+    requiresPrepayment, scheduledAt,
     day, subtotal, tax, total, createdAt, day, restaurant.id, restaurant.id, usageDay, orderId,
   )
   const insertItems = items.map((item) => env.DB.prepare(`
@@ -1839,6 +1870,11 @@ async function handleApi(request, env, ctx) {
     const fulfillmentMode = cleanText(input.fulfillmentMode, 'Order fulfillment mode', 30, { required: true })
     if (!['pickup_only', 'pickup_delivery'].includes(fulfillmentMode)) fail(400, 'Choose pickup only or pickup and delivery.')
     const prepaymentRequired = input.prepaymentRequired === 'true' ? 1 : 0
+    const scheduledPrepaymentRequired = input.scheduledPrepaymentRequired === 'true' ? 1 : 0
+    const isStoreOpen = input.isStoreOpen === 'true' ? 1 : 0
+    let openingSchedule = {}
+    try { openingSchedule = JSON.parse(cleanText(input.openingSchedule || '{}', 'Opening schedule', 5000)) } catch { fail(400, 'Opening schedule is invalid.') }
+    if (!['always', 'weekly'].includes(openingSchedule.mode)) fail(400, 'Choose a valid store opening schedule.')
     const paymentInstructions = cleanText(input.paymentInstructions || '', 'Payment instructions', 1000)
     if (prepaymentRequired) {
       const methods = await dbFirst(env, `SELECT COUNT(*) AS count FROM restaurant_payment_accounts a
@@ -1854,9 +1890,11 @@ async function handleApi(request, env, ctx) {
       paymentQr = input.paymentQr instanceof File && input.paymentQr.size ? await uploadImage(env, input.paymentQr) : current.payment_qr_path
       await dbRun(env, `UPDATE restaurants SET name=?,slug=?,phone=?,address=?,division=?,district=?,area=?,detail_location=?,
         latitude=?,longitude=?,description=?,promotion_text=?,logo_path=?,fulfillment_mode=?,preparation_time_minutes=?,
-        max_seats_per_order=?,prepayment_required=?,payment_instructions=?,payment_qr_path=? WHERE id=?`,
+        max_seats_per_order=?,prepayment_required=?,scheduled_prepayment_required=?,is_store_open=?,opening_schedule=?,
+        payment_instructions=?,payment_qr_path=? WHERE id=?`,
       name, slug, phone, address, division, district, area, detailLocation, latitudeValue, longitudeValue, description,
-      promotionText, logo, fulfillmentMode, preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired, paymentInstructions, paymentQr, user.restaurant_id)
+      promotionText, logo, fulfillmentMode, preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired,
+      scheduledPrepaymentRequired, isStoreOpen, JSON.stringify(openingSchedule), paymentInstructions, paymentQr, user.restaurant_id)
     } catch (error) {
       if (logo !== current.logo_path) await deleteImage(env, logo)
       if (paymentQr !== current.payment_qr_path) await deleteImage(env, paymentQr)
@@ -1962,7 +2000,7 @@ async function handleApi(request, env, ctx) {
     const receiveNumber = isActive || rawReceiveNumber ? normalizePhone(rawReceiveNumber, { required: isActive }) : ''
     if (!isActive) {
       const restaurant = await getRestaurant(env, user.restaurant_id)
-      if (restaurant.prepayment_required) {
+      if (restaurant.prepayment_required || (input.scheduledAt && restaurant.scheduled_prepayment_required)) {
         const remaining = await dbFirst(env, `SELECT COUNT(*) AS count FROM restaurant_payment_accounts a
           JOIN mfs_providers p ON p.id=a.provider_id AND p.is_active=1
           WHERE a.restaurant_id=? AND a.is_active=1 AND a.provider_id!=?`, user.restaurant_id, provider.id)
@@ -2223,7 +2261,7 @@ async function handleApi(request, env, ctx) {
       `, restaurant.id, date)
     const menu = await dbAll(env, `SELECT id,name,category,description,price,image_path,promotion_label FROM menu_items
       WHERE restaurant_id=? AND is_available=1 ORDER BY category,name`, restaurant.id)
-    const paymentMethods = restaurant.prepayment_required
+    const paymentMethods = (restaurant.prepayment_required || restaurant.scheduled_prepayment_required)
       ? await dbAll(env, `SELECT p.id,p.name,a.receive_number FROM restaurant_payment_accounts a
         JOIN mfs_providers p ON p.id=a.provider_id WHERE a.restaurant_id=? AND a.is_active=1 AND p.is_active=1 ORDER BY p.name`, restaurant.id)
       : []
@@ -2236,6 +2274,9 @@ async function handleApi(request, env, ctx) {
         tax_rate: restaurant.tax_rate, fulfillment_mode: restaurant.fulfillment_mode,
         preparation_time_minutes: restaurant.preparation_time_minutes,
         prepayment_required: restaurant.prepayment_required, payment_instructions: restaurant.payment_instructions,
+        scheduled_prepayment_required: restaurant.scheduled_prepayment_required,
+        is_store_open: restaurant.is_store_open,
+        opening_schedule: restaurant.opening_schedule,
         payment_qr_path: restaurant.payment_qr_path,
         daily_order_limit: restaurant.plan_daily_order_limit,
         max_seats_per_order: restaurant.max_seats_per_order,
@@ -2328,7 +2369,7 @@ async function handleApi(request, env, ctx) {
     cleanText(input.deliveryAddress || '', 'Delivery address', 500, { required: input.fulfillmentType === 'delivery' })
     cleanText(input.notes || '', 'Order note', 500)
     await validateOrderItems(env, restaurant.id, input.items)
-    if (restaurant.prepayment_required) {
+    if (restaurant.prepayment_required || (input.scheduledAt && restaurant.scheduled_prepayment_required)) {
       cleanText(input.paymentReference, 'Payment transaction reference', 100, { required: true })
       cleanText(input.paymentSenderNumber, 'Sender mobile number', 40, { required: true })
       cleanText(input.paymentMethodId, 'Payment method', 80, { required: true })
@@ -2348,8 +2389,8 @@ async function handleApi(request, env, ctx) {
         paymentSenderNumber: order.payment_sender_number,
         paymentReceiverNumber: order.payment_receiver_number,
         preparationTimeMinutes: order.preparation_time_minutes,
-        paymentInstructions: restaurant.prepayment_required ? restaurant.payment_instructions : '',
-        paymentQrPath: restaurant.prepayment_required ? restaurant.payment_qr_path : '',
+        paymentInstructions: (restaurant.prepayment_required || (order.scheduled_at && restaurant.scheduled_prepayment_required)) ? restaurant.payment_instructions : '',
+        paymentQrPath: (restaurant.prepayment_required || (order.scheduled_at && restaurant.scheduled_prepayment_required)) ? restaurant.payment_qr_path : '',
         subtotal: order.subtotal, tax: order.tax, total: order.total,
       },
     }, 201)

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { getLocale } from '../../i18n'
 import OwnerOrders from './OwnerOrders'
@@ -7,10 +8,15 @@ const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), 
 
 export default function OwnerDashboard({ overview, orders, setSection }) {
   const { restaurant, summary } = overview
+  const [now] = useState(() => Date.now())
   const sales = orders.filter((order) => order.payment_status === 'paid' && order.status !== 'cancelled')
     .reduce((sum, order) => sum + order.total, 0)
+  const expiry = restaurant.subscription_expires_at ? new Date(restaurant.subscription_expires_at).getTime() : 0
+  const daysUntilExpiry = expiry ? Math.ceil((expiry - now) / (24 * 60 * 60 * 1000)) : null
+  const expirySoon = restaurant.subscription_status === 'active' && daysUntilExpiry !== null && daysUntilExpiry >= 0 && daysUntilExpiry <= 5
   return (
     <section className="owner-page">
+      {expirySoon && <div className="notice-banner warning subscription-expiry-notice"><strong>Renew before {displayDate(restaurant.subscription_expires_at)}</strong><span>{daysUntilExpiry === 0 ? 'Your subscription expires today.' : `Your subscription expires in ${daysUntilExpiry} day${daysUntilExpiry === 1 ? '' : 's'}.`} Renew now to keep your store open and accepting orders.</span><button className="text-button" onClick={() => setSection('subscription')}>Renew subscription <ArrowUpRight size={14} /></button></div>}
       {restaurant.subscription_status !== 'active' && <div className="notice-banner warning">Your store is not public yet. Choose a monthly plan and request admin approval to start accepting customer orders.<button className="text-button" onClick={() => setSection('subscription')}>View plans <ArrowUpRight size={14} /></button></div>}
       <div className="stats-grid">
         <Stat label="Recorded sales" value={money(sales)} note="Paid orders, excluding cancellations" />

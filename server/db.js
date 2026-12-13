@@ -81,6 +81,12 @@ db.exec(`
     preparation_time_minutes INTEGER NOT NULL DEFAULT 20
       CHECK (preparation_time_minutes BETWEEN 5 AND 240),
     prepayment_required INTEGER NOT NULL DEFAULT 0,
+    scheduled_prepayment_required INTEGER NOT NULL DEFAULT 0,
+    is_store_open INTEGER NOT NULL DEFAULT 1,
+    opening_schedule TEXT NOT NULL DEFAULT '{}',
+    scheduled_prepayment_required INTEGER NOT NULL DEFAULT 0,
+    is_store_open INTEGER NOT NULL DEFAULT 1,
+    opening_schedule TEXT NOT NULL DEFAULT '{}',
     payment_instructions TEXT NOT NULL DEFAULT '',
     payment_qr_path TEXT NOT NULL DEFAULT '',
     daily_view_limit INTEGER NOT NULL DEFAULT 0 CHECK (daily_view_limit >= 0),
@@ -215,6 +221,7 @@ db.exec(`
     payment_sender_number TEXT NOT NULL DEFAULT '',
     payment_receiver_number TEXT NOT NULL DEFAULT '',
     requires_prepayment INTEGER NOT NULL DEFAULT 0,
+    scheduled_at TEXT,
     order_day TEXT,
     daily_serial INTEGER,
     subtotal INTEGER NOT NULL,
@@ -421,6 +428,9 @@ addColumnIfMissing('restaurants', 'fulfillment_mode', "TEXT NOT NULL DEFAULT 'pi
 addColumnIfMissing('restaurants', 'preparation_time_minutes', 'INTEGER NOT NULL DEFAULT 20 CHECK (preparation_time_minutes BETWEEN 5 AND 240)')
 addColumnIfMissing('restaurants', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('restaurants', 'prepayment_required', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('restaurants', 'scheduled_prepayment_required', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('restaurants', 'is_store_open', 'INTEGER NOT NULL DEFAULT 1')
+addColumnIfMissing('restaurants', 'opening_schedule', "TEXT NOT NULL DEFAULT '{}'")
 addColumnIfMissing('restaurants', 'payment_instructions', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('restaurants', 'payment_qr_path', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('restaurants', 'max_seats_per_order', 'INTEGER NOT NULL DEFAULT 1 CHECK (max_seats_per_order BETWEEN 1 AND 100)')
@@ -453,6 +463,7 @@ addColumnIfMissing('orders', 'preparation_time_minutes', 'INTEGER NOT NULL DEFAU
 addColumnIfMissing('orders', 'estimated_ready_at', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'payment_proof_path', "TEXT NOT NULL DEFAULT ''")
 addColumnIfMissing('orders', 'requires_prepayment', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('orders', 'scheduled_at', 'TEXT')
 db.exec(`CREATE TABLE IF NOT EXISTS order_seats (
   order_id TEXT NOT NULL,
   table_id TEXT NOT NULL,

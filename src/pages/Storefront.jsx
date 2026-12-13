@@ -138,7 +138,7 @@ const css = `
 @keyframes fs-spin{to{transform:rotate(1turn)}}
 @media(max-width:960px){.fs-layout{grid-template-columns:minmax(0,1fr)}.fs-seal{display:none}.fs .fs-cartbar{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px;border-radius:99px;background:var(--green);color:#fff;box-shadow:0 14px 34px rgba(0,0,0,.3);font-weight:700;font-size:.9rem}.fs.has-cartbar .fs-footer{padding-bottom:100px}}
 @media(max-width:600px){.fs-hero{padding:38px 0 44px}.fs-layout{padding-top:30px}.fs .fs-search{width:100%}.fs-grid{gap:12px}.fs-product{flex-direction:row;contain-intrinsic-size:auto 150px}.fs-image{flex:none;width:108px;aspect-ratio:auto;align-self:stretch}.fs-details{min-width:0;padding:13px}.fs-panel,.fs-account{padding:18px}.fs .fs-phone{min-height:44px;padding:9px 13px;font-size:.74rem}.fs .fs-tabs button{min-height:44px}.fs .fs-categories button{min-height:44px}.fs .fs-row button{width:44px;height:44px}.fs .fs-link{min-height:44px;padding:8px}.fs .language-control button{min-height:44px}.fs .fs-brand h1{font-size:1.08rem}}
-@media(max-width:420px){.fs-wrap{width:calc(100% - 24px)}.fs-header-inner{min-height:62px;gap:7px;flex-wrap:nowrap;padding-block:7px}.fs-header-actions{flex-wrap:nowrap;gap:5px;margin-left:auto}.fs-brand{gap:8px}.fs-brand>div{min-width:0}.fs-logo{width:36px;height:36px;border-radius:11px}.fs .fs-brand h1{overflow:hidden;font-size:.9rem;line-height:1.25;text-overflow:ellipsis;white-space:nowrap}.fs-brand small{overflow:hidden;font-size:.61rem;text-overflow:ellipsis;white-space:nowrap}.fs .fs-phone{width:44px;height:44px;justify-content:center;padding:0;border-radius:50%;font-size:0}.fs .fs-phone svg{width:16px;height:16px}.fs-hero{padding:30px 0 35px}.fs .fs-hero h2{font-size:clamp(1.7rem,8vw,2rem)}.fs-layout{padding:22px 0 45px}.fs .fs-menu-head h2{font-size:1.65rem}.fs-grid{gap:9px}.fs-image{width:84px}.fs-details{gap:5px;padding:9px}.fs .fs-details h3{font-size:.92rem}.fs-details p{font-size:.74rem;line-height:1.4}.fs-buy{gap:5px}.fs-buy strong{font-size:1.15rem}.fs .fs-buy button{min-height:44px;padding:0 10px;font-size:.74rem}.fs-panel,.fs-account{padding:14px;border-radius:18px}.fs .fs-panel h2,.fs .fs-account h2{font-size:1.35rem}.fs .fs-cartbar{left:10px;right:10px;bottom:calc(9px + env(safe-area-inset-bottom));gap:8px;padding:12px 15px;font-size:.82rem}.fs-serial{font-size:2.8rem}.fs-success{font-size:.82rem}}
+@media(max-width:420px){.fs-wrap{width:calc(100% - 24px)}.fs-header-inner{min-height:62px;gap:7px;flex-wrap:nowrap;padding-block:7px}.fs-header-actions{flex-wrap:nowrap;gap:5px;margin-left:auto}.fs-brand{align-items:flex-start;gap:8px}.fs-brand>div{min-width:0}.fs-logo{width:36px;height:36px;border-radius:11px}.fs .fs-brand h1{font-size:.9rem;line-height:1.25;overflow-wrap:anywhere}.fs-brand small{display:block;max-width:210px;font-size:.66rem;line-height:1.35;overflow-wrap:anywhere}.fs .fs-phone{width:44px;height:44px;justify-content:center;padding:0;border-radius:50%;font-size:0}.fs .fs-phone svg{width:16px;height:16px}.fs-hero{padding:30px 0 35px}.fs .fs-hero h2{font-size:clamp(1.7rem,8vw,2rem)}.fs-layout{padding:22px 0 45px}.fs .fs-menu-head h2{font-size:1.65rem}.fs-grid{gap:9px}.fs-image{width:84px}.fs-details{gap:5px;padding:9px}.fs .fs-details h3{font-size:.92rem}.fs-details p{font-size:.74rem;line-height:1.4}.fs-buy{gap:5px}.fs-buy strong{font-size:1.15rem}.fs .fs-buy button{min-height:44px;padding:0 10px;font-size:.74rem}.fs-panel,.fs-account{padding:14px;border-radius:18px}.fs .fs-panel h2,.fs .fs-account h2{font-size:1.35rem}.fs .fs-cartbar{left:10px;right:10px;bottom:calc(9px + env(safe-area-inset-bottom));gap:8px;padding:12px 15px;font-size:.82rem}.fs-serial{font-size:2.8rem}.fs-success{font-size:.82rem}}
 `
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
@@ -190,6 +190,12 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const [accountError, setAccountError] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
   const [seatAvailabilityError, setSeatAvailabilityError] = useState('')
+  const [scheduledOrder, setScheduledOrder] = useState(false)
+  const [scheduledAt, setScheduledAt] = useState('')
+  const [scheduledOptions] = useState(() => Array.from({ length: 12 }, (_, index) => {
+    const date = new Date(Date.now() + (index + 1) * 30 * 60 * 1000)
+    return { value: date.toISOString(), label: date.toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Dhaka' }) }
+  }))
 
   useEffect(() => {
     let active = true
@@ -412,6 +418,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         paymentReference: formData.get('paymentReference'),
         paymentMethodId: formData.get('paymentMethodId'),
         paymentSenderNumber: formData.get('paymentSenderNumber'),
+        scheduledAt: scheduledAt || undefined,
         branchId: isDineIn
           ? orderTable?.branch_id || record.selectedBranch?.id
           : record.selectedBranch?.id,
@@ -447,6 +454,8 @@ export default function Storefront({ request, language, onChangeLanguage }) {
       setFulfillmentChoice(restaurant.fulfillment_mode === 'pickup_only' ? 'pickup' : 'delivery')
       setSelectedTableId('')
       setSelectedSeatNumbers([])
+      setScheduledOrder(false)
+      setScheduledAt('')
       request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
         .then((history) => setCustomerOrders(history.orders))
         .catch((historyError) => setAccountError(historyError.message))
@@ -496,6 +505,8 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const orderUsage = record.orderUsage
   const orderLimitReached = Boolean(orderUsage?.orderLimitReached)
   const isQrTable = Boolean(record.selectedTable)
+  const requiresScheduledPrepayment = Boolean(scheduledOrder && restaurant.scheduled_prepayment_required)
+  const requiresPrepayment = Boolean(restaurant.prepayment_required || requiresScheduledPrepayment)
   const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0)
   const showCartBar = itemCount > 0 && !success
   const restaurantLocation = [restaurant.detail_location || restaurant.address, restaurant.district, restaurant.division]
@@ -568,12 +579,20 @@ export default function Storefront({ request, language, onChangeLanguage }) {
                   setSearchParams(nextParams)
                 }}>{record.branches.map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
                 <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => { setFulfillmentChoice(event.target.value); setSelectedTableId(record.selectedTable?.id || ''); setSelectedSeatNumbers([]) }}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}{canDineIn && <option value="dine_in">Dine in</option>}<option value="pickup">Pickup</option></select></label>
+                <div className="fs-schedule">
+                  <label className="checkbox-label"><input type="checkbox" checked={scheduledOrder} onChange={(event) => { setScheduledOrder(event.target.checked); if (!event.target.checked) setScheduledAt('') }} /> Schedule this order</label>
+                  {scheduledOrder && <label>Coming to collect/eat or receive on<select name="scheduledAt" required value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)}>
+                    <option value="" disabled>Choose an available time</option>
+                    {scheduledOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
+                  </select></label>}
+                  {scheduledOrder && <small>Choose at least 30 minutes ahead. The restaurant can confirm the exact time.</small>}
+                </div>
                 {fulfillment === 'dine_in' && <label>Dining table{isQrTable ? <input value={`${record.selectedTable.table_number}${record.selectedTable.name ? ` · ${record.selectedTable.name}` : ''}`} readOnly /> : <select required value={selectedTableId} onChange={(event) => { setSelectedTableId(event.target.value); setSelectedSeatNumbers([]) }}><option value="" disabled>Choose your table</option>{record.tables.map((table) => <option key={table.id} value={table.id}>Table {table.table_number}{table.name ? ` · ${table.name}` : ''} · up to {table.capacity}</option>)}</select>}</label>}
                 {fulfillment === 'dine_in' && selectedOrderTable && <SeatPicker table={selectedOrderTable} limit={seatLimit} selected={selectedSeatNumbers} onChange={setSelectedSeatNumbers} className="fs-seat-picker" />}
                 {fulfillment === 'dine_in' && seatAvailabilityError && <div className="fs-error" role="alert">Could not refresh seat availability: {seatAvailabilityError}</div>}
                 {fulfillment === 'delivery' && <label>Delivery address<input name="deliveryAddress" required maxLength="500" autoComplete="street-address" /></label>}
                 <label>Order note (optional)<textarea name="notes" rows="2" maxLength="500" /></label>
-                {Boolean(restaurant.prepayment_required) && <>
+                {requiresPrepayment && <>
                   <div className="fs-pay">
                     <strong>How to pay</strong>
                     <p className="fs-payment-instructions">{restaurant.payment_instructions || 'Send the order total to one of the payment numbers below. Then select the provider you used and enter your sender number and transaction ID.'}</p>
@@ -588,7 +607,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
                 </>}
               </div>
               {orderError && <div className="fs-error" role="alert">{orderError}</div>}
-              <div className="fs-hint">{restaurant.prepayment_required ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
+              <div className="fs-hint">{requiresPrepayment ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
               <button className="fs-primary" disabled={!customer || !cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && (!selectedOrderTable || !selectedSeatNumbers.length))}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : !customer ? 'Sign in to order' : `Send order request · ${money(subtotal + tax)}`}</button>
             </form>
           )}
