@@ -44,6 +44,8 @@ const css = `
 .fs-seal span,.fs-seal small{font-size:.66rem;letter-spacing:.24em}
 .fs-seal strong{margin:8px 0;font-family:var(--serif);font-size:2.3rem;font-weight:500;line-height:1}
 .fs-quota{display:grid;gap:4px;margin-top:22px;padding:17px 20px;border:1px solid #e3bd6b;border-radius:15px;background:#fff4d9;font-size:.88rem}
+.fs-closed-notice{border-color:#b56b4b;background:#fff0e9;color:#67351f}
+.fs-account-top{margin-top:24px}
 .fs-layout{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:34px;align-items:start;padding:46px 0 64px}
 .fs-menu{min-width:0}
 .fs-menu-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:18px}
@@ -398,6 +400,10 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const submitOrder = async (event) => {
     event.preventDefault()
     if (!cart.length) return
+    if (!record.restaurant.is_store_open) {
+      setOrderError('This store is currently closed and cannot accept orders.')
+      return
+    }
     const form = event.currentTarget
     setBusy(true)
     setOrderError('')
@@ -541,6 +547,18 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         </div>
       </section>
       {orderLimitReached && <section className="fs-wrap fs-quota" role="status"><strong>Online orders are temporarily paused</strong><span>This restaurant has reached its daily order capacity. You can still browse the menu; please contact the restaurant directly for assistance.</span></section>}
+      {!restaurant.is_store_open && <section className="fs-wrap fs-quota fs-closed-notice" role="status"><strong>This store is currently closed</strong><span>You can still browse the menu and view your account. New orders will be available when the store reopens.</span></section>}
+
+      {!customer && <section className="fs-wrap fs-account-top">
+        <CustomerAccount
+          customer={customer}
+          orders={customerOrders}
+          error={accountError}
+          busy={accountBusy}
+          onSignOut={signOutCustomer}
+          onReview={submitOrderReview}
+        />
+      </section>}
 
       <section className="fs-wrap fs-layout">
         <div className="fs-menu">
@@ -550,14 +568,14 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         </div>
 
         <aside className="fs-side" id="checkout">
-          <CustomerAccount
+          {customer && <CustomerAccount
             customer={customer}
             orders={customerOrders}
             error={accountError}
             busy={accountBusy}
             onSignOut={signOutCustomer}
             onReview={submitOrderReview}
-          />
+          />}
           {success ? (
             <div className="fs-panel fs-success"><span className="fs-success-icon"><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p>{success.table_number && <b>Table {success.table_number} · Seats {success.seat_numbers.join(', ')}</b>}<small className="fs-eyebrow">TODAY'S ORDER SERIAL</small><strong className="fs-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b><div className="fs-note"><strong>Estimated preparation: about {success.preparationTimeMinutes || restaurant.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order. You’ll see an expected ready time and status updates in your account.</span></div>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="fs-pay"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="fs-primary" onClick={() => setSuccess(null)}>Place another order</button></div>
           ) : (
@@ -608,7 +626,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
               </div>
               {orderError && <div className="fs-error" role="alert">{orderError}</div>}
               <div className="fs-hint">{requiresPrepayment ? 'Your order will remain pending until the restaurant verifies your payment.' : 'This submits an order request. The restaurant will contact you to confirm availability and payment.'}</div>
-              <button className="fs-primary" disabled={!customer || !cart.length || busy || orderLimitReached || (fulfillment === 'dine_in' && (!selectedOrderTable || !selectedSeatNumbers.length))}>{busy ? 'Sending order…' : orderLimitReached ? 'Online ordering paused' : !customer ? 'Sign in to order' : `Send order request · ${money(subtotal + tax)}`}</button>
+              <button className="fs-primary" disabled={!customer || !cart.length || busy || orderLimitReached || !restaurant.is_store_open || (fulfillment === 'dine_in' && (!selectedOrderTable || !selectedSeatNumbers.length))}>{busy ? 'Sending order…' : !restaurant.is_store_open ? 'Store closed' : orderLimitReached ? 'Online ordering paused' : !customer ? 'Sign in to order' : `Send order request · ${money(subtotal + tax)}`}</button>
             </form>
           )}
         </aside>

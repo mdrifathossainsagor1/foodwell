@@ -330,22 +330,24 @@ async function findAvailableStore(env, slug) {
       AND (r.subscription_expires_at IS NULL OR r.subscription_expires_at > ?)
   `, slug, new Date().toISOString())
   if (!restaurant) return null
-  if (!restaurant.is_store_open) return null
+  return restaurant
+}
+
+function isStoreOpenNow(restaurant) {
+  if (!restaurant.is_store_open) return false
   let schedule = {}
   try { schedule = JSON.parse(restaurant.opening_schedule || '{}') } catch { schedule = {} }
-  if (schedule.mode === 'weekly') {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Dhaka', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-    }).formatToParts(new Date()).reduce((result, part) => ({ ...result, [part.type]: part.value }), {})
-    const dayMap = { Sun: '0', Mon: '1', Tue: '2', Wed: '3', Thu: '4', Fri: '5', Sat: '6' }
-    const row = schedule.weekly?.[dayMap[parts.weekday]]
-    const current = parts.hour + ':' + parts.minute
-    if (!row?.enabled || !row.open || !row.close) return null
-    if (row.close > row.open) {
-      if (current < row.open || current >= row.close) return null
-    } else if (current < row.open && current >= row.close) return null
-  }
-  return restaurant
+  if (schedule.mode !== 'weekly') return true
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Dhaka', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date()).reduce((result, part) => ({ ...result, [part.type]: part.value }), {})
+  const dayMap = { Sun: '0', Mon: '1', Tue: '2', Wed: '3', Thu: '4', Fri: '5', Sat: '6' }
+  const row = schedule.weekly?.[dayMap[parts.weekday]]
+  const current = parts.hour + ':' + parts.minute
+  if (!row?.enabled || !row.open || !row.close) return false
+  return row.close > row.open
+    ? current >= row.open && current < row.close
+    : current >= row.open || current < row.close
 }
 
 async function getDailyOrderUsage(env, restaurantId, dailyOrderLimit = 0) {
@@ -2275,7 +2277,7 @@ async function handleApi(request, env, ctx) {
         preparation_time_minutes: restaurant.preparation_time_minutes,
         prepayment_required: restaurant.prepayment_required, payment_instructions: restaurant.payment_instructions,
         scheduled_prepayment_required: restaurant.scheduled_prepayment_required,
-        is_store_open: restaurant.is_store_open,
+        is_store_open: isStoreOpenNow(restaurant),
         opening_schedule: restaurant.opening_schedule,
         payment_qr_path: restaurant.payment_qr_path,
         daily_order_limit: restaurant.plan_daily_order_limit,
@@ -2360,6 +2362,7 @@ async function handleApi(request, env, ctx) {
   if (storeOrderRoute && method === 'POST') {
     const restaurant = await findAvailableStore(env, storeOrderRoute.slug)
     if (!restaurant) fail(404, 'This restaurant store is not available.')
+    if (!isStoreOpenNow(restaurant)) fail(409, 'This store is currently closed and cannot accept orders.')
     if (typeof input.items === 'string') {
       try { input.items = JSON.parse(input.items) } catch { fail(400, 'Order items are invalid.') }
     }

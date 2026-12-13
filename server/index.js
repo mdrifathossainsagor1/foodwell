@@ -663,7 +663,7 @@ function isStoreOpenNow(restaurant) {
 }
 
 function findAvailableStore(slug) {
-  const restaurant = db.prepare(`
+  return db.prepare(`
     SELECT r.*, COALESCE(p.max_products, 0) AS plan_max_products,
       COALESCE(p.daily_view_limit, 0) AS plan_daily_view_limit,
       COALESCE(p.daily_order_limit, 0) AS plan_daily_order_limit
@@ -672,7 +672,6 @@ function findAvailableStore(slug) {
     WHERE r.slug = ? COLLATE NOCASE AND r.is_active = 1 AND r.subscription_status = 'active'
       AND (r.subscription_expires_at IS NULL OR r.subscription_expires_at > ?)
   `).get(slug, new Date().toISOString())
-  return restaurant && isStoreOpenNow(restaurant) ? restaurant : null
 }
 
 function getDhakaDate(date = new Date()) {
@@ -2238,7 +2237,7 @@ app.get('/api/store/:slug', (req, res) => {
     max_seats_per_order: restaurant.max_seats_per_order,
     prepayment_required: restaurant.prepayment_required,
     scheduled_prepayment_required: restaurant.scheduled_prepayment_required,
-    is_store_open: restaurant.is_store_open,
+    is_store_open: isStoreOpenNow(restaurant),
     opening_schedule: restaurant.opening_schedule,
     payment_instructions: restaurant.prepayment_required ? restaurant.payment_instructions : '',
     daily_order_limit: restaurant.plan_daily_order_limit,
@@ -2478,6 +2477,7 @@ app.post('/api/store/:slug/customer/orders/:orderId/review', (req, res) => {
 app.post('/api/store/:slug/orders', async (req, res) => {
   const restaurant = findAvailableStore(req.params.slug)
   if (!restaurant) throw httpError(404, 'This restaurant store is not available.')
+  if (!isStoreOpenNow(restaurant)) throw httpError(409, 'This store is currently closed and cannot accept orders.')
   if (typeof req.body.items === 'string') {
     try {
       req.body.items = JSON.parse(req.body.items)
