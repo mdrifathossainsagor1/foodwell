@@ -179,7 +179,7 @@ function createCardSvg({ width, height, language, restaurantName, fulfillmentMod
   const fulfillment = fulfillmentMode === 'pickup_only'
     ? (isBangla ? 'শুধু পিকআপ' : 'PICKUP ORDERS')
     : (isBangla ? 'পিকআপ  ·  ডেলিভারি' : 'PICKUP  ·  DELIVERY')
-  const taglineFirst = isBangla ? 'লাইনে না দাঁড়িয়ে' : 'Order without waiting'
+  const taglineFirst = isBangla ? '' : ''
   const taglineSecond = isBangla ? 'অর্ডার করুন এখানে' : 'Order here'
   const tagFirstSize = isBangla ? 19 : 17
   const tagSecondSize = isBangla ? 29 : 27
