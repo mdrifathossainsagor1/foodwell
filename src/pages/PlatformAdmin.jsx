@@ -5,7 +5,6 @@ import {
   LogOut, Plus, RefreshCw, Star, Store, Trash2, X,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
-import LanguageControl from '../components/LanguageControl'
 import ReportsPanel from '../components/ReportsPanel'
 import StoreQrCard from '../components/StoreQrCard'
 import { createPasswordCredential, derivePasswordProof } from '../passwordProof'
@@ -14,7 +13,7 @@ import { getLocale } from '../i18n'
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
 const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium' }) : '—'
 
-export default function PlatformAdmin({ request, user, onLogout, cloudflareRuntime, language, onChangeLanguage }) {
+export default function PlatformAdmin({ request, user, onLogout, cloudflareRuntime }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedSection = searchParams.get('section') || 'overview'
   const section = ['overview', 'restaurants', 'reviews', 'reports', 'plans', 'tutorials', 'payments', 'referrals', 'old-orders', 'security'].includes(requestedSection)
@@ -506,7 +505,6 @@ export default function PlatformAdmin({ request, user, onLogout, cloudflareRunti
         {section === 'referrals' && <ReferralManagement data={referralData} onCreate={createReferral} onUpdate={updateReferral} onUpdateCommission={updateCommission} busy={busy} onRefresh={loadReferrals} />}
         {section === 'old-orders' && <OrderRetentionManagement data={oldOrderData} loading={oldOrdersLoading} busy={busy} onDelete={deleteOldOrder} onPurge={purgeOldOrders} onRefresh={loadOldOrders} />}
         {section === 'security' && <>
-          <div className="language-settings-card"><div><strong>Language</strong><small>Choose the language used across FoodWell on this device.</small></div><LanguageControl language={language} onChange={onChangeLanguage} /></div>
           <AdminSecurity onSubmit={changePassword} busy={busy} />
         </>}
       </main>

@@ -1,12 +1,11 @@
 import { lazy, Suspense, useState } from 'react'
 import { Clock3, MapPin, Save, Store, WalletCards } from 'lucide-react'
-import LanguageControl from '../../components/LanguageControl'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../../locationData'
 import { compressImageFile } from '../../imageCompression'
 
 const StoreQrCard = lazy(() => import('../../components/StoreQrCard'))
 
-export default function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy, language, onChangeLanguage }) {
+export default function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy }) {
   const [preview, setPreview] = useState(restaurant.logo_path ? `${window.location.origin}${restaurant.logo_path}` : '')
   const [error, setError] = useState('')
   const [division, setDivision] = useState(restaurant.division || '')
@@ -69,7 +68,6 @@ export default function StoreSettings({ restaurant, paymentMethods, onSavePaymen
           <span>{manualOpen ? 'Manually open' : 'Manually closed'}</span>
         </div>
       </header>
-      <div className="language-settings-card"><div><strong>Language</strong><small>Choose the language used across FoodWell on this device.</small></div><LanguageControl language={language} onChange={onChangeLanguage} /></div>
       <form className="settings-form" onSubmit={submit}>
         <div className="section-heading"><div><span className="eyebrow">YOUR STOREFRONT</span><h2>Public store details</h2><p>Customers see these details on your online restaurant store.</p></div></div>
         <div className="settings-fields">

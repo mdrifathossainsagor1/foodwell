@@ -7,7 +7,6 @@ import {
 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import BrandLogo from '../components/BrandLogo'
-import LanguageControl from '../components/LanguageControl'
 import SeatPicker from '../components/SeatPicker'
 import ReportsPanel from '../components/ReportsPanel'
 import { getLocale } from '../i18n'
@@ -131,7 +130,7 @@ async function downloadMenuCard(restaurant, items) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export default function OwnerApp({ request, user, onLogout, language, onChangeLanguage }) {
+export default function OwnerApp({ request, user, onLogout }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedSection = searchParams.get('section')
     || (searchParams.get('setup') === 'subscription' ? 'subscription' : 'dashboard')
@@ -657,7 +656,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
             </div>
           </section>
         )}
-        {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} language={language} onChangeLanguage={onChangeLanguage} />}
+        {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} />}
         {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} paymentMethods={paymentMethods} payments={subscriptionPayments} onSubmit={requestSubscription} busy={busy} />}
         <footer className="owner-support-footer"><strong>FoodWell support & policies</strong><nav><Link to="/contact">Contact Us</Link><Link to="/faq">FAQ</Link><Link to="/tutorial">Tutorial / Help</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link><Link to="/refund">Refund Policy</Link></nav></footer>
       </main>
