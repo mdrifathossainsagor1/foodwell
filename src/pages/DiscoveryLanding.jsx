@@ -2,7 +2,6 @@ import { memo, useEffect, useState } from 'react'
 import { Link, useLocation as useRouterLocation } from 'react-router-dom'
 import { ArrowRight, LogIn, LogOut, MapPin, Navigation, Search, Star, Store, UserPlus, UserRound } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
-import LanguageControl from '../components/LanguageControl'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
 
 /* Static CSS: defined once outside the component, mobile-first, no external fonts or requests. */
@@ -252,7 +251,7 @@ const StoreCard = memo(function StoreCard({ store, bn, index }) {
 
 const SkeletonCard = () => <div className="dp-skel" aria-hidden="true"><i className="a" /><i className="b" /><i className="c" /></div>
 
-export default function DiscoveryLanding({ request, language, onChangeLanguage }) {
+export default function DiscoveryLanding({ request, language }) {
   const location = useRouterLocation()
   const storageKey = `foodwell:discovery:${location.key}`
   const [division, setDivision] = useState(() => {
@@ -403,7 +402,6 @@ export default function DiscoveryLanding({ request, language, onChangeLanguage }
           <div className="dp-wrap dp-nav-in">
             <Link className="dp-brand" to="/"><BrandLogo /><span>FoodWell</span></Link>
             <div className="dp-actions">
-              <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
               {customer ? (
                 <>
                   <Link className="dp-icon-btn" to="/customer/profile" aria-label={bn ? 'আমার প্রোফাইল' : 'My profile'} title={bn ? 'আমার প্রোফাইল' : 'My profile'}><UserRound size={18} /></Link>
