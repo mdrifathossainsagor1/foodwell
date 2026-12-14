@@ -478,6 +478,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_order_seats_active_table_seat
   ON order_seats(table_id, seat_number) WHERE is_reserved=1;
 CREATE INDEX IF NOT EXISTS idx_order_seats_order ON order_seats(order_id);`)
 addColumnIfMissing('menu_items', 'promotion_label', "TEXT NOT NULL DEFAULT ''")
+addColumnIfMissing('menu_items', 'stock_quantity', 'INTEGER CHECK (stock_quantity IS NULL OR stock_quantity >= 0)')
+addColumnIfMissing('order_items', 'stock_deducted', 'INTEGER NOT NULL DEFAULT 0 CHECK (stock_deducted IN (0,1))')
 db.exec(`CREATE TABLE IF NOT EXISTS restaurant_menu_categories (
   id TEXT PRIMARY KEY,
   restaurant_id TEXT NOT NULL,

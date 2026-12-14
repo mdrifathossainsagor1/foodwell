@@ -762,9 +762,12 @@ async function validateOrderItems(env, restaurantId, requestedItems) {
   }
   const items = []
   for (const [id, quantity] of quantities) {
-    const item = await dbFirst(env, `SELECT id, name, price FROM menu_items
+    const item = await dbFirst(env, `SELECT id, name, price, stock_quantity FROM menu_items
       WHERE restaurant_id = ? AND id = ? AND is_available = 1`, restaurantId, id)
     if (!item) fail(400, 'A selected item is unavailable. Refresh the menu and try again.')
+    if (item.stock_quantity !== null && quantity > item.stock_quantity) {
+      fail(409, `${item.name} has only ${item.stock_quantity} left in stock.`)
+    }
     items.push({ ...item, quantity })
   }
   return items
@@ -914,6 +917,9 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
       SELECT ?, ?, COALESCE(MAX(daily_serial), -1) + 1 FROM orders WHERE restaurant_id = ? AND order_day = ?
     ON CONFLICT (restaurant_id, order_day) DO UPDATE SET last_serial = order_daily_sequences.last_serial + 1
   `).bind(restaurant.id, day, restaurant.id, day)
+  const stockGuards = items.map(() => `AND NOT EXISTS (
+    SELECT 1 FROM menu_items WHERE restaurant_id=? AND id=? AND stock_quantity IS NOT NULL AND stock_quantity < ?
+  )`).join('\n')
   const orderInsert = env.DB.prepare(`
     INSERT INTO orders (id, restaurant_id, order_number, source, customer_name, customer_phone, customer_id,branch_id,table_id,
       delivery_address, fulfillment_type, notes, status, payment_status, payment_method, payment_reference,
@@ -927,22 +933,29 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
       AND seq.order_day = ? WHERE nums.restaurant_id = ?
       AND EXISTS (SELECT 1 FROM restaurant_daily_order_usage usage
         WHERE usage.restaurant_id=? AND usage.usage_day=? AND usage.reservation_id=?)
+      ${stockGuards}
   `).bind(
     orderId, restaurant.id, source, name, phone, customerId, branch.id, table?.id || null, address, fulfillment, notes,
     'pending', orderOptions.paymentStatus || (source === 'pos' ? 'paid' : 'unpaid'),
     paymentMethod, paymentReference, preparationTimeMinutes, '', proofPath, paymentSenderNumber, paymentReceiverNumber,
     requiresPrepayment, scheduledAt,
-    day, subtotal, tax, total, createdAt, day, restaurant.id, restaurant.id, usageDay, orderId,
+    day, subtotal, tax, total, createdAt,     day, restaurant.id, restaurant.id, usageDay, orderId,
+    ...items.flatMap((item) => [restaurant.id, item.id, item.quantity]),
   )
+  const decrementStock = items.map((item) => env.DB.prepare(`UPDATE menu_items SET stock_quantity=stock_quantity-?
+    WHERE id=? AND restaurant_id=? AND stock_quantity IS NOT NULL AND EXISTS (SELECT 1 FROM orders WHERE id=?)`)
+    .bind(item.quantity, item.id, restaurant.id, orderId))
   const insertItems = items.map((item) => env.DB.prepare(`
-    INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity)
-    SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM orders WHERE id=?)
-  `).bind(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity, orderId))
+    INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity, stock_deducted)
+    SELECT ?, ?, ?, ?, ?, ?, CASE WHEN EXISTS (
+      SELECT 1 FROM menu_items WHERE id=? AND stock_quantity IS NOT NULL
+    ) THEN 1 ELSE 0 END WHERE EXISTS (SELECT 1 FROM orders WHERE id=?)
+  `).bind(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity, item.id, orderId))
   const insertSeats = seatNumbers.map((seatNumber) => env.DB.prepare(`INSERT INTO order_seats
     (order_id,table_id,seat_number,is_reserved,created_at)
     SELECT ?,?,?,1,? WHERE EXISTS (SELECT 1 FROM orders WHERE id=?)`)
     .bind(orderId, table.id, seatNumber, createdAt, orderId))
-  const statements = [reserveDailyOrder, orderNumberSequence, dailySequence, orderInsert, ...insertItems, ...insertSeats]
+  const statements = [reserveDailyOrder, orderNumberSequence, dailySequence, orderInsert, ...decrementStock, ...insertItems, ...insertSeats]
   if (requiresPrepayment) {
     statements.push(env.DB.prepare(`INSERT INTO store_order_payment_transactions
       (restaurant_id,transaction_id,order_id,created_at)
@@ -952,6 +965,17 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
   try {
     const results = await env.DB.batch(statements)
     if (!results[3]?.meta?.changes) {
+      for (const item of items) {
+        const latest = await dbFirst(env, `SELECT stock_quantity FROM menu_items
+          WHERE restaurant_id=? AND id=? AND is_available=1`, restaurant.id, item.id)
+        if (latest && latest.stock_quantity !== null && latest.stock_quantity < item.quantity) {
+          if (results[0]?.meta?.changes) {
+            await dbRun(env, `UPDATE restaurant_daily_order_usage SET order_count=MAX(0,order_count-1)
+              WHERE restaurant_id=? AND usage_day=?`, restaurant.id, usageDay)
+          }
+          fail(409, `${item.name} has only ${latest.stock_quantity} left in stock.`)
+        }
+      }
       fail(409, 'This restaurant has reached its daily order limit. Please contact the restaurant or try again tomorrow.')
     }
   } catch (error) {
@@ -1625,12 +1649,20 @@ async function handleApi(request, env, ctx) {
       ? order.payment_status === 'paid' && order.payment_method ? order.payment_method : 'Cash'
       : order.payment_method
     try {
-      await env.DB.batch([
+      const statements = []
+      if (nextStatus === 'cancelled') statements.push(env.DB.prepare(`UPDATE menu_items SET stock_quantity=stock_quantity+(
+        SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=? AND menu_item_id=menu_items.id AND stock_deducted=1
+      ) WHERE stock_quantity IS NOT NULL AND id IN (
+        SELECT menu_item_id FROM order_items WHERE order_id=? AND stock_deducted=1
+      ) AND EXISTS (SELECT 1 FROM orders WHERE id=? AND status!='cancelled')`)
+        .bind(order.id, order.id, order.id))
+      statements.push(
         env.DB.prepare('UPDATE orders SET status=?,estimated_ready_at=?,payment_status=?,payment_method=? WHERE id=? AND restaurant_id=? AND branch_id=?')
           .bind(nextStatus, estimatedReadyAt, paymentStatus, paymentMethod, order.id, staff.restaurant_id, staff.branch_id),
         env.DB.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
           .bind(['completed', 'cancelled'].includes(nextStatus) ? 0 : 1, order.id),
-      ])
+      )
+      await env.DB.batch(statements)
     } catch (error) {
       if (String(error.message).includes('order_seats.table_id')
         || String(error.message).includes('idx_order_seats_active_table_seat')) {
@@ -2048,7 +2080,13 @@ async function handleApi(request, env, ctx) {
     const description = cleanText(input.description || '', 'Item description', 300)
     const promotionLabel = cleanText(input.promotionLabel || '', 'Promotion label', 80)
     const price = Number(input.price)
+    const stockQuantity = input.stockQuantity === '' || input.stockQuantity === 'null' || input.stockQuantity === undefined
+      ? null
+      : Number(input.stockQuantity)
     if (!Number.isSafeInteger(price) || price < 1 || price > 10000000) fail(400, 'Enter a valid price greater than zero.')
+    if (stockQuantity !== null && (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > 1000000)) {
+      fail(400, 'Enter a valid stock quantity between 0 and 1,000,000, or leave it blank for unlimited stock.')
+    }
     const restaurant = await getRestaurant(env, user.restaurant_id)
     const imagePath = input.image instanceof File && input.image.size ? await uploadImage(env, input.image) : ''
     const id = crypto.randomUUID()
@@ -2057,8 +2095,8 @@ async function handleApi(request, env, ctx) {
       if (restaurant.plan_max_products > 0 && count.count >= restaurant.plan_max_products) fail(403, `Your subscription plan allows up to ${restaurant.plan_max_products} menu products. Contact the platform administrator to change your plan.`)
       await dbRun(env, `INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
         VALUES (?,?,?,?)`, crypto.randomUUID(), user.restaurant_id, category, new Date().toISOString())
-      await dbRun(env, `INSERT INTO menu_items (id,restaurant_id,name,category,description,price,image_path,promotion_label,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, name, category, description, price, imagePath, promotionLabel, new Date().toISOString())
+      await dbRun(env, `INSERT INTO menu_items (id,restaurant_id,name,category,description,price,image_path,promotion_label,stock_quantity,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`, id, user.restaurant_id, name, category, description, price, imagePath, promotionLabel, stockQuantity, new Date().toISOString())
       return json({ item: await dbFirst(env, 'SELECT * FROM menu_items WHERE id=? AND restaurant_id=?', id, user.restaurant_id) }, 201)
     } catch (error) {
       await deleteImage(env, imagePath)
@@ -2066,6 +2104,21 @@ async function handleApi(request, env, ctx) {
     }
   }
   const menuItemRoute = route('/api/owner/menu/:id')
+  const menuItemStockRoute = route('/api/owner/menu/:id/stock')
+  if (menuItemStockRoute && method === 'PATCH') {
+    const user = await ensureOwner()
+    const stockQuantity = input.stockQuantity === null || input.stockQuantity === '' || input.stockQuantity === 'null'
+      ? null
+      : Number(input.stockQuantity)
+    if (stockQuantity !== null && (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > 1000000)) {
+      fail(400, 'Enter a valid stock quantity between 0 and 1,000,000, or leave it blank for unlimited stock.')
+    }
+    const result = await dbRun(env, 'UPDATE menu_items SET stock_quantity=? WHERE id=? AND restaurant_id=?',
+      stockQuantity, menuItemStockRoute.id, user.restaurant_id)
+    if (!result.meta.changes) fail(404, 'Menu item not found.')
+    return json({ item: await dbFirst(env, 'SELECT * FROM menu_items WHERE id=? AND restaurant_id=?',
+      menuItemStockRoute.id, user.restaurant_id) })
+  }
   if (menuItemRoute && method === 'PATCH') {
     const user = await ensureOwner()
     const current = await dbFirst(env, 'SELECT * FROM menu_items WHERE id=? AND restaurant_id=?', menuItemRoute.id, user.restaurant_id)
@@ -2076,10 +2129,16 @@ async function handleApi(request, env, ctx) {
     const promotionLabel = cleanText(input.promotionLabel || '', 'Promotion label', 80)
     const price = Number(input.price)
     if (!Number.isSafeInteger(price) || price < 1 || price > 10000000) fail(400, 'Enter a valid price greater than zero.')
+    const stockQuantity = input.stockQuantity === undefined
+      ? current.stock_quantity
+      : input.stockQuantity === '' || input.stockQuantity === null || input.stockQuantity === 'null' ? null : Number(input.stockQuantity)
+    if (stockQuantity !== null && (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > 1000000)) {
+      fail(400, 'Enter a valid stock quantity between 0 and 1,000,000, or leave it blank for unlimited stock.')
+    }
     const imagePath = input.image instanceof File && input.image.size ? await uploadImage(env, input.image) : current.image_path
     const isAvailable = input.isAvailable === 'false' ? 0 : 1
-    await dbRun(env, `UPDATE menu_items SET name=?,category=?,description=?,price=?,image_path=?,promotion_label=?,is_available=?
-      WHERE id=? AND restaurant_id=?`, name, category, description, price, imagePath, promotionLabel, isAvailable, menuItemRoute.id, user.restaurant_id)
+    await dbRun(env, `UPDATE menu_items SET name=?,category=?,description=?,price=?,image_path=?,promotion_label=?,is_available=?,stock_quantity=?
+      WHERE id=? AND restaurant_id=?`, name, category, description, price, imagePath, promotionLabel, isAvailable, stockQuantity, menuItemRoute.id, user.restaurant_id)
     await dbRun(env, `INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
       VALUES (?,?,?,?)`, crypto.randomUUID(), user.restaurant_id, category, new Date().toISOString())
     if (imagePath !== current.image_path) await deleteImage(env, current.image_path)
@@ -2206,12 +2265,20 @@ async function handleApi(request, env, ctx) {
       ? new Date(Date.now() + Number(order.preparation_time_minutes || 20) * 60_000).toISOString()
       : order.estimated_ready_at
     try {
-      await env.DB.batch([
+      const statements = []
+      if (status === 'cancelled') statements.push(env.DB.prepare(`UPDATE menu_items SET stock_quantity=stock_quantity+(
+        SELECT COALESCE(SUM(quantity),0) FROM order_items WHERE order_id=? AND menu_item_id=menu_items.id AND stock_deducted=1
+      ) WHERE stock_quantity IS NOT NULL AND id IN (
+        SELECT menu_item_id FROM order_items WHERE order_id=? AND stock_deducted=1
+      ) AND EXISTS (SELECT 1 FROM orders WHERE id=? AND status!='cancelled')`)
+        .bind(order.id, order.id, order.id))
+      statements.push(
         env.DB.prepare('UPDATE orders SET status=?,payment_status=?,payment_method=?,estimated_ready_at=? WHERE id=? AND restaurant_id=?')
           .bind(status, paymentStatus, paymentMethod, estimatedReadyAt, ownerOrderRoute.id, user.restaurant_id),
         env.DB.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
           .bind(['completed', 'cancelled'].includes(status) ? 0 : 1, order.id),
-      ])
+      )
+      await env.DB.batch(statements)
     } catch (error) {
       if (String(error.message).includes('order_seats.table_id')
         || String(error.message).includes('idx_order_seats_active_table_seat')) {
@@ -2261,7 +2328,7 @@ async function handleApi(request, env, ctx) {
     await dbRun(env, `INSERT INTO store_daily_views (restaurant_id,view_date,view_count)
       VALUES (?,?,1) ON CONFLICT (restaurant_id,view_date) DO UPDATE SET view_count=view_count+1
       `, restaurant.id, date)
-    const menu = await dbAll(env, `SELECT id,name,category,description,price,image_path,promotion_label FROM menu_items
+    const menu = await dbAll(env, `SELECT id,name,category,description,price,image_path,promotion_label,stock_quantity FROM menu_items
       WHERE restaurant_id=? AND is_available=1 ORDER BY category,name`, restaurant.id)
     const paymentMethods = (restaurant.prepayment_required || restaurant.scheduled_prepayment_required)
       ? await dbAll(env, `SELECT p.id,p.name,a.receive_number FROM restaurant_payment_accounts a

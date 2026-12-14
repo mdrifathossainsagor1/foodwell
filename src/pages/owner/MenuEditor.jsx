@@ -35,6 +35,7 @@ export default function MenuEditor({ item, categories, onAddCategory, onSubmit, 
         <label>Description<input name="description" maxLength="300" defaultValue={item.description} /></label>
         <label>Promotion badge (optional)<input name="promotionLabel" maxLength="80" defaultValue={item.promotion_label || ''} placeholder="Best seller · 10% off" /></label>
         <label>Price (৳)<input name="price" type="number" min="1" max="10000000" step="1" required defaultValue={item.price} /></label>
+        <label>Stock quantity (leave blank for unlimited)<input name="stockQuantity" type="number" min="0" max="1000000" step="1" defaultValue={item.stock_quantity ?? ''} placeholder="Unlimited" /><small>Set to 0 to mark this item out of stock. Orders reduce tracked stock automatically.</small></label>
         <label className="upload-field">Product photo<input name="image" type="file" accept="image/jpeg,image/png,image/webp" onChange={async (event) => {
           const file = event.target.files?.[0]
           if (!file) return

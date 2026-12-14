@@ -66,6 +66,8 @@ const css = `
 .fs .fs-details h3{font-size:1.06rem;line-height:1.35}
 .fs-details p{font-size:.83rem;color:var(--muted)}
 .fs-tag{padding:3px 10px;border-radius:99px;background:#fbeed0;color:#704d0e;font-size:.7rem;font-weight:700}
+.fs-stock{font-size:.72rem;font-weight:650;color:var(--muted)}
+.fs-stock.is-empty{color:#97271c}
 .fs-buy{display:flex;align-self:stretch;align-items:center;justify-content:space-between;gap:10px;margin-top:auto;padding-top:9px}
 .fs-buy strong{font-family:var(--serif);font-size:1.4rem}
 .fs .fs-buy button{display:inline-flex;align-items:center;gap:5px;min-height:42px;padding:0 17px;border:0;border-radius:99px;background:var(--green);color:#fff;font-size:.82rem;font-weight:650}
@@ -386,15 +388,21 @@ export default function Storefront({ request, language, onChangeLanguage }) {
     )
   }, [record?.menu, category, deferredSearch])
 
-  const addItem = useCallback((item) => setCart((current) => {
-    const existing = current.find((entry) => entry.id === item.id)
-    return existing
-      ? current.map((entry) => entry.id === item.id ? { ...entry, quantity: entry.quantity + 1 } : entry)
-      : [...current, { ...item, quantity: 1 }]
-  }), [])
+  const addItem = useCallback((item) => {
+    setOrderError('')
+    setCart((current) => {
+      const existing = current.find((entry) => entry.id === item.id)
+      if (item.stock_quantity != null && (existing?.quantity || 0) >= item.stock_quantity) return current
+      return existing
+        ? current.map((entry) => entry.id === item.id ? { ...entry, quantity: entry.quantity + 1 } : entry)
+        : [...current, { ...item, quantity: 1 }]
+    })
+  }, [])
 
   const changeQuantity = (id, difference) => setCart((current) => current
-    .map((item) => item.id === id ? { ...item, quantity: item.quantity + difference } : item)
+    .map((item) => item.id === id
+      ? { ...item, quantity: Math.min(item.stock_quantity ?? Infinity, item.quantity + difference) }
+      : item)
     .filter((item) => item.quantity > 0))
 
   const submitOrder = async (event) => {
@@ -564,7 +572,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         <div className="fs-menu">
           <div className="fs-menu-head"><div><span className="fs-eyebrow">MADE FRESH FOR YOU</span><h2>Explore the menu</h2><p>{record.menu.length} dishes · Choose your favourites</p></div><label className="fs-search"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search dishes" /></label></div>
           <div className="fs-categories">{categories.map((item) => <button key={item} className={category === item ? 'is-selected' : ''} onClick={() => setCategory(item)}>{item}</button>)}</div>
-          {visibleMenu.length ? <div className="fs-grid">{visibleMenu.map((item) => <ProductCard key={item.id} item={item} onAdd={addItem} />)}</div> : <div className="fs-empty">No matching menu items.</div>}
+          {visibleMenu.length ? <div className="fs-grid">{visibleMenu.map((item) => <ProductCard key={item.id} item={item} cartQuantity={cart.find((entry) => entry.id === item.id)?.quantity || 0} onAdd={addItem} />)}</div> : <div className="fs-empty">No matching menu items.</div>}
         </div>
 
         <aside className="fs-side" id="checkout">
@@ -637,11 +645,13 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   )
 }
 
-const ProductCard = memo(function ProductCard({ item, onAdd }) {
+const ProductCard = memo(function ProductCard({ item, cartQuantity, onAdd }) {
+  const soldOut = item.stock_quantity === 0
+  const stockLimitReached = item.stock_quantity != null && cartQuantity >= item.stock_quantity
   return (
     <article className="fs-product">
             <PublicImage path={item.image_path} />
-            <div className="fs-details"><small>{item.category}</small><h3>{item.name}</h3>{item.promotion_label && <span className="fs-tag">{item.promotion_label}</span>}{item.description && <p>{item.description}</p>}<div className="fs-buy"><strong>{money(item.price)}</strong><button type="button" onClick={() => onAdd(item)} aria-label={`Add ${item.name}`}><Plus size={17} /> Add</button></div></div>
+            <div className="fs-details"><small>{item.category}</small><h3>{item.name}</h3>{item.promotion_label && <span className="fs-tag">{item.promotion_label}</span>}{item.description && <p>{item.description}</p>}{item.stock_quantity != null && <span className={`fs-stock${soldOut ? ' is-empty' : ''}`}>{soldOut ? 'Out of stock' : `Only ${item.stock_quantity} left`}</span>}<div className="fs-buy"><strong>{money(item.price)}</strong><button type="button" disabled={soldOut || stockLimitReached} onClick={() => onAdd(item)} aria-label={soldOut ? `${item.name} is out of stock` : `Add ${item.name}`}><Plus size={17} /> {soldOut ? 'Sold out' : stockLimitReached ? 'Max in cart' : 'Add'}</button></div></div>
           </article>
   )
 })

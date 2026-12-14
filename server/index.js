@@ -1032,12 +1032,15 @@ function validateOrderItems(restaurantId, requestedItems) {
     if (combined.get(id) > 99) throw httpError(400, 'The quantity for an item cannot exceed 99.')
   }
   const findItem = db.prepare(`
-    SELECT id, name, price FROM menu_items
+    SELECT id, name, price, stock_quantity FROM menu_items
     WHERE restaurant_id = ? AND id = ? AND is_available = 1
   `)
   const items = [...combined].map(([id, quantity]) => {
     const menuItem = findItem.get(restaurantId, id)
     if (!menuItem) throw httpError(400, 'A selected item is unavailable. Refresh the menu and try again.')
+    if (menuItem.stock_quantity !== null && quantity > menuItem.stock_quantity) {
+      throw httpError(409, `${menuItem.name} has only ${menuItem.stock_quantity} left in stock.`)
+    }
     return { ...menuItem, quantity }
   })
   return items
@@ -1202,9 +1205,12 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     DO UPDATE SET last_serial = excluded.last_serial
   `)
   const insertItem = db.prepare(`
-    INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO order_items (id, order_id, menu_item_id, item_name, unit_price, quantity, stock_deducted)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `)
+  const getCurrentStock = db.prepare('SELECT stock_quantity FROM menu_items WHERE id=? AND restaurant_id=?')
+  const decrementStock = db.prepare(`UPDATE menu_items SET stock_quantity=stock_quantity-?
+    WHERE id=? AND restaurant_id=? AND stock_quantity IS NOT NULL AND stock_quantity>=?`)
   const insertSeat = db.prepare(`INSERT INTO order_seats
     (order_id,table_id,seat_number,is_reserved,created_at) VALUES (?,?,?,1,?)`)
   const transaction = db.transaction(() => {
@@ -1219,6 +1225,14 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     const previousSerial = getDailySequence.get(restaurant.id, orderDay)?.last_serial
     const dailySerial = previousSerial === undefined ? 0 : previousSerial + 1
     saveDailySequence.run(restaurant.id, orderDay, dailySerial)
+    const stockTrackedItems = new Set()
+    for (const item of items) {
+      const currentStock = getCurrentStock.get(item.id, restaurant.id)?.stock_quantity
+      if (currentStock === null || currentStock === undefined) continue
+      const result = decrementStock.run(item.quantity, item.id, restaurant.id, item.quantity)
+      if (!result.changes) throw httpError(409, `${item.name} has only ${currentStock} left in stock. Refresh the menu and try again.`)
+      stockTrackedItems.add(item.id)
+    }
     insertOrder.run(
       orderId, restaurant.id, nextNumber, source, name, phone, customerId, branch.id, table?.id || null, address,
       fulfillment, notes, status, paymentStatus, paymentMethod,
@@ -1230,7 +1244,7 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
     )
     if (requiresPrepayment) insertPaymentTransaction.run(restaurant.id, paymentReference, orderId, createdAt)
     for (const item of items) {
-      insertItem.run(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity)
+      insertItem.run(crypto.randomUUID(), orderId, item.id, item.name, item.price, item.quantity, stockTrackedItems.has(item.id) ? 1 : 0)
     }
     for (const seatNumber of seatNumbers) {
       insertSeat.run(orderId, table.id, seatNumber, createdAt)
@@ -1587,6 +1601,14 @@ app.patch('/api/staff/orders/:id', authenticateStaff, (req, res) => {
     : order.payment_method
   try {
     db.transaction(() => {
+      if (nextStatus === 'cancelled' && order.status !== 'cancelled') {
+        db.prepare(`UPDATE menu_items SET stock_quantity=stock_quantity+(
+          SELECT COALESCE(SUM(quantity),0) FROM order_items
+          WHERE order_id=? AND menu_item_id=menu_items.id AND stock_deducted=1
+        ) WHERE stock_quantity IS NOT NULL AND id IN (
+          SELECT menu_item_id FROM order_items WHERE order_id=? AND stock_deducted=1
+        )`).run(order.id, order.id)
+      }
       db.prepare('UPDATE orders SET status=?,estimated_ready_at=?,payment_status=?,payment_method=? WHERE id=? AND restaurant_id=? AND branch_id=?')
         .run(nextStatus, estimatedReadyAt, paymentStatus, paymentMethod, order.id, req.staff.restaurant_id, req.staff.branch_id)
       db.prepare('UPDATE order_seats SET is_reserved=? WHERE order_id=?')
@@ -2017,8 +2039,14 @@ app.post('/api/owner/menu', authenticate, requireOwner, upload.single('image'), 
   const description = cleanText(req.body.description || '', 'Item description', 300)
   const promotionLabel = cleanText(req.body.promotionLabel || '', 'Promotion label', 80)
   const price = Number(req.body.price)
+  const stockQuantity = req.body.stockQuantity === '' || req.body.stockQuantity === undefined
+    ? null
+    : Number(req.body.stockQuantity)
   if (!Number.isSafeInteger(price) || price < 1 || price > 10000000) {
     throw httpError(400, 'Enter a valid price greater than zero.')
+  }
+  if (stockQuantity !== null && (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > 1000000)) {
+    throw httpError(400, 'Enter a valid stock quantity between 0 and 1,000,000, or leave it blank for unlimited stock.')
   }
   const imagePath = await storeImage(req.file)
   const id = crypto.randomUUID()
@@ -2032,9 +2060,9 @@ app.post('/api/owner/menu', authenticate, requireOwner, upload.single('image'), 
     db.prepare(`INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
       VALUES (?,?,?,?)`).run(crypto.randomUUID(), req.restaurantId, category, new Date().toISOString())
     db.prepare(`
-      INSERT INTO menu_items (id, restaurant_id, name, category, description, price, image_path, promotion_label, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, req.restaurantId, name, category, description, price, imagePath, promotionLabel, new Date().toISOString())
+      INSERT INTO menu_items (id, restaurant_id, name, category, description, price, image_path, promotion_label, stock_quantity, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, req.restaurantId, name, category, description, price, imagePath, promotionLabel, stockQuantity, new Date().toISOString())
     return db.prepare('SELECT * FROM menu_items WHERE id = ? AND restaurant_id = ?').get(id, req.restaurantId)
   })
   try {
@@ -2054,17 +2082,36 @@ app.patch('/api/owner/menu/:id', authenticate, requireOwner, upload.single('imag
   const description = cleanText(req.body.description || '', 'Item description', 300)
   const promotionLabel = cleanText(req.body.promotionLabel || '', 'Promotion label', 80)
   const price = Number(req.body.price)
+  const stockQuantity = req.body.stockQuantity === undefined
+    ? current.stock_quantity
+    : req.body.stockQuantity === '' ? null : Number(req.body.stockQuantity)
   if (!Number.isSafeInteger(price) || price < 1 || price > 10000000) throw httpError(400, 'Enter a valid price greater than zero.')
+  if (stockQuantity !== null && (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > 1000000)) {
+    throw httpError(400, 'Enter a valid stock quantity between 0 and 1,000,000, or leave it blank for unlimited stock.')
+  }
   const imagePath = req.file ? await storeImage(req.file) : current.image_path
   const isAvailable = req.body.isAvailable === 'false' ? 0 : 1
   db.prepare(`
-    UPDATE menu_items SET name = ?, category = ?, description = ?, price = ?, image_path = ?, promotion_label = ?, is_available = ?
+    UPDATE menu_items SET name = ?, category = ?, description = ?, price = ?, image_path = ?, promotion_label = ?, is_available = ?, stock_quantity = ?
     WHERE id = ? AND restaurant_id = ?
-  `).run(name, category, description, price, imagePath, promotionLabel, isAvailable, req.params.id, req.restaurantId)
+  `).run(name, category, description, price, imagePath, promotionLabel, isAvailable, stockQuantity, req.params.id, req.restaurantId)
   db.prepare(`INSERT OR IGNORE INTO restaurant_menu_categories (id,restaurant_id,name,created_at)
     VALUES (?,?,?,?)`).run(crypto.randomUUID(), req.restaurantId, category, new Date().toISOString())
   if (req.file && current.image_path) deleteImage(current.image_path)
   res.json({ item: db.prepare('SELECT * FROM menu_items WHERE id = ? AND restaurant_id = ?').get(req.params.id, req.restaurantId) })
+})
+
+app.patch('/api/owner/menu/:id/stock', authenticate, requireOwner, (req, res) => {
+  const stockQuantity = req.body.stockQuantity === null || req.body.stockQuantity === ''
+    ? null
+    : Number(req.body.stockQuantity)
+  if (stockQuantity !== null && (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > 1000000)) {
+    throw httpError(400, 'Enter a valid stock quantity between 0 and 1,000,000, or leave it blank for unlimited stock.')
+  }
+  const result = db.prepare('UPDATE menu_items SET stock_quantity=? WHERE id=? AND restaurant_id=?')
+    .run(stockQuantity, req.params.id, req.restaurantId)
+  if (!result.changes) throw httpError(404, 'Menu item not found.')
+  res.json({ item: db.prepare('SELECT * FROM menu_items WHERE id=? AND restaurant_id=?').get(req.params.id, req.restaurantId) })
 })
 
 app.delete('/api/owner/menu/:id', authenticate, requireOwner, (req, res) => {
@@ -2166,6 +2213,14 @@ app.patch('/api/owner/orders/:id', authenticate, requireOwner, (req, res) => {
     : order.estimated_ready_at
   try {
     db.transaction(() => {
+      if (status === 'cancelled' && order.status !== 'cancelled') {
+        db.prepare(`UPDATE menu_items SET stock_quantity=stock_quantity+(
+          SELECT COALESCE(SUM(quantity),0) FROM order_items
+          WHERE order_id=? AND menu_item_id=menu_items.id AND stock_deducted=1
+        ) WHERE stock_quantity IS NOT NULL AND id IN (
+          SELECT menu_item_id FROM order_items WHERE order_id=? AND stock_deducted=1
+        )`).run(order.id, order.id)
+      }
       db.prepare(`
         UPDATE orders SET status = ?, payment_status = ?, payment_method = ?, estimated_ready_at = ?
         WHERE id = ? AND restaurant_id = ?
@@ -2247,7 +2302,7 @@ app.get('/api/store/:slug', (req, res) => {
     VALUES (?, ?, 1) ON CONFLICT (restaurant_id, view_date)
     DO UPDATE SET view_count = store_daily_views.view_count + 1`).run(restaurant.id, viewDate)
   const menu = db.prepare(`
-    SELECT id, name, category, description, price, image_path, promotion_label
+    SELECT id, name, category, description, price, image_path, promotion_label, stock_quantity
     FROM menu_items WHERE restaurant_id = ? AND is_available = 1 ORDER BY category, name
   `).all(restaurant.id)
   const paymentMethods = (restaurant.prepayment_required || restaurant.scheduled_prepayment_required)

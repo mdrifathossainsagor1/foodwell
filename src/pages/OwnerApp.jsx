@@ -371,13 +371,16 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
 
   const addToCart = (item) => setCart((current) => {
     const existing = current.find((entry) => entry.id === item.id)
+    if (item.stock_quantity != null && (existing?.quantity || 0) >= item.stock_quantity) return current
     return existing
       ? current.map((entry) => entry.id === item.id ? { ...entry, quantity: entry.quantity + 1 } : entry)
       : [...current, { ...item, quantity: 1 }]
   })
 
   const changeCartQty = (id, difference) => setCart((current) => current
-    .map((item) => item.id === id ? { ...item, quantity: item.quantity + difference } : item)
+    .map((item) => item.id === id
+      ? { ...item, quantity: Math.min(item.stock_quantity ?? Infinity, item.quantity + difference) }
+      : item)
     .filter((item) => item.quantity > 0))
 
   const submitPosOrder = async (event) => {
@@ -471,6 +474,16 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
     } catch (requestError) {
       reportError(requestError)
     }
+  }
+
+  const updateStock = async (item, stockQuantity) => {
+    const result = await request(`/api/owner/menu/${item.id}/stock`, {
+      method: 'PATCH',
+      body: { stockQuantity },
+    })
+    setMenu((current) => current.map((entry) => entry.id === item.id ? result.item : entry))
+    setNotice(`${item.name} stock updated.`)
+    return result.item
   }
 
   const saveStore = async (event) => {
@@ -605,7 +618,11 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
             {!canTakeOrders && <div className="notice-banner warning">POS is locked until the platform administrator activates your monthly subscription. You can still build your menu and store profile.</div>}
             <div className="pos-menu-area">
               <div className="page-toolbar"><label className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your menu" /></label><span>{filteredMenu.length} items</span></div>
-              <div className="owner-menu-grid">{filteredMenu.map((item) => <button key={item.id} className="owner-product" disabled={!canTakeOrders} onClick={() => addToCart(item)}><ImageThumb path={item.image_path} /><span><small>{item.category}</small><strong>{item.name}</strong><b>{money(item.price)}</b></span><i><Plus size={16} /></i></button>)}</div>
+              <div className="owner-menu-grid">{filteredMenu.map((item) => {
+                const cartQuantity = cart.find((entry) => entry.id === item.id)?.quantity || 0
+                const stockLimitReached = item.stock_quantity != null && cartQuantity >= item.stock_quantity
+                return <button key={item.id} className="owner-product" disabled={!canTakeOrders || stockLimitReached} onClick={() => addToCart(item)}><ImageThumb path={item.image_path} /><span><small>{item.category}</small><strong>{item.name}</strong><b>{money(item.price)}</b>{item.stock_quantity != null && <small>{item.stock_quantity === 0 ? 'Out of stock' : `${item.stock_quantity} in stock`}</small>}</span><i><Plus size={16} /></i></button>
+              })}</div>
             </div>
             <form className="pos-cart" onSubmit={submitPosOrder}>
               <div className="section-title"><div><span className="eyebrow">COUNTER SALE</span><h2>New order</h2></div><button type="button" className="text-button" disabled={!cart.length} onClick={() => setCart([])}>Clear</button></div>
@@ -636,7 +653,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
         {section === 'menu' && (
           <section className="owner-page">
             <div className="section-heading"><div><h2>Menu items</h2><p>{menu.length} of {restaurant.plan_max_products ? restaurant.plan_max_products : 'unlimited'} products. Download a print-ready vector menu grouped by category.</p></div>            <div className="menu-heading-actions"><button className="secondary-button" disabled={!activeMenu.length || busy} onClick={exportMenuCard}><Download size={15} /> Download premium menu</button><button className="primary-button" disabled={Boolean(restaurant.plan_max_products && menu.length >= restaurant.plan_max_products)} onClick={() => setMenuDraft({ name: '', category: '', price: '', description: '', promotion_label: '' })}><Plus size={16} /> Add menu item</button></div></div>
-            <div className="owner-menu-list">{menu.map((item) => <article className="owner-menu-row" key={item.id}><ImageThumb path={item.image_path} /><span className="menu-row-info"><strong>{item.name}</strong><small>{item.category} · {money(item.price)} · {item.is_available ? 'Available' : 'Hidden'}</small></span><button className="secondary-button small-button" onClick={() => setMenuDraft(item)}>Edit</button><button className="secondary-button small-button" onClick={() => updateAvailability(item)}>{item.is_available ? 'Hide' : 'Show'}</button><button className="icon-danger" aria-label={`Delete ${item.name}`} onClick={() => deleteMenuItem(item)}><Trash2 size={16} /></button></article>)}
+            <div className="owner-menu-list">{menu.map((item) => <article className="owner-menu-row" key={item.id}><ImageThumb path={item.image_path} /><span className="menu-row-info"><strong>{item.name}</strong><small>{item.category} · {money(item.price)} · {item.is_available ? 'Available' : 'Hidden'}</small></span><StockQuantityControl key={`${item.id}-${item.stock_quantity ?? 'unlimited'}`} item={item} onSave={updateStock} /><button className="secondary-button small-button" onClick={() => setMenuDraft(item)}>Edit</button><button className="secondary-button small-button" onClick={() => updateAvailability(item)}>{item.is_available ? 'Hide' : 'Show'}</button><button className="icon-danger" aria-label={`Delete ${item.name}`} onClick={() => deleteMenuItem(item)}><Trash2 size={16} /></button></article>)}
               {!menu.length && <div className="empty-state">No menu items yet. Add your first product and upload its photo.</div>}
             </div>
           </section>
@@ -649,6 +666,32 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
       {menuDraft && <MenuEditor item={menuDraft} categories={menuCategories} onAddCategory={addMenuCategory} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} />}
     </div>
   )
+}
+
+function StockQuantityControl({ item, onSave }) {
+  const [stock, setStock] = useState(item.stock_quantity ?? '')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  const save = async (event) => {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      const savedItem = await onSave(item, stock === '' ? null : Number(stock))
+      setStock(savedItem.stock_quantity ?? '')
+    } catch (saveError) {
+      setError(saveError.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <form className="menu-stock-control" onSubmit={save}>
+    <label>Stock<input aria-label={`${item.name} stock quantity`} type="number" min="0" max="1000000" step="1" value={stock} placeholder="∞" onChange={(event) => setStock(event.target.value)} /></label>
+    <button className="secondary-button small-button" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Update'}</button>
+    {error && <small className="form-error" role="alert">{error}</small>}
+  </form>
 }
 
 
