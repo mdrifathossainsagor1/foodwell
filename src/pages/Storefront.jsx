@@ -1,6 +1,6 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Minus, Phone, Plus, ShoppingBag, UserRound, UtensilsCrossed } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarClock, Check, Minus, Phone, Plus, ShoppingBag, UserRound, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import SeatPicker from '../components/SeatPicker'
@@ -127,10 +127,17 @@ const css = `
 .fs .fs-seat-picker input:disabled{cursor:not-allowed}
 @keyframes fs-check-pop{50%{transform:scale(1.13)}}
 .fs-schedule{display:grid;gap:14px;padding:18px;border:1px solid rgba(11,23,18,.08);border-radius:18px;background:linear-gradient(145deg,#fbfaf6,#fff)}
-.fs .checkbox-label{display:flex;align-items:center;gap:13px;min-height:58px;padding:14px 16px;border:1px solid rgba(11,23,18,.1);border-radius:15px;background:#fff;font-size:.9rem;font-weight:700;cursor:pointer;transition:border-color .2s ease,background-color .2s ease,box-shadow .2s ease,transform .2s ease}
-.fs .checkbox-label:hover{transform:translateY(-1px);border-color:rgba(18,57,43,.3)}
-.fs .checkbox-label.is-selected{border-color:rgba(18,57,43,.36);background:#f0f5ef;box-shadow:0 7px 20px rgba(18,57,43,.06)}
-.fs-schedule>label:not(.checkbox-label){animation:fs-enter .24s ease-out both}
+.fs .fs-schedule-toggle{display:flex;align-items:center;gap:13px;width:100%;min-height:76px;padding:15px 17px;border:1px solid rgba(11,23,18,.1);border-radius:16px;background:#fff;color:var(--ink);text-align:left}
+.fs .fs-schedule-toggle:hover{transform:translateY(-1px);border-color:rgba(18,57,43,.3);box-shadow:0 8px 20px rgba(18,57,43,.06)}
+.fs .fs-schedule-toggle.is-selected{border-color:rgba(18,57,43,.38);background:#f0f5ef;box-shadow:0 7px 20px rgba(18,57,43,.06)}
+.fs-schedule-icon{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:13px;background:#f4efe2;color:var(--gold-dark)}
+.fs-schedule-toggle.is-selected .fs-schedule-icon{background:var(--green);color:#fff}
+.fs-schedule-copy{display:grid;flex:1;gap:3px}
+.fs-schedule-copy strong{font-size:.88rem}
+.fs-schedule-copy small{color:var(--muted);font-size:.74rem;font-weight:450}
+.fs-schedule-action{display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;background:#f7f6f1;color:var(--green)}
+.fs-schedule-toggle.is-selected .fs-schedule-action{background:var(--green);color:#fff}
+.fs-schedule>label{animation:fs-enter .24s ease-out both}
 .fs-schedule>small{padding-left:4px;color:var(--muted);font-size:.76rem}
 .fs-signed{padding:12px 15px;border-radius:12px;background:var(--cream);font-size:.82rem}
 .fs-hint{font-size:.74rem;color:var(--muted);text-align:center}
@@ -176,7 +183,7 @@ const css = `
 @keyframes fs-spin{to{transform:rotate(1turn)}}
 @media(prefers-reduced-motion:reduce){.fs *, .fs *::before,.fs *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 @media(max-width:960px){.fs-layout{grid-template-columns:minmax(0,1fr)}.fs-seal{display:none}.fs .fs-cartbar{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px;border-radius:99px;background:linear-gradient(115deg,#12392b,#1d513b);color:#fff;box-shadow:0 14px 34px rgba(0,0,0,.22);font-weight:700;font-size:.9rem;animation:fs-enter .28s ease-out both}.fs .fs-cartbar:active{transform:scale(.985)}.fs.has-cartbar .fs-footer{padding-bottom:100px}}
-@media(max-width:600px){.fs-hero{padding:44px 0 50px}.fs-layout{padding-top:38px;padding-bottom:58px}.fs .fs-search{width:100%}.fs-grid{gap:14px}.fs-product{flex-direction:row;contain-intrinsic-size:auto 160px;border-radius:20px}.fs-image{flex:none;width:112px;aspect-ratio:auto;align-self:stretch}.fs-details{min-width:0;padding:15px;gap:8px}.fs-panel,.fs-account{padding:24px;border-radius:24px}.fs-checkout-page{gap:16px}.fs .fs-phone{min-height:44px;padding:9px 13px;font-size:.74rem}.fs .fs-tabs button{min-height:44px}.fs .fs-categories button{min-height:44px}.fs .fs-row button{width:44px;height:44px}.fs .fs-link{min-height:44px;padding:8px}.fs .language-control button{min-height:44px}.fs .fs-brand h1{font-size:1.08rem}.fs .fs-menu-head h2{font-size:1.9rem}.fs-checkout-head{padding-bottom:16px}.fs-schedule{padding:14px}.fs .checkbox-label{padding:13px}.fs .fs-seat-picker{padding:16px}}
+@media(max-width:600px){.fs-hero{padding:44px 0 50px}.fs-layout{padding-top:38px;padding-bottom:58px}.fs .fs-search{width:100%}.fs-grid{gap:14px}.fs-product{flex-direction:row;contain-intrinsic-size:auto 160px;border-radius:20px}.fs-image{flex:none;width:112px;aspect-ratio:auto;align-self:stretch}.fs-details{min-width:0;padding:15px;gap:8px}.fs-panel,.fs-account{padding:24px;border-radius:24px}.fs-checkout-page{gap:16px}.fs .fs-phone{min-height:44px;padding:9px 13px;font-size:.74rem}.fs .fs-tabs button{min-height:44px}.fs .fs-categories button{min-height:44px}.fs .fs-row button{width:44px;height:44px}.fs .fs-link{min-height:44px;padding:8px}.fs .language-control button{min-height:44px}.fs .fs-brand h1{font-size:1.08rem}.fs .fs-menu-head h2{font-size:1.9rem}.fs-checkout-head{padding-bottom:16px}.fs-schedule{padding:14px}.fs .fs-schedule-toggle{padding:13px}.fs .fs-seat-picker{padding:16px}}
 @media(max-width:420px){.fs-wrap{width:calc(100% - 24px)}.fs-header-inner{min-height:62px;gap:7px;flex-wrap:nowrap;padding-block:7px}.fs-header-actions{flex-wrap:nowrap;gap:5px;margin-left:auto}.fs-brand{align-items:flex-start;gap:8px}.fs-brand>div{min-width:0}.fs-logo{width:36px;height:36px;border-radius:11px}.fs .fs-brand h1{font-size:.9rem;line-height:1.25;overflow-wrap:anywhere}.fs-brand small{display:block;max-width:210px;font-size:.66rem;line-height:1.35;overflow-wrap:anywhere}.fs .fs-phone{width:44px;height:44px;justify-content:center;padding:0;border-radius:50%;font-size:0}.fs .fs-phone svg{width:16px;height:16px}.fs-hero{padding:34px 0 40px}.fs .fs-hero h2{font-size:clamp(1.7rem,8vw,2rem)}.fs-layout{padding:28px 0 48px}.fs .fs-menu-head h2{font-size:1.65rem}.fs-grid{gap:11px}.fs-image{width:88px}.fs-details{gap:6px;padding:11px}.fs .fs-details h3{font-size:.92rem}.fs-details p{font-size:.74rem;line-height:1.4}.fs-buy{gap:5px}.fs-buy strong{font-size:1.15rem}.fs .fs-buy button{min-height:44px;padding:0 10px;font-size:.74rem}.fs-panel,.fs-account{padding:19px;border-radius:21px}.fs .fs-panel h2,.fs .fs-account h2{font-size:1.45rem}.fs .fs-cartbar{left:10px;right:10px;bottom:calc(9px + env(safe-area-inset-bottom));gap:8px;padding:13px 16px;font-size:.82rem}.fs-serial{font-size:2.8rem}.fs-success{font-size:.82rem}.fs .fs-fields{gap:17px}.fs form{gap:18px}.fs .fs-primary,.fs .fs-secondary{min-height:54px}.fs .fs-row{gap:8px}}
 `
 
@@ -552,6 +559,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const orderUsage = record.orderUsage
   const orderLimitReached = Boolean(orderUsage?.orderLimitReached)
   const isQrTable = Boolean(record.selectedTable)
+  const scheduledOrdersEnabled = restaurant.scheduled_orders_enabled !== false && Number(restaurant.scheduled_orders_enabled) !== 0
   const requiresScheduledPrepayment = Boolean(scheduledOrder && restaurant.scheduled_prepayment_required)
   const requiresPrepayment = Boolean(restaurant.prepayment_required || requiresScheduledPrepayment)
   const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0)
@@ -654,14 +662,21 @@ export default function Storefront({ request, language, onChangeLanguage }) {
                   setSearchParams(nextParams)
                 }}>{record.branches.map((branch) => <option value={branch.id} key={branch.id}>{branch.name}</option>)}</select></label>
                 <label>Order type<select name="fulfillmentType" value={fulfillment} onChange={(event) => { setFulfillmentChoice(event.target.value); setSelectedTableId(record.selectedTable?.id || ''); setSelectedSeatNumbers([]) }}>{restaurant.fulfillment_mode !== 'pickup_only' && <option value="delivery">Delivery</option>}{canDineIn && <option value="dine_in">Dine in</option>}<option value="pickup">Pickup</option></select></label>
-                <div className="fs-schedule">
-                  <label className={`checkbox-label${scheduledOrder ? ' is-selected' : ''}`}><input type="checkbox" checked={scheduledOrder} onChange={(event) => { setScheduledOrder(event.target.checked); if (!event.target.checked) setScheduledAt('') }} /> Schedule this order</label>
+                {scheduledOrdersEnabled && <div className="fs-schedule">
+                  <button type="button" className={`fs-schedule-toggle${scheduledOrder ? ' is-selected' : ''}`} aria-pressed={scheduledOrder} onClick={() => {
+                    setScheduledOrder((current) => !current)
+                    if (scheduledOrder) setScheduledAt('')
+                  }}>
+                    <span className="fs-schedule-icon"><CalendarClock size={19} aria-hidden="true" /></span>
+                    <span className="fs-schedule-copy"><strong>{scheduledOrder ? 'Scheduled order selected' : 'Schedule this order'}</strong><small>Choose a future time that works for you.</small></span>
+                    <span className="fs-schedule-action">{scheduledOrder ? <Check size={17} aria-hidden="true" /> : <ArrowRight size={17} aria-hidden="true" />}</span>
+                  </button>
                   {scheduledOrder && <label>Coming to collect/eat or receive on<select name="scheduledAt" required value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)}>
                     <option value="" disabled>Choose an available time</option>
                     {scheduledOptions.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}
                   </select></label>}
                   {scheduledOrder && <small>Choose at least 30 minutes ahead. The restaurant can confirm the exact time.</small>}
-                </div>
+                </div>}
                 {fulfillment === 'dine_in' && <label>Dining table{isQrTable ? <input value={`${record.selectedTable.table_number}${record.selectedTable.name ? ` · ${record.selectedTable.name}` : ''}`} readOnly /> : <select required value={selectedTableId} onChange={(event) => { setSelectedTableId(event.target.value); setSelectedSeatNumbers([]) }}><option value="" disabled>Choose your table</option>{record.tables.map((table) => <option key={table.id} value={table.id}>Table {table.table_number}{table.name ? ` · ${table.name}` : ''} · up to {table.capacity}</option>)}</select>}</label>}
                 {fulfillment === 'dine_in' && selectedOrderTable && <SeatPicker table={selectedOrderTable} limit={seatLimit} selected={selectedSeatNumbers} onChange={setSelectedSeatNumbers} className="fs-seat-picker" />}
                 {fulfillment === 'dine_in' && seatAvailabilityError && <div className="fs-error" role="alert">Could not refresh seat availability: {seatAvailabilityError}</div>}

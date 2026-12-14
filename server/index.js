@@ -15,6 +15,7 @@ import { db } from './db.js'
 const app = express()
 const port = Number(process.env.PORT) || 3001
 const isProduction = process.env.NODE_ENV === 'production'
+const CUSTOMER_SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000
 const appDirectory = path.dirname(fileURLToPath(import.meta.url))
 const uploadDirectory = path.resolve(process.env.UPLOAD_DIR || path.join(appDirectory, 'uploads'))
 const paymentProofDirectory = path.resolve(process.env.PAYMENT_PROOF_DIR || path.join(appDirectory, 'private-payment-proofs'))
@@ -100,6 +101,7 @@ app.use(session({
   store: sessionStore,
   resave: false,
   saveUninitialized: false,
+  rolling: true,
   cookie: {
     httpOnly: true,
     secure: isProduction,
@@ -107,6 +109,10 @@ app.use(session({
     maxAge: 7 * 24 * 60 * 60 * 1000,
   },
 }))
+app.use((req, _res, next) => {
+  if (req.session.globalCustomerId) req.session.cookie.maxAge = CUSTOMER_SESSION_TTL_MS
+  next()
+})
 
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS'])
 app.use('/api', (req, res, next) => {
@@ -432,6 +438,7 @@ async function establishCustomerSession(req, customer) {
     req.session.regenerate((error) => error ? reject(error) : resolve())
   })
   req.session.globalCustomerId = customer.id
+  req.session.cookie.maxAge = CUSTOMER_SESSION_TTL_MS
   req.session.csrfToken = crypto.randomBytes(32).toString('hex')
   await new Promise((resolve, reject) => {
     req.session.save((error) => error ? reject(error) : resolve())
@@ -1124,6 +1131,7 @@ function createOrder(restaurant, input, source, customerId = null, orderOptions 
   const scheduledAtRaw = source === 'store' ? cleanText(input.scheduledAt || '', 'Scheduled order time', 40) : ''
   let scheduledAt = ''
   if (scheduledAtRaw) {
+    if (Number(restaurant.scheduled_orders_enabled) !== 1) throw httpError(400, 'This store is not accepting scheduled orders.')
     const scheduledDate = new Date(scheduledAtRaw)
     if (Number.isNaN(scheduledDate.getTime())) throw httpError(400, 'Choose a valid scheduled order time.')
     const earliest = Date.now() + 30 * 60 * 1000
@@ -1888,6 +1896,7 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
     throw httpError(400, 'Choose pickup only or pickup and delivery.')
   }
   const prepaymentRequired = req.body.prepaymentRequired === 'true' ? 1 : 0
+  const scheduledOrdersEnabled = req.body.scheduledOrdersEnabled === 'true' ? 1 : 0
   const scheduledPrepaymentRequired = req.body.scheduledPrepaymentRequired === 'true' ? 1 : 0
   const isStoreOpen = req.body.isStoreOpen === 'true' ? 1 : 0
   let openingSchedule = {}
@@ -1911,13 +1920,13 @@ app.patch('/api/owner/restaurant', authenticate, requireOwner, upload.fields([
   db.prepare(`
     UPDATE restaurants SET name = ?, slug = ?, phone = ?, address = ?, division = ?, district = ?, area = ?, detail_location = ?,
       latitude = ?, longitude = ?, description = ?, promotion_text = ?, logo_path = ?,
-      fulfillment_mode = ?, preparation_time_minutes = ?, max_seats_per_order = ?, prepayment_required = ?,
+      fulfillment_mode = ?, preparation_time_minutes = ?, max_seats_per_order = ?, prepayment_required = ?, scheduled_orders_enabled = ?,
       scheduled_prepayment_required = ?, is_store_open = ?, opening_schedule = ?, payment_instructions = ?, payment_qr_path = ?
     WHERE id = ?
   `).run(
     name, slug, phone, address, division, district, area, detailLocation, latitudeValue, longitudeValue,
     description, promotionText, logoPath, fulfillmentMode,
-    preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired, scheduledPrepaymentRequired,
+    preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired, scheduledOrdersEnabled, scheduledPrepaymentRequired,
     isStoreOpen, JSON.stringify(openingSchedule), paymentInstructions, paymentQrPath, req.restaurantId,
   )
   if (logoFile && current.logo_path) deleteImage(current.logo_path)
@@ -2310,6 +2319,7 @@ app.get('/api/store/:slug', (req, res) => {
     preparation_time_minutes: restaurant.preparation_time_minutes,
     max_seats_per_order: restaurant.max_seats_per_order,
     prepayment_required: restaurant.prepayment_required,
+    scheduled_orders_enabled: restaurant.scheduled_orders_enabled,
     scheduled_prepayment_required: restaurant.scheduled_prepayment_required,
     is_store_open: isStoreOpenNow(restaurant),
     opening_schedule: restaurant.opening_schedule,

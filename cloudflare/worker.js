@@ -1,5 +1,6 @@
 const COOKIE_NAME = 'restaurant.sid'
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
+const CUSTOMER_SESSION_TTL_SECONDS = 365 * 24 * 60 * 60
 const MAX_UPLOAD_BYTES = 500 * 1024
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8' }
 
@@ -152,9 +153,10 @@ async function verifyPassword(env, user, salt, proof) {
 }
 
 async function signSession(session, secret) {
+  const ttlSeconds = session.globalCustomerId ? CUSTOMER_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS
   const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify({
     ...session,
-    expiresAt: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    expiresAt: Math.floor(Date.now() / 1000) + ttlSeconds,
   })))
   const key = await crypto.subtle.importKey(
     'raw',
@@ -191,7 +193,7 @@ async function readSession(request, secret) {
   }
 }
 
-function setSessionCookie(response, session, token, maxAge = SESSION_TTL_SECONDS) {
+function setSessionCookie(response, session, token, maxAge = session.globalCustomerId ? CUSTOMER_SESSION_TTL_SECONDS : SESSION_TTL_SECONDS) {
   const headers = new Headers(response.headers)
   headers.append('Set-Cookie', `${COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`)
   return new Response(response.body, {
@@ -850,6 +852,7 @@ async function createOrder(env, restaurant, input, source, customerId = null, or
   const scheduledAtRaw = source === 'store' ? cleanText(input.scheduledAt || '', 'Scheduled order time', 40) : ''
   let scheduledAt = ''
   if (scheduledAtRaw) {
+    if (Number(restaurant.scheduled_orders_enabled) !== 1) fail(400, 'This store is not accepting scheduled orders.')
     const scheduledDate = new Date(scheduledAtRaw)
     if (Number.isNaN(scheduledDate.getTime())) fail(400, 'Choose a valid scheduled order time.')
     const earliest = Date.now() + 30 * 60 * 1000
@@ -1924,6 +1927,7 @@ async function handleApi(request, env, ctx) {
     const fulfillmentMode = cleanText(input.fulfillmentMode, 'Order fulfillment mode', 30, { required: true })
     if (!['pickup_only', 'pickup_delivery'].includes(fulfillmentMode)) fail(400, 'Choose pickup only or pickup and delivery.')
     const prepaymentRequired = input.prepaymentRequired === 'true' ? 1 : 0
+    const scheduledOrdersEnabled = input.scheduledOrdersEnabled === 'true' ? 1 : 0
     const scheduledPrepaymentRequired = input.scheduledPrepaymentRequired === 'true' ? 1 : 0
     const isStoreOpen = input.isStoreOpen === 'true' ? 1 : 0
     let openingSchedule = {}
@@ -1944,11 +1948,11 @@ async function handleApi(request, env, ctx) {
       paymentQr = input.paymentQr instanceof File && input.paymentQr.size ? await uploadImage(env, input.paymentQr) : current.payment_qr_path
       await dbRun(env, `UPDATE restaurants SET name=?,slug=?,phone=?,address=?,division=?,district=?,area=?,detail_location=?,
         latitude=?,longitude=?,description=?,promotion_text=?,logo_path=?,fulfillment_mode=?,preparation_time_minutes=?,
-        max_seats_per_order=?,prepayment_required=?,scheduled_prepayment_required=?,is_store_open=?,opening_schedule=?,
+        max_seats_per_order=?,prepayment_required=?,scheduled_orders_enabled=?,scheduled_prepayment_required=?,is_store_open=?,opening_schedule=?,
         payment_instructions=?,payment_qr_path=? WHERE id=?`,
       name, slug, phone, address, division, district, area, detailLocation, latitudeValue, longitudeValue, description,
       promotionText, logo, fulfillmentMode, preparationTimeMinutes, maxSeatsPerOrder, prepaymentRequired,
-      scheduledPrepaymentRequired, isStoreOpen, JSON.stringify(openingSchedule), paymentInstructions, paymentQr, user.restaurant_id)
+      scheduledOrdersEnabled, scheduledPrepaymentRequired, isStoreOpen, JSON.stringify(openingSchedule), paymentInstructions, paymentQr, user.restaurant_id)
     } catch (error) {
       if (logo !== current.logo_path) await deleteImage(env, logo)
       if (paymentQr !== current.payment_qr_path) await deleteImage(env, paymentQr)
@@ -2363,6 +2367,7 @@ async function handleApi(request, env, ctx) {
         tax_rate: restaurant.tax_rate, fulfillment_mode: restaurant.fulfillment_mode,
         preparation_time_minutes: restaurant.preparation_time_minutes,
         prepayment_required: restaurant.prepayment_required, payment_instructions: restaurant.payment_instructions,
+        scheduled_orders_enabled: restaurant.scheduled_orders_enabled,
         scheduled_prepayment_required: restaurant.scheduled_prepayment_required,
         is_store_open: isStoreOpenNow(restaurant),
         opening_schedule: restaurant.opening_schedule,
@@ -3016,7 +3021,10 @@ export default {
         }
       }
       if (ctx.sessionChanged) {
-        response = setSessionCookie(response, ctx.session, ctx.cookieToken || '', ctx.expireCookie ? 0 : SESSION_TTL_SECONDS)
+        response = setSessionCookie(response, ctx.session, ctx.cookieToken || '', ctx.expireCookie ? 0 : undefined)
+      } else if (ctx.session.globalCustomerId && response.status < 400) {
+        const refreshedToken = await signSession(ctx.session, env.SESSION_SECRET)
+        response = setSessionCookie(response, ctx.session, refreshedToken)
       }
       return response
     }

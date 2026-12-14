@@ -103,7 +103,8 @@ export default function StoreSettings({ restaurant, paymentMethods, onSavePaymen
           } catch (compressionError) { setError(compressionError.message) }
         }} /><small>JPEG, PNG or WebP. Images are automatically compressed to 500 KB or less.</small>{preview && <img className="logo-preview" src={preview} alt="Restaurant logo preview" />}</label>
         <div className="store-prepayment-settings">
-          <div className="section-heading"><div><span className="eyebrow">PAYMENT POLICY</span><h2>Online payments</h2><p>Choose when customers need to pay before you accept their order.</p></div><WalletCards size={21} aria-hidden="true" /></div>
+          <div className="section-heading"><div><span className="eyebrow">ORDER & PAYMENT POLICY</span><h2>Scheduled orders and payments</h2><p>Choose whether customers can schedule ahead and when they need to pay.</p></div><WalletCards size={21} aria-hidden="true" /></div>
+          <ToggleSwitch name="scheduledOrdersEnabled" label="Accept scheduled orders" description="When enabled, customers can choose a future time for pickup, dine-in, or delivery at checkout." defaultChecked={Boolean(restaurant.scheduled_orders_enabled ?? true)} />
           <ToggleSwitch name="prepaymentRequired" label="Require payment before online orders" description="Customers must submit payment details before placing standard orders." defaultChecked={Boolean(restaurant.prepayment_required)} />
           <ToggleSwitch name="scheduledPrepaymentRequired" label="Require advance payment for scheduled orders" description="Scheduled orders need payment up front before they are sent to your team." defaultChecked={Boolean(restaurant.scheduled_prepayment_required)} />
           <small>Select this only after adding at least one active receiving account below.</small>

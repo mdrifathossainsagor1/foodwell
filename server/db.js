@@ -81,6 +81,7 @@ db.exec(`
     preparation_time_minutes INTEGER NOT NULL DEFAULT 20
       CHECK (preparation_time_minutes BETWEEN 5 AND 240),
     prepayment_required INTEGER NOT NULL DEFAULT 0,
+    scheduled_orders_enabled INTEGER NOT NULL DEFAULT 1,
     scheduled_prepayment_required INTEGER NOT NULL DEFAULT 0,
     is_store_open INTEGER NOT NULL DEFAULT 1,
     opening_schedule TEXT NOT NULL DEFAULT '{}',
@@ -428,6 +429,7 @@ addColumnIfMissing('restaurants', 'fulfillment_mode', "TEXT NOT NULL DEFAULT 'pi
 addColumnIfMissing('restaurants', 'preparation_time_minutes', 'INTEGER NOT NULL DEFAULT 20 CHECK (preparation_time_minutes BETWEEN 5 AND 240)')
 addColumnIfMissing('restaurants', 'daily_view_limit', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('restaurants', 'prepayment_required', 'INTEGER NOT NULL DEFAULT 0')
+addColumnIfMissing('restaurants', 'scheduled_orders_enabled', 'INTEGER NOT NULL DEFAULT 1')
 addColumnIfMissing('restaurants', 'scheduled_prepayment_required', 'INTEGER NOT NULL DEFAULT 0')
 addColumnIfMissing('restaurants', 'is_store_open', 'INTEGER NOT NULL DEFAULT 1')
 addColumnIfMissing('restaurants', 'opening_schedule', "TEXT NOT NULL DEFAULT '{}'")
