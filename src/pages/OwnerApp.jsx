@@ -1,33 +1,26 @@
-import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  BarChart3, Building2, Check, ClipboardList, CreditCard, Download, ExternalLink, LayoutDashboard,
+  ArrowUpRight, BarChart3, Building2, Check, ClipboardList, CreditCard, Download, ExternalLink, LayoutDashboard,
   LogOut, Minus, Plus, Search, ShoppingBag, Star, Store, Users,
   Trash2, UtensilsCrossed, X,
 } from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import BrandLogo from '../components/BrandLogo'
+import LanguageControl from '../components/LanguageControl'
 import SeatPicker from '../components/SeatPicker'
+import ReportsPanel from '../components/ReportsPanel'
+import StoreQrCard from '../components/StoreQrCard'
 import { getLocale } from '../i18n'
+import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
+import BranchOperations from './owner/BranchOperations'
+import CustomerManagement from './owner/CustomerManagement'
+import MenuEditor from './owner/MenuEditor'
+import RestaurantReviewManagement from './owner/RestaurantReviewManagement'
+import StoreSettings from './owner/StoreSettings'
+import SubscriptionPage from './owner/SubscriptionPage'
 import OwnerDashboard from './owner/OwnerDashboard'
 import OwnerOrders from './owner/OwnerOrders'
-
-// Heavy sections load only when opened. Hovering a nav item pre-loads its chunk.
-const loaders = {
-  customers: () => import('./owner/CustomerManagement'),
-  reviews: () => import('./owner/RestaurantReviewManagement'),
-  reports: () => import('../components/ReportsPanel'),
-  operations: () => import('./owner/BranchOperations'),
-  store: () => import('./owner/StoreSettings'),
-  subscription: () => import('./owner/SubscriptionPage'),
-}
-const CustomerManagement = lazy(loaders.customers)
-const RestaurantReviewManagement = lazy(loaders.reviews)
-const ReportsPanel = lazy(loaders.reports)
-const BranchOperations = lazy(loaders.operations)
-const StoreSettings = lazy(loaders.store)
-const SubscriptionPage = lazy(loaders.subscription)
-const MenuEditor = lazy(() => import('./owner/MenuEditor'))
-const preloadSection = (id) => { loaders[id]?.() }
 
 const ownerSections = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -42,150 +35,15 @@ const ownerSections = [
   { id: 'subscription', label: 'Subscription', icon: CreditCard },
 ]
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
+const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—'
+const displayDhakaTime = (date) => date ? new Date(date).toLocaleTimeString(getLocale(), { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' }) : '—'
 const xmlText = (value) => String(value || '').replace(/[<>&"']/g, (character) => ({
   '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;',
 }[character]))
-
-/* Premium skin for the owner workspace. It sits on top of your existing app.css:
-   colors, radius, shadows and larger readable type. Layout and responsive rules stay yours. */
-const ownerStyles = `
-.workspace{--green:#15744a;--green-dark:#0e4f33;--green-soft:#e8f4ed;--ink:#14261c;--muted:#6a776e;--line:#e5ebe6;--canvas:#f7f9f6;--danger:#b4372b;--deep:#0e3a27;background:var(--canvas);color:var(--ink);-webkit-font-smoothing:antialiased}
-.workspace :focus-visible{outline:2px solid var(--green);outline-offset:2px}
-.workspace .eyebrow{color:var(--green);font-size:12px;font-weight:600;letter-spacing:0;text-transform:none}
-
-.workspace .workspace-sidebar{background:#fff;border-right:1px solid var(--line)}
-.workspace .workspace-brand,.workspace .workspace-restaurant{border-bottom:0}
-.workspace .workspace-brand strong{font-size:17px;letter-spacing:-.01em}
-.workspace .workspace-brand small{color:var(--muted);font-size:10.5px;letter-spacing:.02em}
-.workspace .workspace-nav button{border-radius:12px;color:var(--muted);font-weight:650;transition:background-color .15s,color .15s}
-.workspace .workspace-nav button:hover{background:#f1f5f2;color:var(--ink)}
-.workspace .workspace-nav button.selected{background:var(--deep);color:#fff;box-shadow:0 8px 18px -10px rgba(14,58,39,.7)}
-.workspace .workspace-logout{background:#fff;color:var(--muted)}
-
-.workspace .workspace-header{background:transparent;border-bottom:0}
-.workspace .subscription-chip{padding:6px 12px;font-size:11.5px;font-weight:700}
-
-.workspace .primary-button,.workspace .secondary-button{border-radius:10px;font-size:12.5px;font-weight:700;transition:background-color .15s,transform .1s,border-color .15s}
-.workspace .primary-button{background:var(--deep);min-height:42px}
-.workspace .primary-button:hover:not(:disabled){background:var(--green)}
-.workspace .secondary-button{min-height:40px;background:#fff}
-.workspace .small-button{min-height:34px}
-.workspace .primary-button:active:not(:disabled),.workspace .secondary-button:active:not(:disabled){transform:scale(.98)}
-
-.workspace .notice-banner{border-radius:12px;font-size:13px;padding:12px 16px}
-.workspace .owner-page .notice-banner{margin:0 0 14px}
-.workspace .pos-page>.notice-banner,.workspace .pos-page>.pos-serial-highlight{grid-column:1/-1;margin:0}
-
-.workspace .stat-card,.workspace .traffic-stat,.workspace .customer-card,.workspace .owner-order-card,.workspace .report-card,.workspace .report-financial-strip,.workspace .report-filters,.workspace .branch-card,.workspace .branch-summary-grid article,.workspace .review-summary-grid article{border-radius:16px;border-color:var(--line);box-shadow:0 1px 2px rgba(14,58,39,.04),0 12px 28px -18px rgba(14,58,39,.16)}
-.workspace .traffic-stat{background:linear-gradient(135deg,#f1faf4,#fff)}
-.workspace .traffic-stat.limit-reached,.workspace .traffic-stat.is-limited{border-color:#efc9c4;background:#fff6f4}
-.workspace .stats-grid,.workspace .traffic-grid{gap:14px}
-
-.workspace .section-heading h2{font-weight:800;letter-spacing:-.01em}
-.workspace .empty-state{border-radius:16px;border-color:#d9e3db}
-
-.workspace .pos-menu-area,.workspace .pos-cart{border-radius:18px;border-color:var(--line);box-shadow:0 1px 2px rgba(14,58,39,.04),0 14px 32px -20px rgba(14,58,39,.18)}
-.workspace .search-field{border-radius:12px;background:#fff}
-.workspace .search-field:focus-within{border-color:var(--green)}
-.workspace .owner-product{border-radius:14px;padding:10px;transition:transform .15s,border-color .15s;content-visibility:auto;contain-intrinsic-size:auto 72px}
-.workspace .owner-product:hover:not(:disabled){transform:translateY(-2px);border-color:#b7d7c3}
-.workspace .owner-product:active:not(:disabled){transform:scale(.98)}
-.workspace .owner-product>i{border-radius:50%;background:var(--green-soft)}
-.workspace .menu-thumb{border-radius:10px}
-.workspace .pos-order-type select{border-radius:10px}
-.workspace .pos-cart-row>div button,.workspace .store-cart-row>div button{border-radius:50%}
-.workspace .empty-cart{border:1.5px dashed var(--line);border-radius:12px}
-.workspace .pos-total{padding:16px;border-radius:14px;background:var(--deep);color:#d7e8de}
-.workspace .pos-total b{color:#fff}
-.workspace .pos-total strong{border-top:1px solid rgba(255,255,255,.2);color:#fff;font-size:17px}
-.workspace .pos-serial-highlight{border-color:#f0d9a6;border-radius:16px;background:#fff4dd}
-.workspace .pos-serial-highlight small,.workspace .pos-serial-highlight span{color:#8a5a0c}
-.workspace .pos-serial-highlight strong{color:#7a4d08}
-
-.workspace .owner-menu-list{border-radius:16px;border-color:var(--line)}
-.workspace .owner-menu-row{min-height:72px;padding:12px 16px;content-visibility:auto;contain-intrinsic-size:auto 72px}
-.workspace .owner-menu-row:hover{background:#fafcfa}
-.workspace .owner-order-card,.workspace .customer-card{content-visibility:auto;contain-intrinsic-size:auto 160px}
-.workspace .status-chip,.workspace .report-status{padding:5px 10px;font-size:11px}
-.workspace .owner-order-controls select{min-height:36px;border-radius:8px;font-size:12.5px}
-
-.workspace .settings-form,.workspace .subscription-summary,.workspace .plan-request-form,.workspace .info-card,.workspace .language-settings-card{border-radius:16px;border-color:var(--line)}
-.workspace :is(.settings-form,.plan-request-form,.edit-modal,.branch-create-form,.customer-block-form) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){border-radius:10px;border-color:var(--line)}
-.workspace :is(.settings-form,.plan-request-form,.edit-modal,.branch-create-form) :is(input,select,textarea):focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(21,116,74,.1);outline:0}
-.workspace .modal-backdrop{background:rgba(14,38,26,.5)}
-.workspace .edit-modal{border-radius:18px}
-
-.workspace .owner-support-footer{margin-top:40px;border-top:1px solid var(--line)}
-.workspace .owner-support-footer a{color:var(--muted);font-weight:600}
-.workspace .owner-support-footer a:hover{color:var(--green)}
-
-.ow-skeleton{display:grid;gap:14px;padding:20px 0}
-.ow-skeleton i{display:block;height:96px;border-radius:16px;background:linear-gradient(90deg,#eef3ef 25%,#f8fbf8 37%,#eef3ef 63%);background-size:400% 100%;animation:ow-shimmer 1.3s ease infinite}
-.ow-skeleton i:first-child{width:40%;height:44px}
-@keyframes ow-shimmer{from{background-position:100% 0}to{background-position:0 0}}
-
-@media (min-width:851px){
-  .workspace .workspace-brand{height:84px}
-  .workspace .workspace-restaurant{margin:0 14px 8px;min-height:64px;padding:10px 12px;border-radius:14px;background:#f3f8f4}
-  .workspace .workspace-restaurant strong{font-size:13px}
-  .workspace .workspace-restaurant small{font-size:11px}
-  .workspace .workspace-nav{padding:10px 14px;gap:3px}
-  .workspace .workspace-nav button{min-height:44px;padding:0 14px;font-size:13.5px}
-  .workspace .workspace-logout{font-size:13px}
-  .workspace .workspace-header{min-height:0;padding:30px 32px 10px}
-  .workspace .workspace-header h1{margin:6px 0 0;font-size:30px;font-weight:800;letter-spacing:-.025em;line-height:1.1}
-  .workspace .owner-page{padding:20px 32px 56px}
-  .workspace .notice-banner{margin:12px 32px 0}
-  .workspace .owner-page .notice-banner{margin:0 0 14px}
-  .workspace .stat-card{min-height:128px;padding:20px}
-  .workspace .stat-card span{font-size:12.5px}
-  .workspace .stat-card strong{margin:10px 0 6px;font-size:28px;font-weight:800;letter-spacing:-.02em}
-  .workspace .stat-card small{font-size:11.5px}
-  .workspace .traffic-stat span,.workspace .traffic-stat small{font-size:11.5px}
-  .workspace .traffic-stat strong{font-size:24px}
-  .workspace .section-heading h2{font-size:20px}
-  .workspace .section-heading p{font-size:13px}
-  .workspace .pos-page{grid-template-columns:minmax(0,1fr) 372px;gap:20px}
-  .workspace .pos-menu-area,.workspace .pos-cart{padding:20px}
-  .workspace .pos-cart{top:20px}
-  .workspace .owner-product small{font-size:10.5px}
-  .workspace .owner-product strong{font-size:12.5px}
-  .workspace .owner-product b{font-size:12.5px}
-  .workspace .owner-product .menu-thumb{width:54px;height:54px}
-  .workspace .pos-cart-row>span{font-size:12.5px}
-  .workspace .pos-cart-row small{font-size:10.5px}
-  .workspace .pos-total{font-size:12.5px}
-  .workspace .menu-row-info strong{font-size:14px}
-  .workspace .menu-row-info small{font-size:12px}
-  .workspace .owner-order-head strong{font-size:14px}
-  .workspace .owner-order-meta{font-size:11.5px}
-  .workspace .owner-order-items{font-size:12.5px}
-  .workspace .customer-card-heading strong{font-size:14px}
-  .workspace .customer-card-stats{font-size:11.5px}
-  .workspace .report-card{padding:18px}
-  .workspace .report-card-heading h2{font-size:15px}
-  .workspace .report-card-heading p{font-size:11px}
-  .workspace .report-table-wrap th{font-size:10.5px}
-  .workspace .report-table-wrap td{font-size:12px}
-  .workspace .report-table-wrap td strong{font-size:12.5px}
-  .workspace .report-breakdown-row>strong,.workspace .report-channel-row>strong{font-size:12.5px}
-  .workspace .report-breakdown-row>small,.workspace .report-channel-row>small,.workspace .report-channel-row>span{font-size:11px}
-  .workspace .report-financial-strip small{font-size:11px}
-  .workspace .report-financial-strip strong{font-size:16px}
-  .workspace .settings-form,.workspace .plan-request-form{padding:24px}
-  .workspace .settings-fields label,.workspace .plan-request-form label{font-size:12.5px}
+const statusLabels = {
+  pending: 'New request', confirmed: 'Confirmed', preparing: 'Preparing',
+  ready: 'Ready for pickup', completed: 'Completed', cancelled: 'Cancelled',
 }
-
-@media (max-width:650px){
-  .workspace .workspace-sidebar{box-shadow:0 -10px 28px -18px rgba(14,58,39,.35)}
-  .workspace .workspace-nav button.selected{background:var(--green-soft);color:var(--deep);box-shadow:none}
-  .workspace .primary-button,.workspace .secondary-button{min-height:44px}
-}
-
-@media (prefers-reduced-motion:reduce){
-  .workspace *,.ow-skeleton i{animation:none!important;transition:none!important}
-}
-`
 
 async function imageAsDataUri(imagePath) {
   const response = await fetch(imagePath, { credentials: 'same-origin', cache: 'force-cache' })
@@ -274,10 +132,6 @@ async function downloadMenuCard(restaurant, items) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function SectionSkeleton() {
-  return <div className="ow-skeleton" aria-busy="true" aria-label="Loading"><i /><i /><i /></div>
-}
-
 export default function OwnerApp({ request, user, onLogout, language, onChangeLanguage }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedSection = searchParams.get('section')
@@ -308,7 +162,6 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
   const [reviewLoading, setReviewLoading] = useState(false)
   const [cart, setCart] = useState([])
   const [query, setQuery] = useState('')
-  const deferredQuery = useDeferredValue(query)
   const [posTables, setPosTables] = useState([])
   const [posTablesLoading, setPosTablesLoading] = useState(true)
   const [posTablesError, setPosTablesError] = useState('')
@@ -321,10 +174,17 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
   const [busy, setBusy] = useState(false)
   const [posReceipt, setPosReceipt] = useState(null)
 
-  // Overview, menu, orders and plans all start together instead of one after another.
   const loadData = useCallback(async () => {
     setError('')
-    const overviewRequest = request('/api/owner/overview')
+    let nextOverview
+    try {
+      nextOverview = await request('/api/owner/overview')
+      setOverview(nextOverview)
+    } catch (requestError) {
+      setError(requestError.message)
+      return
+    }
+
     const endpoints = [
       { path: '/api/owner/menu', load: request('/api/owner/menu'), onSuccess: (result) => { setMenu(result.menu); setMenuCategories(result.categories || []) } },
       { path: '/api/owner/orders', load: request('/api/owner/orders'), onSuccess: (result) => setOrders(result.orders) },
@@ -339,7 +199,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
         },
       },
     ]
-    const secondary = Promise.all(endpoints.map(async ({ path, load, onSuccess }) => {
+    const requestErrors = await Promise.all(endpoints.map(async ({ path, load, onSuccess }) => {
       try {
         onSuccess(await load)
         return ''
@@ -347,13 +207,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
         return `${path}: ${requestError.message}`
       }
     }))
-    try {
-      setOverview(await overviewRequest)
-    } catch (requestError) {
-      setError(requestError.message)
-      return
-    }
-    const failedRequests = (await secondary).filter(Boolean)
+    const failedRequests = requestErrors.filter(Boolean)
     if (failedRequests.length) setError(`Some workspace data could not be loaded. ${failedRequests.join(' · ')}`)
   }, [request])
 
@@ -473,7 +327,6 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
     if (section !== 'dashboard') return undefined
     let active = true
     const refreshAnalytics = async () => {
-      if (document.visibilityState === 'hidden') return
       try {
         const result = await request('/api/owner/analytics')
         if (active) setOverview((current) => current ? { ...current, analytics: result.analytics } : current)
@@ -490,15 +343,13 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
   }, [request, section])
 
   const restaurant = overview?.restaurant
-  const activeMenu = useMemo(() => menu.filter((item) => item.is_available), [menu])
-  const filteredMenu = useMemo(() => {
-    const needle = deferredQuery.trim().toLowerCase()
-    return needle ? activeMenu.filter((item) => `${item.name} ${item.category}`.toLowerCase().includes(needle)) : activeMenu
-  }, [activeMenu, deferredQuery])
-  const cartTotal = useMemo(() => cart.reduce((sum, item) => sum + item.price * item.quantity, 0), [cart])
+  const activeMenu = menu.filter((item) => item.is_available)
+  const filteredMenu = useMemo(() => activeMenu.filter((item) =>
+    `${item.name} ${item.category}`.toLowerCase().includes(query.toLowerCase()),
+  ), [activeMenu, query])
+  const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0)
   const cartTax = Math.round(cartTotal * (Number(restaurant?.tax_rate) || 0) / 100)
   const canTakeOrders = restaurant?.is_active && restaurant?.subscription_status === 'active'
-  const selectedPosTable = posTables.find((table) => table.id === posTableId)
 
   const exportMenuCard = async () => {
     setBusy(true)
@@ -532,7 +383,8 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
   const submitPosOrder = async (event) => {
     event.preventDefault()
     if (!cart.length) return
-    if (posFulfillment === 'dine_in' && !selectedPosTable) {
+    const selectedTable = posTables.find((table) => table.id === posTableId)
+    if (posFulfillment === 'dine_in' && !selectedTable) {
       setError(posTablesError || 'Choose an active dining table for this dine-in order.')
       return
     }
@@ -544,8 +396,8 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
         body: {
           customerName: 'Walk-in customer',
           fulfillmentType: posFulfillment,
-          branchId: selectedPosTable?.branch_id,
-          tableId: posFulfillment === 'dine_in' ? selectedPosTable.id : undefined,
+          branchId: selectedTable?.branch_id,
+          tableId: posFulfillment === 'dine_in' ? selectedTable.id : undefined,
           seatNumbers: posFulfillment === 'dine_in' ? posSeatNumbers : undefined,
           paymentMethod: 'Cash',
           items: cart.map((item) => ({ id: item.id, quantity: item.quantity })),
@@ -554,7 +406,7 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
       setPosReceipt(result.order)
       setNotice(`POS order serial #${result.order.daily_serial} recorded.`)
       if (posFulfillment === 'dine_in') {
-        setPosTables((current) => current.map((table) => table.id === selectedPosTable.id
+        setPosTables((current) => current.map((table) => table.id === selectedTable.id
           ? { ...table, reserved_seats: [...new Set([...(table.reserved_seats || []), ...posSeatNumbers])] }
           : table))
       }
@@ -727,23 +579,11 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
 
   return (
     <div className="workspace">
-      <style>{ownerStyles}</style>
       <aside className="workspace-sidebar">
-        <div className="workspace-brand"><BrandLogo className="brand-mark" /><span><strong>FoodWell</strong><small>Restaurant admin</small></span></div>
+        <div className="workspace-brand"><BrandLogo className="brand-mark" /><span><strong>FoodWell</strong><small>RESTAURANT ADMIN</small></span></div>
         <div className="workspace-restaurant"><RestaurantLogo path={restaurant.logo_path} /><span><strong>{restaurant.name}</strong><small>/{restaurant.slug}</small></span></div>
         <nav className="workspace-nav" aria-label="Restaurant admin">
-          {ownerSections.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={section === id ? 'selected' : ''}
-              aria-current={section === id ? 'page' : undefined}
-              aria-label={label}
-              title={label}
-              onPointerEnter={() => preloadSection(id)}
-              onFocus={() => preloadSection(id)}
-              onClick={() => { setSection(id); setError(''); setNotice('') }}
-            ><Icon size={18} /><span>{label}</span></button>
-          ))}
+          {ownerSections.map(({ id, label, icon: Icon }) => <button key={id} className={section === id ? 'selected' : ''} aria-label={label} title={label} onClick={() => { setSection(id); setError(''); setNotice('') }}><Icon size={18} /><span>{label}</span></button>)}
         </nav>
         <button className="workspace-logout" aria-label="Sign out" title="Sign out" onClick={onLogout}><LogOut size={17} /> Sign out <small>{user.name}</small></button>
       </aside>
@@ -759,70 +599,90 @@ export default function OwnerApp({ request, user, onLogout, language, onChangeLa
         {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
 
         {section === 'dashboard' && <OwnerDashboard overview={overview} orders={orders} setSection={setSection} />}
-        {section === 'orders' && <OwnerOrders orders={orders} onChange={changeOrder} />}
         {section === 'pos' && (
           <section className="owner-page pos-page">
-            {posReceipt && <div className="pos-serial-highlight"><div><small>Today's order serial</small><strong>#{posReceipt.daily_serial}</strong><span>Order recorded · {money(posReceipt.total)}</span></div><button className="secondary-button small-button" onClick={() => setPosReceipt(null)}>Dismiss</button></div>}
+            {posReceipt && <div className="pos-serial-highlight"><div><small>TODAY'S ORDER SERIAL</small><strong>#{posReceipt.daily_serial}</strong><span>Order recorded · {money(posReceipt.total)}</span></div><button className="secondary-button small-button" onClick={() => setPosReceipt(null)}>Dismiss</button></div>}
             {!canTakeOrders && <div className="notice-banner warning">POS is locked until the platform administrator activates your monthly subscription. You can still build your menu and store profile.</div>}
             <div className="pos-menu-area">
               <div className="page-toolbar"><label className="search-field"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your menu" /></label><span>{filteredMenu.length} items</span></div>
               <div className="owner-menu-grid">{filteredMenu.map((item) => <button key={item.id} className="owner-product" disabled={!canTakeOrders} onClick={() => addToCart(item)}><ImageThumb path={item.image_path} /><span><small>{item.category}</small><strong>{item.name}</strong><b>{money(item.price)}</b></span><i><Plus size={16} /></i></button>)}</div>
             </div>
             <form className="pos-cart" onSubmit={submitPosOrder}>
-              <div className="section-title"><div><span className="eyebrow">Counter sale</span><h2>New order</h2></div><button type="button" className="text-button" disabled={!cart.length} onClick={() => setCart([])}>Clear</button></div>
+              <div className="section-title"><div><span className="eyebrow">COUNTER SALE</span><h2>New order</h2></div><button type="button" className="text-button" disabled={!cart.length} onClick={() => setCart([])}>Clear</button></div>
               <label className="pos-order-type">Order type<select value={posFulfillment} onChange={(event) => { setPosFulfillment(event.target.value); setPosTableId(''); setPosSeatNumbers([]) }}><option value="pickup">Pickup / counter sale</option><option value="dine_in">Dine in</option></select></label>
               {posFulfillment === 'dine_in' && <label className="pos-order-type">Dining table<select required value={posTableId} disabled={posTablesLoading || !posTables.length} onChange={(event) => { setPosTableId(event.target.value); setPosSeatNumbers([]) }}><option value="" disabled>{posTablesLoading ? 'Loading active tables…' : 'Choose an active table'}</option>{posTables.map((table) => <option key={table.id} value={table.id}>{table.branch_name} · Table {table.table_number}{table.name ? ` · ${table.name}` : ''}</option>)}</select>{!posTablesLoading && !posTables.length && <small>No active dining tables. Add or activate one in Branches & team.</small>}{posTablesError && <small role="alert">{posTablesError}</small>}</label>}
-              {posFulfillment === 'dine_in' && selectedPosTable && <SeatPicker table={selectedPosTable} limit={restaurant.max_seats_per_order || 1} selected={posSeatNumbers} onChange={setPosSeatNumbers} />}
+              {posFulfillment === 'dine_in' && posTables.find((table) => table.id === posTableId) && <SeatPicker table={posTables.find((table) => table.id === posTableId)} limit={restaurant.max_seats_per_order || 1} selected={posSeatNumbers} onChange={setPosSeatNumbers} />}
               <div className="pos-cart-items">{cart.map((item) => <div className="pos-cart-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeCartQty(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeCartQty(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>)}
                 {!cart.length && <div className="empty-cart">Add a menu item to begin this order.</div>}
               </div>
               <div className="pos-total"><span>Subtotal</span><b>{money(cartTotal)}</b><span>Tax ({restaurant.tax_rate}%)</span><b>{money(cartTax)}</b><strong>Total</strong><strong>{money(cartTotal + cartTax)}</strong></div>
-              <button className="primary-button full-button" disabled={!canTakeOrders || !cart.length || busy || (posFulfillment === 'dine_in' && (!selectedPosTable || !posSeatNumbers.length))}><Check size={17} /> {busy ? 'Recording…' : 'Record cash sale'}</button>
+              <button className="primary-button full-button" disabled={!canTakeOrders || !cart.length || busy || (posFulfillment === 'dine_in' && (!posTableId || !posTables.some((table) => table.id === posTableId) || !posSeatNumbers.length))}><Check size={17} /> {busy ? 'Recording…' : 'Record cash sale'}</button>
               <small className="subtle-copy">Use this only after you have collected cash at the counter.</small>
             </form>
           </section>
         )}
+        {section === 'orders' && <OwnerOrders orders={orders} onChange={changeOrder} />}
+        {section === 'operations' && <BranchOperations request={request} restaurant={restaurant} />}
+        {section === 'customers' && <CustomerManagement customers={customers} loading={customersLoading} error={customersError} onRetry={loadCustomers} onBlock={blockCustomer} onUnblock={unblockCustomer} busy={busy} />}
+        {section === 'reviews' && <RestaurantReviewManagement report={reviewReport} loading={reviewLoading} onRefresh={loadReviews} />}
+        {section === 'reports' && (report
+          ? <ReportsPanel
+            report={report}
+            loading={reportLoading}
+            onFilter={(startDate, endDate) => loadReport({ startDate, endDate, page: 1 })}
+            onPage={(page) => loadReport({ ...report.range, page })}
+          />
+          : <section className="owner-page"><div className="empty-state">Full restaurant reports are loading…{error && <button className="secondary-button" onClick={() => loadReport()}>Try again</button>}</div></section>)}
         {section === 'menu' && (
           <section className="owner-page">
-            <div className="section-heading"><div><h2>Menu items</h2><p>{menu.length} of {restaurant.plan_max_products ? restaurant.plan_max_products : 'unlimited'} products. Download a print-ready vector menu grouped by category.</p></div>
-              <div className="menu-heading-actions"><button className="secondary-button" disabled={!activeMenu.length || busy} onClick={exportMenuCard}><Download size={15} /> Download premium menu</button><button className="primary-button" disabled={Boolean(restaurant.plan_max_products && menu.length >= restaurant.plan_max_products)} onClick={() => setMenuDraft({ name: '', category: '', price: '', description: '', promotion_label: '' })}><Plus size={16} /> Add menu item</button></div></div>
+            <div className="section-heading"><div><h2>Menu items</h2><p>{menu.length} of {restaurant.plan_max_products ? restaurant.plan_max_products : 'unlimited'} products. Download a print-ready vector menu grouped by category.</p></div>            <div className="menu-heading-actions"><button className="secondary-button" disabled={!activeMenu.length || busy} onClick={exportMenuCard}><Download size={15} /> Download premium menu</button><button className="primary-button" disabled={Boolean(restaurant.plan_max_products && menu.length >= restaurant.plan_max_products)} onClick={() => setMenuDraft({ name: '', category: '', price: '', description: '', promotion_label: '' })}><Plus size={16} /> Add menu item</button></div></div>
             <div className="owner-menu-list">{menu.map((item) => <article className="owner-menu-row" key={item.id}><ImageThumb path={item.image_path} /><span className="menu-row-info"><strong>{item.name}</strong><small>{item.category} · {money(item.price)} · {item.is_available ? 'Available' : 'Hidden'}</small></span><button className="secondary-button small-button" onClick={() => setMenuDraft(item)}>Edit</button><button className="secondary-button small-button" onClick={() => updateAvailability(item)}>{item.is_available ? 'Hide' : 'Show'}</button><button className="icon-danger" aria-label={`Delete ${item.name}`} onClick={() => deleteMenuItem(item)}><Trash2 size={16} /></button></article>)}
               {!menu.length && <div className="empty-state">No menu items yet. Add your first product and upload its photo.</div>}
             </div>
           </section>
         )}
-
-        <Suspense fallback={<SectionSkeleton />}>
-          {section === 'operations' && <BranchOperations request={request} restaurant={restaurant} />}
-          {section === 'customers' && <CustomerManagement customers={customers} loading={customersLoading} error={customersError} onRetry={loadCustomers} onBlock={blockCustomer} onUnblock={unblockCustomer} busy={busy} />}
-          {section === 'reviews' && <RestaurantReviewManagement report={reviewReport} loading={reviewLoading} onRefresh={loadReviews} />}
-          {section === 'reports' && (report
-            ? <ReportsPanel
-              report={report}
-              loading={reportLoading}
-              onFilter={(startDate, endDate) => loadReport({ startDate, endDate, page: 1 })}
-              onPage={(page) => loadReport({ ...report.range, page })}
-            />
-            : <section className="owner-page"><div className="empty-state">Full restaurant reports are loading…{error && <button className="secondary-button" onClick={() => loadReport()}>Try again</button>}</div></section>)}
-          {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} language={language} onChangeLanguage={onChangeLanguage} />}
-          {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} paymentMethods={paymentMethods} payments={subscriptionPayments} onSubmit={requestSubscription} busy={busy} />}
-        </Suspense>
-
+        {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} language={language} onChangeLanguage={onChangeLanguage} />}
+        {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} paymentMethods={paymentMethods} payments={subscriptionPayments} onSubmit={requestSubscription} busy={busy} />}
         <footer className="owner-support-footer"><strong>FoodWell support & policies</strong><nav><Link to="/contact">Contact Us</Link><Link to="/faq">FAQ</Link><Link to="/tutorial">Tutorial / Help</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link><Link to="/refund">Refund Policy</Link></nav></footer>
       </main>
 
-      {menuDraft && <Suspense fallback={null}><MenuEditor item={menuDraft} categories={menuCategories} onAddCategory={addMenuCategory} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} /></Suspense>}
+      {menuDraft && <MenuEditor item={menuDraft} categories={menuCategories} onAddCategory={addMenuCategory} onSubmit={submitMenu} onClose={() => setMenuDraft(null)} busy={busy} />}
     </div>
   )
 }
 
+
+
+
+function CustomerRow({ customer, onBlock, onUnblock, busy }) {
+  const [reason, setReason] = useState('')
+  return (
+    <article className="customer-card">
+      <div className="customer-card-heading"><div><strong>{customer.full_name}</strong><span>{customer.phone}</span></div><span className={`customer-block-chip${customer.blocked_reason ? ' blocked' : ''}`}>{customer.blocked_reason ? 'Blocked' : 'Active'}</span></div>
+      <div className="customer-card-stats"><span>{customer.order_count} orders</span><span>Last order: {displayDate(customer.latest_order_at)}</span><span>Account created: {displayDate(customer.created_at)}</span></div>
+      {customer.blocked_reason ? <div className="customer-block-reason"><strong>Block reason</strong><p>{customer.blocked_reason}</p><button className="secondary-button small-button" disabled={busy} onClick={() => onUnblock(customer)}>Unblock customer</button></div> : <form className="customer-block-form" onSubmit={(event) => { event.preventDefault(); onBlock(customer, reason) }}><label>Reason for blocking<input value={reason} onChange={(event) => setReason(event.target.value)} maxLength="300" required placeholder="Explain why this customer cannot place online orders" /></label><button className="secondary-button small-button" disabled={busy || !reason.trim()}>Block online orders</button></form>}
+    </article>
+  )
+}
+
+
+
+
 function RestaurantLogo({ path }) {
   return <span className="workspace-logo-wrap">
     <BrandLogo className="workspace-logo-fallback-brand" />
-    {path && <img className="workspace-logo" src={path} alt="" width="40" height="40" decoding="async" onError={(event) => { event.currentTarget.style.display = 'none' }} />}
+    {path && <img className="workspace-logo" src={path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}
   </span>
 }
 
 function ImageThumb({ path }) {
-  return <span className="menu-thumb menu-thumb-empty"><UtensilsCrossed size={18} />{path && <img src={path} alt="" width="48" height="48" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
+  return <span className="menu-thumb menu-thumb-empty"><UtensilsCrossed size={18} />{path && <img src={path} alt="" onError={(event) => { event.currentTarget.style.display = 'none' }} />}</span>
+}
+
+function Stat({ label, value, note }) {
+  return <article className="stat-card"><span>{label}</span><strong>{value}</strong><small>{note}</small></article>
+}
+
+function TrafficStat({ label, value, note, limited = false }) {
+  return <article className={`traffic-stat${limited ? ' limit-reached' : ''}`}><span>{label}</span><strong>{value}</strong><small>{note}</small></article>
 }
