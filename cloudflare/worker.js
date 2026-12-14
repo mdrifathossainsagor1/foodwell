@@ -645,10 +645,27 @@ function googleOAuthConfig(request, env) {
   }
 }
 
-function googleAuthRedirect(request, env, flow, error) {
+function safeCustomerReturnTo(value, origin) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return ''
+  try {
+    const destination = new URL(value, origin)
+    const hashDestination = destination.hash.startsWith('#/')
+      ? new URL(destination.hash.slice(1), origin)
+      : null
+    const storeRoute = destination.pathname.startsWith('/store/')
+      || (destination.pathname === '/' && hashDestination?.origin === origin && hashDestination.pathname.startsWith('/store/'))
+    if (destination.origin !== origin || !storeRoute) return ''
+    return `${destination.pathname}${destination.search}${destination.hash}`
+  } catch {
+    return ''
+  }
+}
+
+function googleAuthRedirect(request, env, flow, error, returnTo = '') {
   const config = googleOAuthConfig(request, env)
   const route = flow === 'signup' ? '/signup' : flow === 'customer' ? '/customer/profile' : flow === 'staff' ? '/staff' : '/login'
-  const destination = new URL(route, config.appOrigin || new URL(request.url).origin)
+  const origin = config.appOrigin || new URL(request.url).origin
+  const destination = new URL(flow === 'customer' ? safeCustomerReturnTo(returnTo, origin) || route : route, origin)
   destination.searchParams.set('oauthError', error)
   return Response.redirect(destination.href, 302)
 }
@@ -1094,7 +1111,8 @@ async function handleApi(request, env, ctx) {
     const config = googleOAuthConfig(request, env)
     const flowValue = url.searchParams.get('flow')
     const flow = ['signup', 'customer', 'staff'].includes(flowValue) ? flowValue : 'login'
-    if (!config.enabled) return googleAuthRedirect(request, env, flow, 'not_configured')
+    const returnTo = flow === 'customer' ? safeCustomerReturnTo(url.searchParams.get('returnTo'), config.appOrigin) : ''
+    if (!config.enabled) return googleAuthRedirect(request, env, flow, 'not_configured', returnTo)
     if (url.origin !== config.appOrigin) {
       const canonicalStart = new URL('/api/auth/google/start', config.appOrigin)
       canonicalStart.search = url.search
@@ -1106,7 +1124,7 @@ async function handleApi(request, env, ctx) {
       ? cleanText(url.searchParams.get('plan') || 'free', 'Subscription plan', 80)
       : ''
     await setSession({
-      googleOAuth: { state, flow, planId, billing, createdAt: Date.now() },
+      googleOAuth: { state, flow, planId, billing, returnTo, createdAt: Date.now() },
       googleSignupProfile: null,
       googleCustomerSignupProfile: null,
     })
@@ -1124,22 +1142,23 @@ async function handleApi(request, env, ctx) {
     const config = googleOAuthConfig(request, env)
     const pending = ctx.session.googleOAuth
     const flow = ['signup', 'customer', 'staff'].includes(pending?.flow) ? pending.flow : 'login'
+    const returnTo = flow === 'customer' ? safeCustomerReturnTo(pending?.returnTo, config.appOrigin) : ''
     const state = url.searchParams.get('state') || ''
     const validState = typeof pending?.state === 'string'
       && constantTimeEqual(pending.state, state)
       && Date.now() - pending.createdAt <= 10 * 60 * 1000
     if (!validState) {
       await setSession({ googleOAuth: null, googleSignupProfile: null })
-      return googleAuthRedirect(request, env, flow, 'invalid_state')
+      return googleAuthRedirect(request, env, flow, 'invalid_state', returnTo)
     }
     if (url.searchParams.has('error')) {
       await setSession({ googleOAuth: null })
-      return googleAuthRedirect(request, env, flow, 'cancelled')
+      return googleAuthRedirect(request, env, flow, 'cancelled', returnTo)
     }
     const code = url.searchParams.get('code')
     if (!code || !config.enabled) {
       await setSession({ googleOAuth: null })
-      return googleAuthRedirect(request, env, flow, config.enabled ? 'failed' : 'not_configured')
+      return googleAuthRedirect(request, env, flow, config.enabled ? 'failed' : 'not_configured', returnTo)
     }
     try {
       const profile = await fetchGoogleProfile(code, config)
@@ -1156,7 +1175,7 @@ async function handleApi(request, env, ctx) {
             googleCustomerSignupProfile: null,
             csrfToken,
           })
-          return Response.redirect(new URL('/customer/profile', config.appOrigin).href, 302)
+          return Response.redirect(new URL(returnTo || '/customer/profile', config.appOrigin).href, 302)
         }
         const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
         await setSession({
@@ -1170,6 +1189,7 @@ async function handleApi(request, env, ctx) {
         })
         const destination = new URL('/customer/profile', config.appOrigin)
         destination.searchParams.set('google', 'complete')
+        if (returnTo) destination.searchParams.set('returnTo', returnTo)
         return Response.redirect(destination.href, 302)
       }
       if (flow === 'staff') {
@@ -1233,7 +1253,7 @@ async function handleApi(request, env, ctx) {
       await setSession({ googleOAuth: null, googleSignupProfile: null })
       if (!(error instanceof HttpError && error.status === 401)) console.error('Google OAuth callback failed:', error.message)
       const oauthError = error instanceof HttpError && error.status === 401 ? 'unverified_email' : 'failed'
-      return googleAuthRedirect(request, env, flow, oauthError)
+      return googleAuthRedirect(request, env, flow, oauthError, returnTo)
     }
   }
   if (path === '/api/auth/google/pending' && method === 'GET') {

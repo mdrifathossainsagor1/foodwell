@@ -1,6 +1,6 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { Minus, Phone, Plus, ShoppingBag, UtensilsCrossed } from 'lucide-react'
+import { ArrowLeft, Minus, Phone, Plus, ShoppingBag, UserRound, UtensilsCrossed } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import SeatPicker from '../components/SeatPicker'
@@ -25,6 +25,10 @@ const css = `
 .fs-header{background:var(--deep);color:#fff;border-bottom:1px solid rgba(255,255,255,.09)}
 .fs-header-inner{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:78px}
 .fs-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.fs-header,.fs-hero-copy,.fs-seal,.fs-menu,.fs-checkout-page{animation:fs-enter .42s ease-out both}
+.fs-menu{animation-delay:.06s}
+.fs-checkout-page{animation-delay:.04s}
+@keyframes fs-enter{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
 .fs-brand{display:flex;align-items:center;gap:13px;min-width:0}
 .fs-logo{position:relative;flex:none;display:grid;place-items:center;width:48px;height:48px;overflow:hidden;border-radius:14px;background:#fff}
 .fs-logo>*{width:34px;height:34px}
@@ -32,6 +36,8 @@ const css = `
 .fs .fs-brand h1{font-size:1.3rem;overflow-wrap:anywhere}
 .fs-brand small{display:block;font-size:.76rem;color:rgba(255,255,255,.62)}
 .fs .fs-phone{flex:none;display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border:1px solid rgba(228,189,117,.5);border-radius:99px;color:var(--gold);font-size:.84rem;font-weight:650}
+.fs .fs-profile-icon{display:grid;place-items:center;flex:none;width:42px;height:42px;border:1px solid rgba(255,255,255,.2);border-radius:50%;color:#fff;transition:background .18s ease,transform .18s ease}
+.fs .fs-profile-icon:hover{background:rgba(255,255,255,.12);transform:translateY(-1px)}
 .fs-hero{padding:60px 0 66px;color:#fff;background:radial-gradient(ellipse at 85% 20%,rgba(54,128,94,.45),transparent 55%),radial-gradient(ellipse at 0 100%,rgba(228,189,117,.16),transparent 48%),var(--deep)}
 .fs-hero-inner{display:flex;align-items:center;justify-content:space-between;gap:48px}
 .fs-hero-copy{display:grid;justify-items:start;gap:16px;max-width:700px}
@@ -57,7 +63,8 @@ const css = `
 .fs .fs-categories button{flex:none;min-height:40px;padding:0 19px;border:1px solid var(--line);border-radius:99px;background:#fff;color:var(--ink);font-size:.83rem;font-weight:600}
 .fs .fs-categories button.is-selected{background:var(--green);border-color:var(--green);color:#fff}
 .fs-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:18px}
-.fs-product{display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:20px;background:#fff;content-visibility:auto;contain-intrinsic-size:auto 340px;transition:border-color .2s,box-shadow .2s}
+.fs-product{display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:20px;background:#fff;content-visibility:auto;contain-intrinsic-size:auto 340px;transition:border-color .2s,box-shadow .2s;animation:fs-enter .35s ease-out both}
+.fs-product:nth-child(2){animation-delay:.04s}.fs-product:nth-child(3){animation-delay:.08s}.fs-product:nth-child(4){animation-delay:.12s}
 .fs-product:hover{border-color:var(--gold);box-shadow:0 18px 38px rgba(18,57,43,.12)}
 .fs-image{position:relative;display:grid;place-items:center;aspect-ratio:4/3;background:linear-gradient(140deg,#e9f0e9,#efe6d2);color:#6f8a7c}
 .fs .fs-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -73,6 +80,11 @@ const css = `
 .fs .fs-buy button{display:inline-flex;align-items:center;gap:5px;min-height:42px;padding:0 17px;border:0;border-radius:99px;background:var(--green);color:#fff;font-size:.82rem;font-weight:650}
 .fs-empty{padding:56px 20px;border:1px dashed var(--line);border-radius:20px;text-align:center;color:var(--muted)}
 .fs-side{display:flex;flex-direction:column;gap:18px;min-width:0;scroll-margin-top:12px}
+.fs-checkout-page{display:grid;gap:18px;width:min(680px,100%);margin-inline:auto}
+.fs-layout.is-checkout{display:block;max-width:1220px}
+.fs .fs-back-menu{display:inline-flex;align-items:center;justify-self:start;gap:8px;min-height:44px;padding:0 15px;border:1px solid var(--line);border-radius:99px;background:#fff;color:var(--green);font-size:.84rem;font-weight:700}
+.fs-checkout-signed{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fs-checkout-signed a{margin-left:auto;color:var(--gold-dark);font-weight:700}
 .fs-panel,.fs-account{padding:24px;border:1px solid var(--line);border-radius:24px;background:#fff;box-shadow:0 20px 50px rgba(18,57,43,.09)}
 .fs-account.is-guest{order:2}
 .fs .fs-success{order:-1}
@@ -140,6 +152,7 @@ const css = `
 .fs-state>p{max-width:100%;overflow-wrap:anywhere}
 .fs-spinner{width:44px;height:44px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--gold-dark);animation:fs-spin .8s linear infinite}
 @keyframes fs-spin{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){.fs *, .fs *::before,.fs *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 @media(max-width:960px){.fs-layout{grid-template-columns:minmax(0,1fr)}.fs-seal{display:none}.fs .fs-cartbar{position:fixed;z-index:20;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 22px;border-radius:99px;background:var(--green);color:#fff;box-shadow:0 14px 34px rgba(0,0,0,.3);font-weight:700;font-size:.9rem}.fs.has-cartbar .fs-footer{padding-bottom:100px}}
 @media(max-width:600px){.fs-hero{padding:38px 0 44px}.fs-layout{padding-top:30px}.fs .fs-search{width:100%}.fs-grid{gap:12px}.fs-product{flex-direction:row;contain-intrinsic-size:auto 150px}.fs-image{flex:none;width:108px;aspect-ratio:auto;align-self:stretch}.fs-details{min-width:0;padding:13px}.fs-panel,.fs-account{padding:18px}.fs .fs-phone{min-height:44px;padding:9px 13px;font-size:.74rem}.fs .fs-tabs button{min-height:44px}.fs .fs-categories button{min-height:44px}.fs .fs-row button{width:44px;height:44px}.fs .fs-link{min-height:44px;padding:8px}.fs .language-control button{min-height:44px}.fs .fs-brand h1{font-size:1.08rem}}
 @media(max-width:420px){.fs-wrap{width:calc(100% - 24px)}.fs-header-inner{min-height:62px;gap:7px;flex-wrap:nowrap;padding-block:7px}.fs-header-actions{flex-wrap:nowrap;gap:5px;margin-left:auto}.fs-brand{align-items:flex-start;gap:8px}.fs-brand>div{min-width:0}.fs-logo{width:36px;height:36px;border-radius:11px}.fs .fs-brand h1{font-size:.9rem;line-height:1.25;overflow-wrap:anywhere}.fs-brand small{display:block;max-width:210px;font-size:.66rem;line-height:1.35;overflow-wrap:anywhere}.fs .fs-phone{width:44px;height:44px;justify-content:center;padding:0;border-radius:50%;font-size:0}.fs .fs-phone svg{width:16px;height:16px}.fs-hero{padding:30px 0 35px}.fs .fs-hero h2{font-size:clamp(1.7rem,8vw,2rem)}.fs-layout{padding:22px 0 45px}.fs .fs-menu-head h2{font-size:1.65rem}.fs-grid{gap:9px}.fs-image{width:84px}.fs-details{gap:5px;padding:9px}.fs .fs-details h3{font-size:.92rem}.fs-details p{font-size:.74rem;line-height:1.4}.fs-buy{gap:5px}.fs-buy strong{font-size:1.15rem}.fs .fs-buy button{min-height:44px;padding:0 10px;font-size:.74rem}.fs-panel,.fs-account{padding:14px;border-radius:18px}.fs .fs-panel h2,.fs .fs-account h2{font-size:1.35rem}.fs .fs-cartbar{left:10px;right:10px;bottom:calc(9px + env(safe-area-inset-bottom));gap:8px;padding:12px 15px;font-size:.82rem}.fs-serial{font-size:2.8rem}.fs-success{font-size:.82rem}}
@@ -169,12 +182,14 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const { slug } = useParams()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const storeContext = searchParams.toString()
-  const customerRouteMode = searchParams.get('customer')
+  const storeParams = new URLSearchParams(searchParams)
+  storeParams.delete('checkout')
+  const storeContext = storeParams.toString()
+  const isCheckoutPage = searchParams.get('checkout') === '1'
   const [loadResult, setLoadResult] = useState({ slug: '', context: '', record: null, error: '' })
   const [cart, setCart] = useState(() => {
     try {
-      const savedCart = JSON.parse(window.sessionStorage.getItem(`foodwell:store-cart:${location.key}`) || '[]')
+      const savedCart = JSON.parse(window.sessionStorage.getItem(`foodwell:store-cart:${slug}`) || '[]')
       return Array.isArray(savedCart) ? savedCart.filter((item) => item && typeof item.id === 'string' && Number.isInteger(item.quantity) && item.quantity > 0) : []
     } catch (error) {
       console.warn('Unable to restore the previous restaurant cart:', error)
@@ -213,7 +228,6 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const isCurrentStoreContext = loadResult.slug === slug && loadResult.context === storeContext
   const record = isCurrentStoreContext ? loadResult.record : null
   const storeError = isCurrentStoreContext ? loadResult.error : ''
-  const recordId = record?.restaurant?.id
   useEffect(() => {
     if (!record?.restaurant) {
       if (storeError) applyPageMetadata({
@@ -241,14 +255,11 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   }, [record, storeError, slug, language])
   useEffect(() => {
     try {
-      window.sessionStorage.setItem(`foodwell:store-cart:${location.key}`, JSON.stringify(cart))
+      window.sessionStorage.setItem(`foodwell:store-cart:${slug}`, JSON.stringify(cart))
     } catch (error) {
       console.warn('Unable to preserve the restaurant cart for browser Back:', error)
     }
-  }, [cart, location.key])
-  useEffect(() => {
-    if (recordId && customerRouteMode) document.getElementById('checkout')?.scrollIntoView({ behavior: 'smooth' })
-  }, [recordId, customerRouteMode])
+  }, [cart, slug])
 
   const selectedBranchId = record?.selectedBranch?.id
   const qrTableId = record?.selectedTable?.id
@@ -522,7 +533,10 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const requiresScheduledPrepayment = Boolean(scheduledOrder && restaurant.scheduled_prepayment_required)
   const requiresPrepayment = Boolean(restaurant.prepayment_required || requiresScheduledPrepayment)
   const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0)
-  const showCartBar = itemCount > 0 && !success
+  const showCartBar = itemCount > 0 && !success && !isCheckoutPage
+  const storeReturnTo = window.location.hash.startsWith('#/')
+    ? `/#${location.pathname}${location.search}`
+    : `${location.pathname}${location.search}`
   const restaurantLocation = [restaurant.detail_location || restaurant.address, restaurant.district, restaurant.division]
     .filter(Boolean)
     .filter((part, index, parts) => !parts.slice(0, index).some((previous) => previous.toLowerCase().includes(part.toLowerCase())))
@@ -538,6 +552,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         </div>
         <div className="fs-header-actions">
           {restaurant.phone && <a className="fs-phone" href={`tel:${restaurant.phone}`} aria-label={`Call ${restaurant.phone}`} title={`Call ${restaurant.phone}`}><Phone size={17} aria-hidden="true" /><span>Call {restaurant.phone}</span></a>}
+          <Link className="fs-profile-icon" to="/customer/profile" aria-label="My profile and order history" title="My profile and order history"><UserRound size={18} aria-hidden="true" /></Link>
           <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
         </div>
         </div>
@@ -557,18 +572,8 @@ export default function Storefront({ request, language, onChangeLanguage }) {
       {orderLimitReached && <section className="fs-wrap fs-quota" role="status"><strong>Online orders are temporarily paused</strong><span>This restaurant has reached its daily order capacity. You can still browse the menu; please contact the restaurant directly for assistance.</span></section>}
       {!restaurant.is_store_open && <section className="fs-wrap fs-quota fs-closed-notice" role="status"><strong>This store is currently closed</strong><span>You can still browse the menu and view your account. New orders will be available when the store reopens.</span></section>}
 
-      {!customer && <section className="fs-wrap fs-account-top">
-        <CustomerAccount
-          customer={customer}
-          orders={customerOrders}
-          error={accountError}
-          busy={accountBusy}
-          onSignOut={signOutCustomer}
-          onReview={submitOrderReview}
-        />
-      </section>}
-
-      <section className="fs-wrap fs-layout">
+      <section className={`fs-wrap fs-layout${isCheckoutPage ? ' is-checkout' : ''}`}>
+        {!isCheckoutPage ? <>
         <div className="fs-menu">
           <div className="fs-menu-head"><div><span className="fs-eyebrow">MADE FRESH FOR YOU</span><h2>Explore the menu</h2><p>{record.menu.length} dishes · Choose your favourites</p></div><label className="fs-search"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search dishes" /></label></div>
           <div className="fs-categories">{categories.map((item) => <button key={item} className={category === item ? 'is-selected' : ''} onClick={() => setCategory(item)}>{item}</button>)}</div>
@@ -576,14 +581,36 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         </div>
 
         <aside className="fs-side" id="checkout">
-          {customer && <CustomerAccount
+          <div className="fs-panel fs-cart-preview">
+            <div className="fs-checkout-head"><span className="fs-eyebrow">YOUR SELECTION</span><h2>Your cart</h2></div>
+            {cart.length ? <div className="fs-items">{cart.map((item) => <div className="fs-row" key={item.id}><span>{item.name}<small>{money(item.price)} each</small></span><div><button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeQuantity(item.id, -1)}><Minus size={13} /></button><b>{item.quantity}</b><button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeQuantity(item.id, 1)}><Plus size={13} /></button></div><strong>{money(item.price * item.quantity)}</strong></div>)}</div> : <div className="fs-cart-empty"><ShoppingBag size={24} /><span>Your cart is empty</span><small>Add dishes from the menu to continue.</small></div>}
+            <div className="fs-total"><span>Subtotal</span><b>{money(subtotal)}</b><span>Tax ({taxRate}%)</span><b>{money(tax)}</b><strong>Total</strong><strong>{money(subtotal + tax)}</strong></div>
+            <button type="button" className="fs-primary" disabled={!cart.length || !restaurant.is_store_open || orderLimitReached} onClick={() => {
+              const nextParams = new URLSearchParams(searchParams)
+              nextParams.set('checkout', '1')
+              setSearchParams(nextParams)
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}>{!restaurant.is_store_open ? 'Store closed' : orderLimitReached ? 'Online ordering paused' : `Continue to checkout · ${money(subtotal + tax)}`}</button>
+            {!restaurant.is_store_open && <small className="fs-hint">The menu is still available to browse. Ordering resumes when the store opens.</small>}
+          </div>
+        </aside>
+        </> : <div className="fs-checkout-page">
+          <button type="button" className="fs-back-menu" onClick={() => {
+            const nextParams = new URLSearchParams(searchParams)
+            nextParams.delete('checkout')
+            setSearchParams(nextParams)
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }}><ArrowLeft size={17} /> Back to menu</button>
+          {!customer && !success && <CustomerAccount
             customer={customer}
             orders={customerOrders}
             error={accountError}
             busy={accountBusy}
+            returnTo={storeReturnTo}
             onSignOut={signOutCustomer}
             onReview={submitOrderReview}
           />}
+          {customer && !success && <div className="fs-signed fs-checkout-signed">Signed in as <strong>{customer.name}</strong> · {customer.phone}<Link to="/customer/profile" aria-label="Open my profile">My profile</Link></div>}
           {success ? (
             <div className="fs-panel fs-success"><span className="fs-success-icon"><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p>{success.table_number && <b>Table {success.table_number} · Seats {success.seat_numbers.join(', ')}</b>}<small className="fs-eyebrow">TODAY'S ORDER SERIAL</small><strong className="fs-serial">#{success.serial}</strong><b>Order #{success.number} · {money(success.total)}</b><div className="fs-note"><strong>Estimated preparation: about {success.preparationTimeMinutes || restaurant.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order. You’ll see an expected ready time and status updates in your account.</span></div>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="fs-pay"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="fs-primary" onClick={() => setSuccess(null)}>Place another order</button></div>
           ) : (
@@ -595,7 +622,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
               <div className="fs-total"><span>Subtotal</span><b>{money(subtotal)}</b><span>Tax ({taxRate}%)</span><b>{money(tax)}</b><strong>Total</strong><strong>{money(subtotal + tax)}</strong></div>
               <div className="fs-note"><strong>Typical preparation: about {restaurant.preparation_time_minutes || 20} minutes</strong><span>The restaurant will confirm your order before preparation starts.</span></div>
               <div className="fs-fields">
-                {customer ? <div className="fs-signed">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div> : <div className="fs-signed">Sign in or create your FoodWell customer account above to place an order at any store.</div>}
+                {customer && <div className="fs-signed">Ordering as <strong>{customer.name}</strong> · {customer.phone}</div>}
                 <label>Restaurant branch<select value={record.selectedBranch?.id || ''} disabled={record.branches.length <= 1} onChange={(event) => {
                   setSelectedTableId('')
                   setSelectedSeatNumbers([])
@@ -637,9 +664,14 @@ export default function Storefront({ request, language, onChangeLanguage }) {
               <button className="fs-primary" disabled={!customer || !cart.length || busy || orderLimitReached || !restaurant.is_store_open || (fulfillment === 'dine_in' && (!selectedOrderTable || !selectedSeatNumbers.length))}>{busy ? 'Sending order…' : !restaurant.is_store_open ? 'Store closed' : orderLimitReached ? 'Online ordering paused' : !customer ? 'Sign in to order' : `Send order request · ${money(subtotal + tax)}`}</button>
             </form>
           )}
-        </aside>
+        </div>}
       </section>
-      {showCartBar && <button type="button" className="fs-cartbar" onClick={() => document.getElementById('checkout')?.scrollIntoView({ behavior: 'smooth' })}><span>View cart · {itemCount} {itemCount === 1 ? 'item' : 'items'}</span><span>{money(subtotal + tax)}</span></button>}
+      {showCartBar && <button type="button" className="fs-cartbar" onClick={() => {
+        const nextParams = new URLSearchParams(searchParams)
+        nextParams.set('checkout', '1')
+        setSearchParams(nextParams)
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      }}><span>Continue · {itemCount} {itemCount === 1 ? 'item' : 'items'}</span><span>{money(subtotal + tax)}</span></button>}
       <footer className="fs-footer">{restaurant.name} · <span className="fs-powered"><BrandLogo /> Powered by FoodWell</span></footer>
     </main>
   )
@@ -656,7 +688,7 @@ const ProductCard = memo(function ProductCard({ item, cartQuantity, onAdd }) {
   )
 })
 
-function CustomerAccount({ customer, orders, error, busy, onSignOut, onReview }) {
+function CustomerAccount({ customer, orders, error, busy, returnTo, onSignOut, onReview }) {
   const [now, setNow] = useState(() => Date.now())
   const hasPendingCountdown = orders.some((order) => order.status === 'preparing'
     && order.estimated_ready_at
@@ -670,7 +702,7 @@ function CustomerAccount({ customer, orders, error, busy, onSignOut, onReview })
 
   return (
     <section className={`fs-account${customer ? '' : ' is-guest'}`} id="customer-account">
-      <div className="fs-account-head"><div><span className="fs-eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Track your orders'}</h2></div>{customer && <div className="fs-account-actions"><Link className="fs-link" to="/customer/profile">My Profile</Link><button className="fs-link" disabled={busy} onClick={onSignOut}>Sign out</button></div>}</div>
+      <div className="fs-account-head"><div><span className="fs-eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Sign in before checkout'}</h2></div>{customer && <div className="fs-account-actions"><Link className="fs-link" to="/customer/profile">My Profile</Link><button className="fs-link" disabled={busy} onClick={onSignOut}>Sign out</button></div>}</div>
       {customer ? orders.length ? <div className="fs-history">{orders.map((order) => <article className="fs-order" key={order.id}>
         <div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`fs-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>
         {order.status === 'ready' && <div className="fs-ready" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}
@@ -684,7 +716,7 @@ function CustomerAccount({ customer, orders, error, busy, onSignOut, onReview })
         {order.status === 'completed' && (order.has_review
           ? <span className="fs-meta">Thanks — your feedback has been sent to the restaurant.</span>
           : <OrderReviewForm order={order} onSubmit={onReview} />)}
-      </article>)}</div> : <p className="fs-copy">Your orders at this store will appear here.</p> : <><p className="fs-copy">Sign in with Google once to order from any FoodWell restaurant and track your recent orders.</p><a className="fs-google-button" href="/api/auth/google/start?flow=customer"><span aria-hidden="true">G</span>Continue with Google</a><Link className="fs-profile-link" to="/customer/profile">My Profile and 30-day order history</Link></>}
+      </article>)}</div> : <p className="fs-copy">Your orders at this store will appear here.</p> : <><p className="fs-copy">Sign in with Google once to order from any FoodWell restaurant and track your recent orders. You’ll return here to finish checkout.</p><a className="fs-google-button" href={`/api/auth/google/start?flow=customer&returnTo=${encodeURIComponent(returnTo || '')}`}><span aria-hidden="true">G</span>Continue with Google</a><Link className="fs-profile-link" to={`/customer/profile?returnTo=${encodeURIComponent(returnTo || '')}`}>My Profile and 30-day order history</Link></>}
       {error && <div className="fs-error" role="alert">{error}</div>}
     </section>
   )

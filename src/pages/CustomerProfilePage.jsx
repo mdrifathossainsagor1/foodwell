@@ -22,6 +22,22 @@ function formatMoney(value) {
   return `৳${Number(value || 0).toLocaleString(getLocale())}`
 }
 
+function safeStoreReturnTo(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return ''
+  try {
+    const destination = new URL(value, window.location.origin)
+    const hashDestination = destination.hash.startsWith('#/')
+      ? new URL(destination.hash.slice(1), window.location.origin)
+      : null
+    const storeRoute = destination.pathname.startsWith('/store/')
+      || (destination.pathname === '/' && hashDestination?.origin === window.location.origin && hashDestination.pathname.startsWith('/store/'))
+    if (destination.origin !== window.location.origin || !storeRoute) return ''
+    return `${destination.pathname}${destination.search}${destination.hash}`
+  } catch {
+    return ''
+  }
+}
+
 export default function CustomerProfilePage({ request, setCsrfToken, language, onChangeLanguage }) {
   const [customer, setCustomer] = useState(null)
   const [pendingProfile, setPendingProfile] = useState(null)
@@ -40,7 +56,10 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
   const [phone, setPhone] = useState('')
   const [name, setName] = useState('')
   const navigate = useNavigate()
-  const isGoogleSetup = new URLSearchParams(window.location.search).get('google') === 'complete'
+  const searchParams = new URLSearchParams(window.location.search)
+  const returnTo = safeStoreReturnTo(searchParams.get('returnTo'))
+  const returnRoute = returnTo.startsWith('/#/') ? returnTo.slice(2) : returnTo
+  const isGoogleSetup = searchParams.get('google') === 'complete'
 
   useEffect(() => {
     let active = true
@@ -93,7 +112,7 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
       setPendingProfile(null)
       const history = await request('/api/customer/history')
       setOrders(history.orders || [])
-      navigate('/customer/profile', { replace: true })
+      navigate(returnRoute || '/customer/profile', { replace: true })
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -120,7 +139,7 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
     <main className="customer-profile-page">
       <header className="customer-profile-header">
         <Link className="customer-profile-brand" to="/"><BrandLogo /><strong>FoodWell</strong></Link>
-        <div><LanguageControl language={language} onChange={onChangeLanguage} compact /><Link className="customer-profile-back" to="/" aria-label="Browse restaurants" title="Browse restaurants"><ArrowLeft size={16} /><span>Browse restaurants</span></Link></div>
+        <div><LanguageControl language={language} onChange={onChangeLanguage} compact /><Link className="customer-profile-back" to={returnRoute || '/'} aria-label={returnTo ? 'Return to checkout' : 'Browse restaurants'} title={returnTo ? 'Return to checkout' : 'Browse restaurants'}><ArrowLeft size={16} /><span>{returnTo ? 'Return to checkout' : 'Browse restaurants'}</span></Link></div>
       </header>
       <section className="customer-profile-content">
         {loading ? <div className="customer-profile-state" role="status">Loading your profile…</div> : customer ? (
@@ -162,7 +181,7 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
             <span className="eyebrow">CUSTOMER ACCOUNT</span><h1>Sign in to your profile</h1>
             <p>Use your Google account to view orders from all FoodWell restaurants from the last 30 days.</p>
             {error && <div className="form-error" role="alert">{error}</div>}
-            {googleEnabled && <a className="auth-google-button" href="/api/auth/google/start?flow=customer"><span className="auth-google-mark" aria-hidden="true">G</span>Continue with Google</a>}
+            {googleEnabled && <a className="auth-google-button" href={`/api/auth/google/start?flow=customer${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ''}`}><span className="auth-google-mark" aria-hidden="true">G</span>Continue with Google</a>}
             {googleEnabled === false && <p className="auth-google-setup-note">Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the project .env, add the local callback URI in Google Console, then restart npm run dev.</p>}
           </section>
         )}
