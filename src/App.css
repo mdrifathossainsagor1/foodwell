@@ -16,6 +16,7 @@ button { cursor: pointer; }
 a { color: inherit; }
 .language-control { width: fit-content; padding: 4px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: #536057; }
 .language-control>span { padding: 0 6px; font-size: 10px; font-weight: 700; }
+.language-control strong { padding: 0 7px; color: inherit; font-size: 11px; font-weight: 750; white-space: nowrap; }
 .language-control button { min-height: 30px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: inherit; font-size: 11px; font-weight: 650; white-space: nowrap; }
 .language-control button[aria-pressed="true"] { background: var(--green-soft); color: var(--green-dark); }
 .language-control.compact button { min-height: 28px; padding-inline: 7px; font-size: 10px; }
@@ -603,7 +604,7 @@ a { color: inherit; }
 .store-qr-title strong,.store-qr-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .store-qr-title strong { font-size: 13px; }
 .store-qr-title small { margin-top: 4px; color: #87918a; font-size: 9px; }
-.store-qr-tagline { padding: 8px 12px 0; color: #155b42; font-family: "Nirmala UI","Noto Sans Bengali",sans-serif; font-size: clamp(20px,5vw,25px); font-weight: 800; line-height: 1.55; text-align: center; }
+.store-qr-tagline { padding: 8px 12px 0; color: #155b42; font-family: Arial,sans-serif; font-size: clamp(20px,5vw,25px); font-weight: 800; line-height: 1.55; text-align: center; }
 .store-qr-code { width: max-content; max-width: 100%; margin: 12px auto; padding: 13px; border: 1px solid #edf0eb; border-radius: 9px; background: #fff; }
 .store-qr-code svg { display: block; max-width: 100%; height: auto; }
 .store-qr-footer { padding: 0 12px 13px; display: flex; flex-direction: column; align-items: center; gap: 5px; }

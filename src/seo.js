@@ -52,9 +52,9 @@ function organizationSchema() {
   }
 }
 
-export function getPageMetadata(pathname, language) {
+export function getPageMetadata(pathname) {
   const isPrivate = /^\/(owner|admin|staff|customer\/profile|login|signup)(\/|$)/.test(pathname)
-  const [title, description] = pageCopy[pathname]?.[language === 'bn' ? 'bn' : 'en']
+  const [title, description] = pageCopy[pathname]?.en
     || ['FoodWell restaurant platform', 'FoodWell restaurant POS, online stores and ordering in Bangladesh.']
   const isProductPage = pathname === '/for-store-owners' || pathname === '/plans'
   return {
@@ -79,10 +79,10 @@ export function getPageMetadata(pathname, language) {
   }
 }
 
-export function applyPageMetadata({ pathname, title, description, robots, structuredData, image, language }) {
+export function applyPageMetadata({ pathname, title, description, robots, structuredData, image }) {
   const canonicalUrl = new URL(pathname || '/', publicSiteOrigin).href
   document.title = title
-  document.documentElement.lang = language === 'bn' ? 'bn' : 'en'
+  document.documentElement.lang = 'en'
   const setMeta = (selector, attribute, value, content) => {
     let node = document.head.querySelector(selector)
     if (!node) {

@@ -18,10 +18,10 @@ const css = `
   --cream: #f8f5ee;
   --muted: #5d6963;
   --line: rgba(11, 23, 18, .1);
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif Bengali", serif;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   background: var(--cream);
   color: var(--ink);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Bengali", sans-serif;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   line-height: 1.6;
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;

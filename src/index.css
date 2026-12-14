@@ -9,7 +9,7 @@
 }
 
 html:lang(bn) {
-  font-family: "Noto Sans Bengali", "Nirmala UI", Inter, "Segoe UI", Arial, sans-serif;
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
 }
 
 * { box-sizing: border-box; }

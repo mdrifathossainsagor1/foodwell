@@ -32,9 +32,9 @@ function App() {
   const [adminExists, setAdminExists] = useState(null)
   const [cloudflareRuntime, setCloudflareRuntime] = useState(false)
   const request = useCallback((path, options) => apiRequest(path, options, csrfTokenRef.current), [])
-  const changeLanguage = (nextLanguage) => {
-    saveLanguage(nextLanguage)
-    setLanguage(nextLanguage)
+  const changeLanguage = () => {
+    saveLanguage('en')
+    setLanguage('en')
   }
 
   useEffect(() => {
@@ -45,7 +45,7 @@ function App() {
   useEffect(() => {
     languageRef.current = language
     saveLanguage(language)
-    translateDocument(language)
+    translateDocument()
   }, [language])
 
   useEffect(() => {

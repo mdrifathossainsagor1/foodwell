@@ -6,7 +6,7 @@ import { getSavedLanguage } from '../i18n'
 const PRINT_PNG_WIDTH = 3000
 const PRINT_PNG_HEIGHT = 4200
 const QR_SIZE = 204
-const CARD_FONT = 'Nirmala UI,Noto Sans Bengali,Arial,sans-serif'
+const CARD_FONT = 'Arial,sans-serif'
 
 /* The preview is the exact same artwork that gets downloaded, so what the owner sees is what they print. */
 const CSS = `

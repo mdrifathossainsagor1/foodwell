@@ -8,7 +8,7 @@ import { getLocale } from '../i18n'
 import { applyPageMetadata, createRestaurantSchema, publicSiteOrigin } from '../seo'
 
 const css = `
-.fs{--ink:#0b1712;--deep:#08130f;--green:#12392b;--gold:#e4bd75;--gold-dark:#85601f;--cream:#f8f5ee;--muted:#5d6963;--line:rgba(11,23,18,.11);--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Noto Serif Bengali",serif;min-height:100vh;background:var(--cream);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali",sans-serif;line-height:1.55;text-align:left;-webkit-font-smoothing:antialiased}
+.fs{--ink:#0b1712;--deep:#08130f;--green:#12392b;--gold:#e4bd75;--gold-dark:#85601f;--cream:#f8f5ee;--muted:#5d6963;--line:rgba(11,23,18,.11);--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;min-height:100vh;background:var(--cream);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;line-height:1.55;text-align:left;-webkit-font-smoothing:antialiased}
 .fs *,.fs *::before,.fs *::after{box-sizing:border-box}
 .fs h1,.fs h2,.fs h3,.fs p{margin:0;padding:0}
 .fs h1,.fs h2{font-family:var(--serif);font-weight:500;letter-spacing:-.02em;line-height:1.15}

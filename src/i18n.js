@@ -1116,24 +1116,26 @@ const bnToEn = {
 
 export function getSavedLanguage() {
   try {
-    activeLanguage = window.localStorage.getItem('foodwell-language') === 'en' ? 'en' : 'bn'
+    activeLanguage = 'en'
+    window.localStorage.setItem('foodwell-language', 'en')
     return activeLanguage
   } catch {
-    return activeLanguage || 'bn'
+    activeLanguage = 'en'
+    return activeLanguage
   }
 }
 
-export function saveLanguage(language) {
-  activeLanguage = language
+export function saveLanguage() {
+  activeLanguage = 'en'
   try {
-    window.localStorage.setItem('foodwell-language', language)
+    window.localStorage.setItem('foodwell-language', 'en')
   } catch {
-    // Language still changes for this page session when storage is unavailable.
+    // English remains active for this page session when storage is unavailable.
   }
 }
 
 export function getLocale() {
-  return getSavedLanguage() === 'bn' ? 'bn-BD' : 'en-BD'
+  return 'en-BD'
 }
 
 export function translateText(value, language) {
@@ -1216,16 +1218,14 @@ function translateNodeTree(node, language) {
   }
 }
 
-export function translateDocument(language) {
+export function translateDocument() {
   if (typeof document === 'undefined' || !document.body) return
-  document.documentElement.lang = language
-  translateNodeTree(document.body, language)
-  document.title = language === 'bn' ? 'FoodWell — রেস্টুরেন্ট পরিচালনা' : 'FoodWell — Restaurant Management'
+  document.documentElement.lang = 'en'
+  translateNodeTree(document.body, 'en')
+  document.title = 'FoodWell — Restaurant Management'
   const description = document.querySelector('meta[name="description"]')
   if (description) {
-    description.content = language === 'bn'
-      ? 'FoodWell দিয়ে রেস্টুরেন্ট পরিচালনা, বিক্রয় এবং অনলাইন অর্ডার ব্যবস্থাপনা করুন।'
-      : 'Restaurant management, point of sale, and online ordering with FoodWell.'
+    description.content = 'Restaurant management, point of sale, and online ordering with FoodWell.'
   }
 }
 

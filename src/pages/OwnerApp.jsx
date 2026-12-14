@@ -108,7 +108,7 @@ async function downloadMenuCard(restaurant, items) {
     : '<circle cx="105" cy="93" r="35" fill="#d9efe0"/><path d="M89 94h32M105 78v32" stroke="#1b7546" stroke-width="4" stroke-linecap="round"/>'
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="${svgHeight}" viewBox="0 0 1400 ${svgHeight}">
     <defs><linearGradient id="header" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#103e2b"/><stop offset="1" stop-color="#1b7048"/></linearGradient><clipPath id="logoClip"><rect x="70" y="58" width="70" height="70" rx="18"/></clipPath></defs>
-    <style>text{font-family:"Nirmala UI","Noto Sans Bengali",Arial,sans-serif}.item{font-size:19px;font-weight:700;fill:#253d2e}.description{font-size:13px;fill:#78857b}.price{font-size:18px;font-weight:800;fill:#176b40}.promo{font-size:11px;font-weight:800;fill:#805315}.category-card{fill:#fff;stroke:#e3ebe4;stroke-width:2}.category-rule{stroke:#dbe8de;stroke-width:2}.rule{stroke:#edf1ed;stroke-width:1}.category{font-size:20px;font-weight:800;fill:#1a5937;letter-spacing:.5px}</style>
+    <style>text{font-family:Arial,sans-serif}.item{font-size:19px;font-weight:700;fill:#253d2e}.description{font-size:13px;fill:#78857b}.price{font-size:18px;font-weight:800;fill:#176b40}.promo{font-size:11px;font-weight:800;fill:#805315}.category-card{fill:#fff;stroke:#e3ebe4;stroke-width:2}.category-rule{stroke:#dbe8de;stroke-width:2}.rule{stroke:#edf1ed;stroke-width:1}.category{font-size:20px;font-weight:800;fill:#1a5937;letter-spacing:.5px}</style>
     <rect width="1400" height="${svgHeight}" fill="#f3f6f2"/>
     <rect x="34" y="28" width="1332" height="158" rx="22" fill="url(#header)"/>
     ${brandImage}

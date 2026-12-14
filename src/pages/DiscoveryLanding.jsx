@@ -8,8 +8,8 @@ import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../loc
 /* Static CSS: defined once outside the component, mobile-first, no external fonts or requests. */
 const CSS = `
 .dp{--ink:#0b1a14;--deep:#08211a;--forest:#0f3a2b;--gold:#c9a24f;--gold2:#e6cf94;--paper:#f5f4ee;--muted:#5f6d66;--line:#e2e4da;
-  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Noto Serif Bengali","Kohinoor Bangla",serif;
-  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Bengali","Kohinoor Bangla","Nirmala UI",sans-serif;
+  --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
   min-height:100vh;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
 .dp *{box-sizing:border-box}
 .dp a:focus-visible,.dp button:focus-visible,.dp select:focus-visible,.dp input:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
@@ -49,7 +49,7 @@ const CSS = `
 .dp-heading h2{margin:0;font:500 clamp(1.7rem,6vw,2.7rem)/1.15 var(--serif);letter-spacing:-.015em}
 .dp-heading small{color:var(--muted);font-size:.86rem}
 .dp-error{padding:12px 14px;border-radius:12px;background:#fff1ee;color:#a12d22;font-size:.9rem;margin:0 0 18px}
-.dp-grid{display:grid;grid-template-columns:1fr;gap:18px}
+.dp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 
 .dp-card{display:flex;flex-direction:column;color:inherit;text-decoration:none;background:#fff;border-radius:22px;overflow:hidden;box-shadow:0 0 0 1px var(--line);content-visibility:auto;contain-intrinsic-size:auto 380px;animation:dpEnter .35s ease-out both}
 .dp-card:nth-child(2){animation-delay:.04s}.dp-card:nth-child(3){animation-delay:.08s}
@@ -121,7 +121,7 @@ const CSS = `
 @media(min-width:1000px){
   .dp-wrap{width:calc(100% - 80px)}
   .dp-search{grid-template-columns:1fr 1fr auto}.dp-go-btn{grid-column:auto;min-width:176px;padding:0 26px}
-  .dp-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:26px}
+  .dp-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:26px}
   .dp-card{transition:box-shadow .2s,transform .2s}
   .dp-card:hover{transform:translateY(-4px);box-shadow:0 0 0 1px rgba(201,162,79,.6),0 26px 46px -26px rgba(15,58,43,.45)}
   .dp-open:hover{background:#d8b366}
@@ -142,7 +142,13 @@ const CSS = `
   .dp-panel{margin-top:22px;border-radius:18px}
   .dp-results{padding:76px 0 72px}
   .dp-heading{margin-bottom:20px}
-  .dp-body{padding:16px}
+  .dp-grid{gap:10px}
+  .dp-card{border-radius:17px}
+  .dp-body{padding:12px}
+  .dp-body h3{font-size:1.02rem}
+  .dp-addr{gap:5px;font-size:.74rem;line-height:1.4}
+  .dp-addr svg{width:13px;height:13px}
+  .dp-badge{top:8px;right:8px;padding:5px 8px;font-size:.7rem}
   .dp-footer{padding-top:30px}
 }
 @media(max-width:360px){
