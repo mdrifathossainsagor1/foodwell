@@ -1,8 +1,8 @@
 import { memo, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ArrowDown, ArrowRight, BarChart3, Building2, Check, ChevronRight,
-  ClipboardList, LogIn, QrCode, ShieldCheck, ShoppingBag, UserPlus, Users,
+  ArrowDown, BarChart3, Building2, Check, ChevronRight,
+  ClipboardList, LogIn, QrCode, ShieldCheck, ShoppingBag, Users,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -55,7 +55,6 @@ const css = `
 .fw .fw-nav-links a, .fw .fw-login { color: rgba(255, 255, 255, .72); }
 .fw .fw-nav-links a:hover, .fw .fw-login:hover { color: #fff; }
 .fw .fw-login svg { display: none; }
-.fw-nav-action-icon { display: none; }
 .fw-nav-actions { display: flex; align-items: center; gap: 20px; font-size: .9rem; }
 /* Hero */
 .fw-hero { background: radial-gradient(ellipse at 82% 25%, rgba(54, 128, 94, .38), transparent 52%), radial-gradient(ellipse at 5% 100%, rgba(228, 189, 117, .13), transparent 45%), var(--deep); color: #fff; padding: 88px 0 28px; }
@@ -161,7 +160,6 @@ const css = `
 .fw-plan li { display: flex; align-items: center; gap: 10px; }
 .fw-plan li svg { flex: none; color: var(--gold-dark); }
 .fw-plan.is-selected li svg { color: var(--gold); }
-.fw .fw-plan.is-selected .fw-btn { background: var(--gold); border-color: var(--gold); color: #1d1404; }
 .fw-skeleton { min-height: 290px; animation: fw-pulse 1.2s ease-in-out infinite alternate; }
 @keyframes fw-pulse { to { opacity: .45; } }
 .fw .fw-error { margin-top: 20px; text-align: center; color: #a12d22; }
@@ -176,10 +174,9 @@ const css = `
 .fw-compare td { text-align: center; font-weight: 700; }
 /* Closing */
 .fw-cta-wrap { padding: 96px 0; }
-.fw-cta { display: flex; justify-content: space-between; align-items: center; gap: 36px; padding: 60px; border-radius: 30px; color: #fff; background: radial-gradient(ellipse at 90% 0, rgba(228, 189, 117, .28), transparent 55%), var(--green); }
+.fw-cta { padding: 60px; border-radius: 30px; color: #fff; background: radial-gradient(ellipse at 90% 0, rgba(228, 189, 117, .28), transparent 55%), var(--green); text-align: center; }
 .fw-cta p { color: rgba(255, 255, 255, .7); }
-.fw-cta > div { max-width: 640px; }
-.fw .fw-cta .fw-btn { flex: none; }
+.fw-cta > div { max-width: 640px; margin-inline: auto; }
 .fw-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 18px; padding: 30px 0 38px; border-top: 1px solid var(--line); font-size: .85rem; color: var(--muted); }
 .fw-footer .fw-brand { color: var(--ink); }
 .fw-footer div { display: flex; gap: 22px; }
@@ -189,19 +186,14 @@ const css = `
   .fw-hero-grid, .fw-calc { grid-template-columns: minmax(0, 1fr); gap: 52px; }
   .fw-grid-3 { grid-template-columns: 1fr; }
   .fw-grid-4 { grid-template-columns: 1fr 1fr; }
-  .fw-cta { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 600px) {
   .fw-nav-inner { height: 64px; min-height: 64px; padding-block: 6px; flex-wrap: nowrap; }
   .fw-nav-actions { margin-left: auto; gap: 8px; }
   .fw .fw-login { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 44px; min-height: 44px; padding: 0 12px; border: 1px solid rgba(228, 189, 117, .55); border-radius: 999px; background: rgba(228, 189, 117, .1); color: #f3d89f; font-size: .78rem; font-weight: 700; white-space: nowrap; transition: background-color .18s, transform .18s; }
   .fw .fw-login svg { display: block; }
-  .fw-nav-action-icon { display: block; flex: none; }
   .fw-nav-action-label { display: none; }
-  .fw-nav-actions { gap: 8px; }
   .fw-nav-actions .language-control button { min-height: 44px; }
-  .fw .fw-nav-actions > .fw-btn { width: 44px; min-width: 44px; padding: 0; gap: 0; }
-  .fw .fw-nav-actions > .fw-btn > svg:last-child { display: none; }
   .fw .fw-login:hover { transform: translateY(-1px); background: rgba(228, 189, 117, .18); }
   .fw-brand { font-size: 1.15rem; }
   .fw h1 { font-size: clamp(1.75rem, 8vw, 2.2rem); line-height: 1.08; }
@@ -227,7 +219,6 @@ const css = `
   .fw-nav-inner { height: 60px; min-height: 60px; }
   .fw-nav-actions { width: auto; min-width: 0; justify-content: flex-end; }
   .fw-brand > span { display: none; }
-  .fw-nav-actions > .fw-btn { min-width: 0; }
   .fw-brand { font-size: 1rem; }
   .fw-brand > :first-child { width: 29px; height: 29px; }
   .fw-nav-actions { gap: 8px; }
@@ -280,7 +271,6 @@ const Nav = memo(function Nav({ language, onChangeLanguage }) {
         <div className="fw-nav-actions">
           <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
           <Link className="fw-login" to="/login" aria-label="Sign in" title="Sign in"><LogIn size={17} aria-hidden="true" /><span className="fw-nav-action-label">Sign in</span></Link>
-          <Link className="fw-btn fw-btn-gold fw-btn-sm" to="/signup" aria-label="Create your store" title="Create your store"><UserPlus className="fw-nav-action-icon" size={17} aria-hidden="true" /><span className="fw-nav-action-label">Create your store</span><ArrowRight size={15} /></Link>
         </div>
       </div>
     </header>
@@ -296,7 +286,6 @@ const Hero = memo(function Hero({ language }) {
           <h1>{language === 'bn' ? 'রেস্টুরেন্ট পরিচালনার সবকিছু—আরও ভালো সেবার জন্য।' : <>Everything your restaurant needs to <em>serve better.</em></>}</h1>
           <p className="fw-lead">FoodWell brings your counter, online store, branches, tables, staff and sales reports into one dependable workspace.</p>
           <div className="fw-hero-actions">
-            <Link className="fw-btn fw-btn-gold" to="/signup">Start with the Free plan <ArrowRight size={17} /></Link>
             <a className="fw-btn fw-btn-ghost" href="#solutions">See what FoodWell does <ArrowDown size={16} /></a>
           </div>
           <div className="fw-proof"><ShieldCheck size={17} /><span>No trial countdown</span><i /><span>Start free, upgrade when you grow</span></div>
@@ -443,12 +432,6 @@ function Plans({ plans, loading, error, selectedPlanId }) {
                   <li><Check size={15} />{plan.max_branches ? `${count(plan.max_branches)} branches` : 'Unlimited branches'}</li>
                   <li><Check size={15} />{plan.max_staff ? `${count(plan.max_staff)} staff members` : 'Unlimited staff members'}</li>
                 </ul>
-                {price > 0 ? (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <Link className="fw-btn fw-btn-outline" to={`/signup?plan=${encodeURIComponent(plan.id)}&billing=monthly`}>Monthly <ArrowRight size={14} /></Link>
-                    <Link className="fw-btn fw-btn-outline" to={`/signup?plan=${encodeURIComponent(plan.id)}&billing=yearly`}>Yearly <ArrowRight size={14} /></Link>
-                  </div>
-                ) : <Link className="fw-btn fw-btn-outline" to={`/signup?plan=${encodeURIComponent(plan.id)}&billing=monthly`}>Choose Free <ArrowRight size={15} /></Link>}
               </article>
             )
           })}
@@ -490,9 +473,8 @@ const Closing = memo(function Closing() {
           <div>
             <span className="fw-kicker">MAKE YOUR NEXT SHIFT SIMPLER</span>
             <h2>Build a better way to run your restaurant.</h2>
-            <p>Set up your store, bring your team together and give customers a smoother way to order.</p>
+            <p>FoodWell brings your team, orders and day-to-day operations together in one workspace.</p>
           </div>
-          <Link className="fw-btn fw-btn-gold" to="/signup">Create your free store <ArrowRight size={17} /></Link>
         </div>
       </section>
       <footer className="fw-wrap fw-footer">
