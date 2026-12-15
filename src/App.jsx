@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { apiRequest } from './api'
 import LanguageControl from './components/LanguageControl'
+import BrandLogo from './components/BrandLogo'
 import { getSavedLanguage, observeDocumentTranslations, saveLanguage, translateDocument } from './i18n'
 import { applyPageMetadata, getPageMetadata } from './seo'
 import './App.css'
@@ -52,25 +53,21 @@ function App() {
     let active = true
     const initialize = async () => {
       try {
-        const [healthResult, sessionResult] = await Promise.allSettled([
+        const [healthResult, sessionResult, adminResult, userResult] = await Promise.allSettled([
           apiRequest('/api/health'),
           apiRequest('/api/auth/csrf'),
-        ])
-        if (!active) return
-        if (healthResult.status === 'rejected') throw healthResult.reason
-        if (sessionResult.status === 'rejected') throw sessionResult.reason
-        setCloudflareRuntime(healthResult.value.runtime === 'cloudflare-workers')
-        setCsrfToken(sessionResult.value.csrfToken)
-
-        const [adminResult, userResult] = await Promise.allSettled([
           apiRequest('/api/auth/admin-status'),
           apiRequest('/api/auth/me'),
         ])
         if (!active) return
+        if (healthResult.status === 'rejected') throw healthResult.reason
+        if (sessionResult.status === 'rejected') throw sessionResult.reason
         if (adminResult.status === 'rejected') throw adminResult.reason
+        if (userResult.status === 'rejected' && !userResult.reason.message.includes('sign in')) throw userResult.reason
+        setCloudflareRuntime(healthResult.value.runtime === 'cloudflare-workers')
+        setCsrfToken(sessionResult.value.csrfToken)
         setAdminExists(adminResult.value.adminExists)
         if (userResult.status === 'fulfilled') setUser(userResult.value.user)
-        else if (!userResult.reason.message.includes('sign in')) throw userResult.reason
       } catch (error) {
         if (active) setServerError(error.message)
       } finally {
@@ -81,7 +78,7 @@ function App() {
     return () => { active = false }
   }, [])
 
-  if (loading) return <main className="loading-view"><LanguageControl language={language} onChange={changeLanguage} />Connecting to restaurant platform…</main>
+  if (loading) return <LoadingSplash />
   if (serverError) {
     return <main className="loading-view"><LanguageControl language={language} onChange={changeLanguage} /><h1>Restaurant platform unavailable</h1><p>{serverError}</p><p>Start the API and frontend with <code>npm run dev</code>. If they use different ports or hosts, set <code>VITE_API_PROXY_TARGET</code> in <code>.env</code> to the backend origin and restart the frontend.</p><p>Check that <code>/api/health</code> responds from the same origin as this page.</p></main>
   }
@@ -104,7 +101,7 @@ function App() {
       <HashRouter>
         <RouteMetadata language={language} />
         <RouteScrollRestoration />
-        <Suspense fallback={<main className="loading-view">Loading FoodWell…</main>}>
+        <Suspense fallback={<LoadingSplash />}>
           <Routes>
             <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} cloudflareRuntime={cloudflareRuntime} language={language} onChangeLanguage={changeLanguage} />} />
             <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
@@ -120,7 +117,7 @@ function App() {
     <BrowserRouter>
       <RouteMetadata language={language} />
       <RouteScrollRestoration />
-      <Suspense fallback={<main className="loading-view">Loading FoodWell…</main>}>
+      <Suspense fallback={<LoadingSplash />}>
         <Routes>
           <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />
           <Route path="/login" element={user ? <HomeRedirect user={user} /> : <AuthPage request={request} setUser={setUser} setCsrfToken={setCsrfToken} cloudflareRuntime={cloudflareRuntime} mode="login" language={language} onChangeLanguage={changeLanguage} />} />
@@ -253,7 +250,22 @@ function HomeRedirect({ user }) {
 
 function PlatformAdminRedirect() {
   useEffect(() => { window.location.replace('/#/admin') }, [])
-  return <main className="loading-view">Opening platform administration…</main>
+  return <LoadingSplash />
+}
+
+function LoadingSplash() {
+  return (
+    <main className="app-splash" role="status" aria-label="FoodWell is loading">
+      <div className="app-splash-glow" aria-hidden="true" />
+      <div className="app-splash-content">
+        <BrandLogo className="app-splash-logo" />
+        <p className="app-splash-brand">FoodWell</p>
+        <p className="app-splash-tagline">Restaurant operations, made clear.</p>
+        <div className="app-splash-progress" aria-hidden="true"><span /></div>
+        <p className="app-splash-status">Preparing your workspace</p>
+      </div>
+    </main>
+  )
 }
 
 function OwnerRoute({ request, user, logout, language, onChangeLanguage }) {

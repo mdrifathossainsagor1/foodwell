@@ -18,9 +18,35 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="FoodWell" />
     <title>FoodWell Restaurant POS</title>
+    <style>
+      .app-splash{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 42%,rgba(35,115,79,.28),transparent 42%),linear-gradient(145deg,#081912,#102d22 58%,#081711);color:#fff;text-align:center}
+      .app-splash:before,.app-splash:after{position:absolute;width:min(72vw,560px);aspect-ratio:1;border:1px solid rgba(228,189,117,.08);border-radius:50%;content:"";pointer-events:none}
+      .app-splash:after{width:min(92vw,720px);border-color:rgba(255,255,255,.035)}
+      .app-splash-glow{position:absolute;width:260px;aspect-ratio:1;border-radius:50%;background:rgba(212,169,93,.12);filter:blur(100px)}
+      .app-splash-content{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;padding:32px}
+      .app-splash-logo{width:72px;height:72px;border:1px solid rgba(255,255,255,.18);border-radius:22px;box-shadow:0 12px 48px rgba(0,0,0,.28)}
+      .app-splash-brand{margin:20px 0 0;font-family:Georgia,"Times New Roman",serif;font-size:34px;letter-spacing:.01em}
+      .app-splash-tagline{margin:7px 0 0;color:rgba(255,255,255,.62);font:12px Arial,sans-serif;letter-spacing:.13em;text-transform:uppercase}
+      .app-splash-progress{width:170px;height:2px;margin-top:40px;overflow:hidden;background:rgba(255,255,255,.14)}
+      .app-splash-progress span{display:block;width:42%;height:100%;background:linear-gradient(90deg,transparent,#e4bd75,transparent);animation:splash-progress 1.25s ease-in-out infinite}
+      .app-splash-status{margin:13px 0 0;color:rgba(255,255,255,.52);font:11px Arial,sans-serif;letter-spacing:.04em}
+      @keyframes splash-progress{from{transform:translateX(-110%)}to{transform:translateX(250%)}}
+      @media(prefers-reduced-motion:reduce){.app-splash-progress span{animation-duration:3s}}
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="app-splash" role="status" aria-label="FoodWell is loading">
+        <div class="app-splash-glow" aria-hidden="true"></div>
+        <div class="app-splash-content">
+          <img class="app-splash-logo" src="/foodwell-icon.svg?v=2" alt="" />
+          <p class="app-splash-brand">FoodWell</p>
+          <p class="app-splash-tagline">Restaurant operations, made clear.</p>
+          <div class="app-splash-progress" aria-hidden="true"><span></span></div>
+          <p class="app-splash-status">Preparing your workspace</p>
+        </div>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
