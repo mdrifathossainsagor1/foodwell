@@ -13,13 +13,11 @@ const CSS = `
 .sqc-stage{display:grid;place-items:center;padding:clamp(20px,6vw,36px);border-radius:28px;background:#f4f6f3}
 .sqc-frame{width:min(100%,340px);aspect-ratio:5/7;border-radius:18px;overflow:hidden;background:#0f3a2b;box-shadow:0 34px 60px -34px rgba(8,34,25,.6),0 10px 22px -12px rgba(8,34,25,.35)}
 .sqc-frame img{display:block;width:100%;height:100%}
-.sqc-frame.loading{background:linear-gradient(100deg,#e4e9e3 30%,#f4f6f3 50%,#e4e9e3 70%);background-size:200% 100%;animation:sqcShim 1.3s linear infinite}
-@keyframes sqcShim{to{background-position:-200% 0}}
+.sqc-frame.loading{background:#e4e9e3}
 .sqc-miss{display:grid;place-items:center;height:100%;padding:24px;color:#e6cf94;text-align:center;font-size:.88rem;line-height:1.6}
 .sqc-actions{display:grid;gap:10px;margin-top:20px}
 .sqc-actions button{display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:54px;border-radius:999px}
 .sqc-note{display:block;margin-top:16px;color:#667169;font-size:.78rem;line-height:1.65}
-@media(prefers-reduced-motion:reduce){.sqc-frame.loading{animation:none}}
 `
 
 export default function StoreQrCard({ restaurant }) {
