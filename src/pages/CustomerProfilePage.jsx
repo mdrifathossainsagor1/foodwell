@@ -105,7 +105,8 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
   }, [orders])
 
   const activeOrders = orders.filter((order) => !['completed', 'cancelled'].includes(order.status))
-  const visibleOrders = historyFilter === 'active' ? activeOrders : orders
+  const inactiveOrders = orders.filter((order) => ['completed', 'cancelled'].includes(order.status))
+  const visibleOrders = historyFilter === 'active' ? activeOrders : [...activeOrders, ...inactiveOrders]
 
   const finishGoogleSignup = async (event) => {
     event.preventDefault()
@@ -161,10 +162,6 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
               <div><span className="eyebrow">MY PROFILE</span><h1>Hello, {customer.name}</h1><p>Your FoodWell account and restaurant orders from the last 30 days.</p></div>
               <button className="secondary-button" type="button" disabled={busy} onClick={signOut}>Sign out</button>
             </div>
-            <section className="customer-profile-card" aria-label="Profile details">
-              <h2>Profile details</h2>
-              <dl><div><dt>Name</dt><dd>{customer.name}</dd></div><div><dt>Google account</dt><dd>{customer.email}</dd></div><div><dt>Phone</dt><dd>{customer.phone}</dd></div></dl>
-            </section>
             <section className="customer-history-section">
               <div className="customer-history-heading"><div><span className="eyebrow">LIVE TRACKING</span><h2>Order history</h2><p>Follow active orders and review your recent purchases.</p></div><span>{visibleOrders.length} {visibleOrders.length === 1 ? 'order' : 'orders'}</span></div>
               <div className="customer-history-tabs" aria-label="Filter orders">
@@ -179,6 +176,10 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
                   <div className="customer-history-bottom"><time dateTime={order.created_at}>{formatOrderDate(order.created_at)}</time><span>{order.fulfillment_type === 'dine_in' ? 'Dine in' : order.fulfillment_type === 'pickup' ? 'Pickup' : 'Delivery'}</span><strong>{formatMoney(order.total)}</strong></div>
                 </article>
               ))}</div> : <div className="customer-profile-empty"><h3>{historyFilter === 'active' ? 'No active orders right now' : 'No orders in the last 30 days'}</h3><p>{historyFilter === 'active' ? 'When you place an order, its live progress will appear here.' : 'Your recent orders from restaurants will appear here.'}</p><Link className="primary-button" to="/">Find a restaurant</Link></div>}
+            </section>
+            <section className="customer-profile-card" aria-label="Profile details">
+              <h2>Profile details</h2>
+              <dl><div><dt>Name</dt><dd>{customer.name}</dd></div><div><dt>Google account</dt><dd>{customer.email}</dd></div><div><dt>Phone</dt><dd>{customer.phone}</dd></div></dl>
             </section>
           </>
         ) : pendingProfile ? (

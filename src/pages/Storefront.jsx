@@ -156,6 +156,10 @@ const css = `
 .fs .fs-tabs button{min-height:38px;border:0;border-radius:99px;background:transparent;color:var(--muted);font-size:.82rem;font-weight:650}
 .fs .fs-tabs button.is-selected{background:var(--green);color:#fff}
 .fs-history{display:grid;gap:12px;max-height:520px;overflow-y:auto}
+.fs-history-tabs{display:grid;grid-template-columns:1fr 1fr;gap:5px;width:min(300px,100%);margin:-2px 0 14px;padding:5px;border-radius:99px;background:var(--cream)}
+.fs-history-tabs button{min-height:38px;border:0;border-radius:99px;background:transparent;color:var(--muted);font-size:.78rem;font-weight:700}
+.fs-history-tabs button.is-selected{background:var(--green);color:#fff}
+.fs-history-tabs button b{display:inline-grid;place-items:center;min-width:18px;height:18px;margin-left:5px;border-radius:50%;background:var(--gold);color:#1d1404;font-size:.65rem}
 .fs-order{display:grid;gap:9px;padding:16px;border:1px solid var(--line);border-radius:16px;font-size:.84rem}
 .fs-order>div:first-child{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
 .fs-order small{color:var(--muted)}
@@ -722,6 +726,10 @@ const ProductCard = memo(function ProductCard({ item, cartQuantity, onAdd }) {
 
 function CustomerAccount({ customer, orders, error, busy, returnTo, onSignOut, onReview }) {
   const [now, setNow] = useState(() => Date.now())
+  const trackingOrders = orders.filter((order) => !['completed', 'cancelled'].includes(order.status))
+  const completedOrders = orders.filter((order) => ['completed', 'cancelled'].includes(order.status))
+  const [showAllOrders, setShowAllOrders] = useState(false)
+  const visibleOrders = showAllOrders ? [...trackingOrders, ...completedOrders] : trackingOrders
   const hasPendingCountdown = orders.some((order) => order.status === 'preparing'
     && order.estimated_ready_at
     && new Date(order.estimated_ready_at).getTime() > now)
@@ -735,7 +743,14 @@ function CustomerAccount({ customer, orders, error, busy, returnTo, onSignOut, o
   return (
     <section className={`fs-account${customer ? '' : ' is-guest'}`} id="customer-account">
       <div className="fs-account-head"><div><span className="fs-eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Sign in before checkout'}</h2></div>{customer && <div className="fs-account-actions"><Link className="fs-link" to="/customer/profile">My Profile</Link><button className="fs-link" disabled={busy} onClick={onSignOut}>Sign out</button></div>}</div>
-      {customer ? orders.length ? <div className="fs-history">{orders.map((order) => <article className="fs-order" key={order.id}>
+      {customer ? (
+        trackingOrders.length || orders.length ? (
+        <>
+          {customer && <div className="fs-history-tabs" aria-label="Filter customer orders">
+            <button type="button" className={!showAllOrders ? 'is-selected' : ''} onClick={() => setShowAllOrders(false)}>Tracking <b>{trackingOrders.length}</b></button>
+            <button type="button" className={showAllOrders ? 'is-selected' : ''} onClick={() => setShowAllOrders(true)}>All orders</button>
+          </div>}
+          {visibleOrders.length ? <div className="fs-history">{visibleOrders.map((order) => <article className="fs-order" key={order.id}>
         <div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`fs-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>
         <OrderTrackingTimeline order={order} now={now} compact />
         {order.status === 'ready' && <div className="fs-ready" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}
@@ -749,7 +764,16 @@ function CustomerAccount({ customer, orders, error, busy, returnTo, onSignOut, o
         {order.status === 'completed' && (order.has_review
           ? <span className="fs-meta">Thanks — your feedback has been sent to the restaurant.</span>
           : <OrderReviewForm order={order} onSubmit={onReview} />)}
-      </article>)}</div> : <p className="fs-copy">Your orders at this store will appear here.</p> : <><p className="fs-copy">Sign in with Google once to order from any FoodWell restaurant and track your recent orders. You’ll return here to finish checkout.</p><a className="fs-google-button" href={`/api/auth/google/start?flow=customer&returnTo=${encodeURIComponent(returnTo || '')}`}><span aria-hidden="true">G</span>Continue with Google</a><Link className="fs-profile-link" to={`/customer/profile?returnTo=${encodeURIComponent(returnTo || '')}`}>My Profile and 30-day order history</Link></>}
+      </article>)}</div> : <p className="fs-copy">{showAllOrders ? 'Your orders at this store will appear here.' : 'No active tracking orders right now.'}</p>}
+        </>
+        ) : <p className="fs-copy">Your orders at this store will appear here.</p>
+      ) : (
+        <>
+          <p className="fs-copy">Sign in with Google once to order from any FoodWell restaurant and track your recent orders. You’ll return here to finish checkout.</p>
+          <a className="fs-google-button" href={`/api/auth/google/start?flow=customer&returnTo=${encodeURIComponent(returnTo || '')}`}><span aria-hidden="true">G</span>Continue with Google</a>
+          <Link className="fs-profile-link" to={`/customer/profile?returnTo=${encodeURIComponent(returnTo || '')}`}>My Profile and 30-day order history</Link>
+        </>
+      )}
       {error && <div className="fs-error" role="alert">{error}</div>}
     </section>
   )
