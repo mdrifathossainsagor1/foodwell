@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDown, ArrowRight, BarChart3, Building2, Check, ChevronRight,
-  ClipboardList, LogIn, QrCode, ShieldCheck, ShoppingBag, UserPlus, Users,
+  ClipboardList, LogIn, Play, QrCode, ShieldCheck, ShoppingBag, UserPlus, Users,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -295,6 +295,7 @@ const Hero = memo(function Hero({ language }) {
           <p className="fw-lead">FoodWell brings your counter, online store, branches, tables, staff and sales reports into one dependable workspace.</p>
           <div className="fw-hero-actions">
             <Link className="fw-btn fw-btn-gold" to="/signup">Start with the Free plan <ArrowRight size={17} /></Link>
+            <Link className="fw-btn fw-btn-ghost" to="/demo"><Play size={16} /> {language === 'bn' ? 'লাইভ ডেমো দেখুন' : 'Explore live demo'}</Link>
             <a className="fw-btn fw-btn-ghost" href="#solutions">See what FoodWell does <ArrowDown size={16} /></a>
           </div>
           <div className="fw-proof"><ShieldCheck size={17} /><span>No trial countdown</span><i /><span>Start free, upgrade when you grow</span></div>

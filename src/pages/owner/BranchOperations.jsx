@@ -6,7 +6,7 @@ import { getLocale } from '../../i18n'
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
 const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—'
 
-export default function BranchOperations({ request, restaurant }) {
+export default function BranchOperations({ request, restaurant, isDemo = false }) {
   const [data, setData] = useState({ branches: [], tables: [], staff: [], quotas: { maxBranches: 0, maxStaff: 0 } })
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -74,7 +74,9 @@ export default function BranchOperations({ request, restaurant }) {
     URL.revokeObjectURL(url)
   }
 
-  const tableUrl = (table) => `${window.location.origin}/store/${restaurant.slug}?table=${encodeURIComponent(table.qr_token)}`
+  const tableUrl = (table) => isDemo
+    ? `${window.location.origin}/demo/store?table=${encodeURIComponent(table.qr_token)}`
+    : `${window.location.origin}/store/${restaurant.slug}?table=${encodeURIComponent(table.qr_token)}`
   const branchLimitReached = data.quotas.maxBranches > 0 && data.quotas.activeBranches >= data.quotas.maxBranches
   const staffLimitReached = data.quotas.maxStaff > 0 && data.quotas.activeStaff >= data.quotas.maxStaff
   const copyTableLink = async (table) => {
@@ -147,7 +149,7 @@ export default function BranchOperations({ request, restaurant }) {
           <label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(staff.is_active)} /> Active</label>
           <button className="secondary-button small-button" disabled={busy}>Save access</button>
         </form>)}</div>
-        <p className="subtle-copy">Add a unique Google/work email for every staff member before they sign in at <a href="/staff" target="_blank" rel="noreferrer">/staff</a>. Their Google account email must match. Waiters can take orders at assigned-branch tables; kitchen staff can mark food ready; managers can manage the full order flow.</p>
+        <p className="subtle-copy">{isDemo ? 'Staff accounts created here are demo-only. Staff sign-in is not part of this interactive demo.' : <>Add a unique Google/work email for every staff member before they sign in at <a href="/staff" target="_blank" rel="noreferrer">/staff</a>. Their Google account email must match. Waiters can take orders at assigned-branch tables; kitchen staff can mark food ready; managers can manage the full order flow.</>}</p>
       </>}
     </section>
   )

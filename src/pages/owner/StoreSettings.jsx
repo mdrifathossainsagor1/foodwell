@@ -5,7 +5,7 @@ import { compressImageFile } from '../../imageCompression'
 
 const StoreQrCard = lazy(() => import('../../components/StoreQrCard'))
 
-export default function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy }) {
+export default function StoreSettings({ restaurant, paymentMethods, onSavePaymentMethod, onSubmit, busy, isDemo = false }) {
   const [preview, setPreview] = useState(restaurant.logo_path ? `${window.location.origin}${restaurant.logo_path}` : '')
   const [error, setError] = useState('')
   const [division, setDivision] = useState(restaurant.division || '')
@@ -138,7 +138,7 @@ export default function StoreSettings({ restaurant, paymentMethods, onSavePaymen
           </form>
         ))}</div> : <div className="empty-state">No MFS providers are enabled by the platform administrator yet.</div>}
       </div>
-      <div className="store-qr-section"><div className="section-heading"><div><span className="eyebrow">SHARE YOUR STORE</span><h2>Branded store QR card</h2><p>Download and display this code so customers can open your store directly.</p></div></div><Suspense fallback={<div className="store-qr-loading" aria-busy="true">Preparing your branded QR card…</div>}><StoreQrCard restaurant={restaurant} /></Suspense></div>
+      <div className="store-qr-section"><div className="section-heading"><div><span className="eyebrow">SHARE YOUR STORE</span><h2>Branded store QR card</h2><p>Download and display this code so customers can open your store directly.</p></div></div><Suspense fallback={<div className="store-qr-loading" aria-busy="true">Preparing your branded QR card…</div>}><StoreQrCard restaurant={restaurant} storeUrl={isDemo ? `${window.location.origin}/demo/store` : undefined} /></Suspense></div>
     </section>
   )
 }

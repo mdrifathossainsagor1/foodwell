@@ -20,13 +20,13 @@ const CSS = `
 .sqc-note{display:block;margin-top:16px;color:#667169;font-size:.78rem;line-height:1.65}
 `
 
-export default function StoreQrCard({ restaurant }) {
+export default function StoreQrCard({ restaurant, storeUrl: storeUrlOverride }) {
   const qrRef = useRef(null)
   const [error, setError] = useState('')
   const [downloadingFormat, setDownloadingFormat] = useState('')
   const [previewUrl, setPreviewUrl] = useState('')
   const [previewFailed, setPreviewFailed] = useState(false)
-  const storeUrl = `${window.location.origin}/store/${encodeURIComponent(restaurant.slug)}`
+  const storeUrl = storeUrlOverride || `${window.location.origin}/store/${encodeURIComponent(restaurant.slug)}`
   const language = getSavedLanguage()
 
   // Builds the full card artwork. `strict` makes a missing store logo an error (downloads);

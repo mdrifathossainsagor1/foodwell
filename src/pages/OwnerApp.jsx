@@ -130,7 +130,7 @@ async function downloadMenuCard(restaurant, items) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export default function OwnerApp({ request, user, onLogout }) {
+export default function OwnerApp({ request, user, onLogout, isDemo = false }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedSection = searchParams.get('section')
     || (searchParams.get('setup') === 'subscription' ? 'subscription' : 'dashboard')
@@ -600,11 +600,14 @@ export default function OwnerApp({ request, user, onLogout }) {
       </aside>
 
       <main className="workspace-main">
+        {isDemo && <div className="notice-banner warning demo-mode-banner"><strong>Interactive demo</strong><span>Sample changes stay separate from your real store. No real orders or payments are processed.</span><Link className="text-button" to="/for-store-owners">Back to FoodWell</Link></div>}
         <header className="workspace-header">
           <div><span className="eyebrow">{restaurant.name}</span><h1>{ownerSections.find((item) => item.id === section)?.label}</h1></div>
           <div className="header-tools">
             <span className={`subscription-chip ${restaurant.subscription_status}`}>{restaurant.subscription_status}</span>
-            <a className="secondary-button" href={`${window.location.origin}${overview.publicStorePath}`} target="_blank" rel="noreferrer" aria-label="View public store" title="View public store">View public store <ExternalLink size={15} /></a>
+            {isDemo
+              ? <Link className="secondary-button" to="/demo/store" aria-label="View demo store" title="View demo store">View demo store <ExternalLink size={15} /></Link>
+              : <a className="secondary-button" href={`${window.location.origin}${overview.publicStorePath}`} target="_blank" rel="noreferrer" aria-label="View public store" title="View public store">View public store <ExternalLink size={15} /></a>}
           </div>
         </header>
         {(error || notice) && <div className={error ? 'notice-banner error' : 'notice-banner success'} role={error ? 'alert' : 'status'}>{error || notice}<button onClick={() => { setError(''); setNotice('') }} aria-label="Dismiss"><X size={15} /></button></div>}
@@ -637,7 +640,7 @@ export default function OwnerApp({ request, user, onLogout }) {
           </section>
         )}
         {section === 'orders' && <OwnerOrders orders={orders} onChange={changeOrder} />}
-        {section === 'operations' && <BranchOperations request={request} restaurant={restaurant} />}
+        {section === 'operations' && <BranchOperations request={request} restaurant={restaurant} isDemo={isDemo} />}
         {section === 'customers' && <CustomerManagement customers={customers} loading={customersLoading} error={customersError} onRetry={loadCustomers} onBlock={blockCustomer} onUnblock={unblockCustomer} busy={busy} />}
         {section === 'reviews' && <RestaurantReviewManagement report={reviewReport} loading={reviewLoading} onRefresh={loadReviews} />}
         {section === 'reports' && (report
@@ -656,7 +659,7 @@ export default function OwnerApp({ request, user, onLogout }) {
             </div>
           </section>
         )}
-        {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} />}
+        {section === 'store' && <StoreSettings restaurant={restaurant} paymentMethods={storePaymentMethods} onSavePaymentMethod={saveStorePaymentMethod} onSubmit={saveStore} busy={busy} isDemo={isDemo} />}
         {section === 'subscription' && <SubscriptionPage restaurant={restaurant} plans={plans} paymentMethods={paymentMethods} payments={subscriptionPayments} onSubmit={requestSubscription} busy={busy} />}
         <footer className="owner-support-footer"><strong>FoodWell support & policies</strong><nav><Link to="/contact">Contact Us</Link><Link to="/faq">FAQ</Link><Link to="/tutorial">Tutorial / Help</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link><Link to="/refund">Refund Policy</Link></nav></footer>
       </main>

@@ -53,7 +53,7 @@ function organizationSchema() {
 }
 
 export function getPageMetadata(pathname) {
-  const isPrivate = /^\/(owner|admin|staff|customer\/profile|login|signup)(\/|$)/.test(pathname)
+  const isPrivate = /^\/(owner|admin|staff|demo|customer\/profile|login|signup)(\/|$)/.test(pathname)
   const [title, description] = pageCopy[pathname]?.en
     || ['FoodWell restaurant platform', 'FoodWell restaurant POS, online stores and ordering in Bangladesh.']
   const isProductPage = pathname === '/for-store-owners' || pathname === '/plans'
