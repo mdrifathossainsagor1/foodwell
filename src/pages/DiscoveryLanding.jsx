@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { Link, useLocation as useRouterLocation } from 'react-router-dom'
 import { ArrowRight, LogIn, LogOut, MapPin, Navigation, Search, Star, Store, UserPlus, UserRound } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
+import ActiveOrderTrackingSection from '../components/ActiveOrderTrackingSection'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
 
 /* Static CSS: defined once outside the component, mobile-first, no external fonts or requests. */
@@ -249,6 +250,9 @@ export default function DiscoveryLanding({ request, language }) {
   })
   const [customerAccessMode, setCustomerAccessMode] = useState('')
   const [customer, setCustomer] = useState(null)
+  const [activeOrders, setActiveOrders] = useState([])
+  const [trackingError, setTrackingError] = useState('')
+  const [trackingNow, setTrackingNow] = useState(() => Date.now())
   const [customerBusy, setCustomerBusy] = useState(false)
   const [customerError, setCustomerError] = useState('')
   const [googleEnabled, setGoogleEnabled] = useState(null)
@@ -278,13 +282,64 @@ export default function DiscoveryLanding({ request, language }) {
       .catch((requestError) => { if (active) setError(requestError.message) })
       .finally(() => { if (active) setLoading(false) })
     request('/api/customer/me')
-      .then(({ customer: account }) => { if (active) setCustomer(account) })
+      .then(async ({ customer: account }) => {
+        if (!active) return
+        setCustomer(account)
+        if (!account) {
+          setActiveOrders([])
+          return
+        }
+        try {
+          const result = await request('/api/customer/active-orders')
+          if (active) {
+            setActiveOrders(result.orders || [])
+            setTrackingError('')
+          }
+        } catch (requestError) {
+          if (active) setTrackingError(requestError.message)
+        }
+      })
       .catch((requestError) => { if (active) setCustomerError(requestError.message) })
     request('/api/auth/google/status')
       .then(({ enabled }) => { if (active) setGoogleEnabled(Boolean(enabled)) })
       .catch(() => { if (active) setGoogleEnabled(false) })
     return () => { active = false }
   }, [request, storageKey])
+
+  useEffect(() => {
+    if (!customer) return undefined
+    let active = true
+    let loadingOrders = false
+    const refreshOrders = async () => {
+      if (loadingOrders || document.visibilityState === 'hidden') return
+      loadingOrders = true
+      try {
+        const result = await request('/api/customer/active-orders')
+        if (active) {
+          setActiveOrders(result.orders || [])
+          setTrackingError('')
+          setTrackingNow(Date.now())
+        }
+      } catch (requestError) {
+        if (active) setTrackingError(requestError.message)
+      } finally {
+        loadingOrders = false
+      }
+    }
+    const timer = window.setInterval(refreshOrders, 20000)
+    document.addEventListener('visibilitychange', refreshOrders)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshOrders)
+    }
+  }, [customer, request])
+
+  useEffect(() => {
+    if (!activeOrders.some((order) => order.status === 'preparing' && order.estimated_ready_at)) return undefined
+    const timer = window.setInterval(() => setTrackingNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [activeOrders])
 
   useEffect(() => {
     try {
@@ -369,6 +424,8 @@ export default function DiscoveryLanding({ request, language }) {
     try {
       await request('/api/customer/logout', { method: 'POST', body: {} })
       setCustomer(null)
+      setActiveOrders([])
+      setTrackingError('')
     } catch (requestError) {
       setCustomerError(requestError.message)
     } finally {
@@ -455,6 +512,9 @@ export default function DiscoveryLanding({ request, language }) {
           </div>
         </section>
       </div>
+
+      {trackingError && customer && <p className="active-order-tracking-error" role="alert">Order tracking is temporarily unavailable: {trackingError}</p>}
+      <ActiveOrderTrackingSection orders={customer ? activeOrders : []} now={trackingNow} />
 
       <section className="dp-results">
         <div className="dp-wrap">

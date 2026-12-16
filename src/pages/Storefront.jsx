@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, CalendarClock, Check, Minus, Phone, Plus, Shoppi
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import SeatPicker from '../components/SeatPicker'
+import ActiveOrderTrackingSection from '../components/ActiveOrderTrackingSection'
 import OrderTrackingTimeline from '../components/OrderTrackingTimeline'
 import { getLocale } from '../i18n'
 import { applyPageMetadata, createRestaurantSchema, publicSiteOrigin } from '../seo'
@@ -232,6 +233,8 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   const [selectedSeatNumbers, setSelectedSeatNumbers] = useState([])
   const [customer, setCustomer] = useState(null)
   const [customerOrders, setCustomerOrders] = useState([])
+  const [trackingError, setTrackingError] = useState('')
+  const [trackingNow, setTrackingNow] = useState(() => Date.now())
   const [accountError, setAccountError] = useState('')
   const [accountBusy, setAccountBusy] = useState(false)
   const [seatAvailabilityError, setSeatAvailabilityError] = useState('')
@@ -339,18 +342,24 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         setCustomer(result.customer)
         if (result.customer) {
           const history = await request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
-          if (active) setCustomerOrders(history.orders)
+          if (active) {
+            setCustomerOrders(history.orders)
+            setTrackingError('')
+          }
         } else {
           setCustomerOrders([])
+          setTrackingError('')
         }
       } catch (error) {
         if (!active) return
         if (isCustomerSessionExpired(error)) {
           setCustomer(null)
           setCustomerOrders([])
+          setTrackingError('')
           setAccountError('')
         } else {
           setAccountError(error.message)
+          setTrackingError(error.message)
         }
       }
     }
@@ -368,6 +377,7 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         const history = await request(`/api/store/${encodeURIComponent(slug)}/customer/orders`)
         if (active) {
           setCustomerOrders(history.orders)
+          setTrackingError('')
           setAccountError('')
         }
       } catch (error) {
@@ -375,9 +385,11 @@ export default function Storefront({ request, language, onChangeLanguage }) {
           if (isCustomerSessionExpired(error)) {
             setCustomer(null)
             setCustomerOrders([])
+            setTrackingError('')
             setAccountError('')
           } else {
             setAccountError(error.message)
+            setTrackingError(error.message)
           }
         }
       } finally {
@@ -391,6 +403,11 @@ export default function Storefront({ request, language, onChangeLanguage }) {
       window.clearInterval(timer)
     }
   }, [customerId, record, request, slug])
+  useEffect(() => {
+    if (!customerOrders.some((order) => order.status === 'preparing' && order.estimated_ready_at)) return undefined
+    const timer = window.setInterval(() => setTrackingNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [customerOrders])
   useEffect(() => {
     if (!record) return undefined
     let active = true
@@ -600,6 +617,9 @@ export default function Storefront({ request, language, onChangeLanguage }) {
       </section>
       {orderLimitReached && <section className="fs-wrap fs-quota" role="status"><strong>Online orders are temporarily paused</strong><span>This restaurant has reached its daily order capacity. You can still browse the menu; please contact the restaurant directly for assistance.</span></section>}
       {!restaurant.is_store_open && <section className="fs-wrap fs-quota fs-closed-notice" role="status"><strong>This store is currently closed</strong><span>You can still browse the menu and view your account. New orders will be available when the store reopens.</span></section>}
+
+      {trackingError && customer && <p className="fs-wrap fs-error" role="alert">Order tracking is temporarily unavailable: {trackingError}</p>}
+      {!isCheckoutPage && customer && <ActiveOrderTrackingSection orders={customerOrders} now={trackingNow} />}
 
       <section className={`fs-wrap fs-layout${isCheckoutPage ? ' is-checkout' : ''}`}>
         {!isCheckoutPage ? <>

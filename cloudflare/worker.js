@@ -1353,6 +1353,24 @@ async function handleApi(request, env, ctx) {
     const customer = await findGlobalCustomer(env, ctx.session)
     return json({ customer: customer ? { id: customer.id, name: customer.full_name, email: customer.email, phone: customer.phone } : null })
   }
+  if (path === '/api/customer/active-orders' && method === 'GET') {
+    const customer = await findGlobalCustomer(env, ctx.session)
+    if (!customer) return json({ orders: [] })
+    const orders = await dbAll(env, `SELECT o.id,o.order_number,o.daily_serial,o.order_day,o.status,o.payment_status,
+        o.fulfillment_type,o.preparation_time_minutes,o.estimated_ready_at,o.total,o.created_at,
+        r.id AS restaurant_id,r.name AS restaurant_name,r.slug AS restaurant_slug,
+        COALESCE(r.detail_location,r.address,'') AS restaurant_address,r.district,r.division,
+        b.name AS branch_name,
+        (SELECT COUNT(*) FROM orders prior WHERE prior.restaurant_id=o.restaurant_id
+          AND prior.order_day=o.order_day AND prior.daily_serial<o.daily_serial
+          AND prior.status NOT IN ('completed','cancelled')) AS active_orders_ahead
+      FROM orders o JOIN customers c ON c.id=o.customer_id
+      JOIN restaurants r ON r.id=o.restaurant_id
+      LEFT JOIN restaurant_branches b ON b.id=o.branch_id
+      WHERE c.global_customer_id=? AND o.status NOT IN ('completed','cancelled')
+      ORDER BY o.created_at DESC LIMIT 50`, customer.id)
+    return json({ orders })
+  }
   if (path === '/api/customer/history' && method === 'GET') {
     const customer = await findGlobalCustomer(env, ctx.session)
     if (!customer) fail(401, 'Sign in with Google to view your customer profile.')
