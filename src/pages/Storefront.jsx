@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, CalendarClock, Check, Minus, Phone, Plus, Shoppi
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
 import SeatPicker from '../components/SeatPicker'
+import OrderTrackingTimeline from '../components/OrderTrackingTimeline'
 import { getLocale } from '../i18n'
 import { applyPageMetadata, createRestaurantSchema, publicSiteOrigin } from '../seo'
 
@@ -742,6 +743,7 @@ function CustomerAccount({ customer, orders, error, busy, returnTo, onSignOut, o
       <div className="fs-account-head"><div><span className="fs-eyebrow">CUSTOMER ACCOUNT</span><h2>{customer ? `Hello, ${customer.name}` : 'Sign in before checkout'}</h2></div>{customer && <div className="fs-account-actions"><Link className="fs-link" to="/customer/profile">My Profile</Link><button className="fs-link" disabled={busy} onClick={onSignOut}>Sign out</button></div>}</div>
       {customer ? orders.length ? <div className="fs-history">{orders.map((order) => <article className="fs-order" key={order.id}>
         <div><strong>Serial #{order.daily_serial ?? order.order_number}</strong><span className={`fs-status ${order.status}`}>{orderStatuses[order.status] || order.status}</span></div>
+        <OrderTrackingTimeline order={order} now={now} compact />
         {order.status === 'ready' && <div className="fs-ready" role="status"><strong>Your food is ready!</strong><span>{order.fulfillment_type === 'delivery' ? 'Your order is ready for delivery.' : 'Please come and pick it up.'}</span></div>}
         {order.table_number && <small>Table {order.table_number}{order.seat_numbers?.length ? ` · Seats ${order.seat_numbers.join(', ')}` : ''}</small>}
         {order.status === 'preparing' && order.estimated_ready_at && <div className="fs-note"><strong>{new Date(order.estimated_ready_at).getTime() > now ? `Food ready in ${formatCountdown(order.estimated_ready_at, now)}` : 'Estimated ready time reached'}</strong><span>Expected ready around {displayDhakaTime(order.estimated_ready_at)} · Bangladesh time</span></div>}

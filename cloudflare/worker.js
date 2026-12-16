@@ -1358,7 +1358,9 @@ async function handleApi(request, env, ctx) {
     if (!customer) fail(401, 'Sign in with Google to view your customer profile.')
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
     const orders = await dbAll(env, `SELECT o.id,o.order_number,o.daily_serial,o.status,o.payment_status,o.fulfillment_type,
-        o.total,o.created_at,r.name AS restaurant_name,r.slug AS restaurant_slug,
+        o.preparation_time_minutes,o.estimated_ready_at,o.order_day,o.total,o.created_at,r.id AS restaurant_id,r.name AS restaurant_name,r.slug AS restaurant_slug,
+        (SELECT COUNT(*) FROM orders prior WHERE prior.restaurant_id=r.id AND prior.order_day=o.order_day
+          AND prior.daily_serial<o.daily_serial AND prior.status NOT IN ('completed','cancelled')) AS active_orders_ahead,
         COALESCE(r.detail_location,r.address,'') AS restaurant_address,r.district,r.division,b.name AS branch_name
       FROM orders o JOIN customers c ON c.id=o.customer_id
       JOIN restaurants r ON r.id=o.restaurant_id

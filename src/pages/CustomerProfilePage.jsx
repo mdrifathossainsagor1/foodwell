@@ -3,6 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
+import OrderTrackingTimeline from '../components/OrderTrackingTimeline'
 import { getLocale } from '../i18n'
 
 const statusLabels = {
@@ -45,6 +46,8 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
   const [googleEnabled, setGoogleEnabled] = useState(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [historyFilter, setHistoryFilter] = useState('active')
+  const [now, setNow] = useState(() => Date.now())
   const [error, setError] = useState(() => {
     const code = new URLSearchParams(window.location.search).get('oauthError')
     return code === 'cancelled'
@@ -93,6 +96,16 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
     loadProfile()
     return () => { active = false }
   }, [request, isGoogleSetup])
+
+  useEffect(() => {
+    const hasPreparingOrder = orders.some((order) => order.status === 'preparing' && order.estimated_ready_at)
+    if (!hasPreparingOrder) return undefined
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [orders])
+
+  const activeOrders = orders.filter((order) => !['completed', 'cancelled'].includes(order.status))
+  const visibleOrders = historyFilter === 'active' ? activeOrders : orders
 
   const finishGoogleSignup = async (event) => {
     event.preventDefault()
@@ -153,14 +166,19 @@ export default function CustomerProfilePage({ request, setCsrfToken, language, o
               <dl><div><dt>Name</dt><dd>{customer.name}</dd></div><div><dt>Google account</dt><dd>{customer.email}</dd></div><div><dt>Phone</dt><dd>{customer.phone}</dd></div></dl>
             </section>
             <section className="customer-history-section">
-              <div className="customer-history-heading"><div><h2>Order history</h2><p>Orders placed in the last rolling 30 days.</p></div><span>{orders.length} {orders.length === 1 ? 'order' : 'orders'}</span></div>
-              {orders.length ? <div className="customer-history-list">{orders.map((order) => (
+              <div className="customer-history-heading"><div><span className="eyebrow">LIVE TRACKING</span><h2>Order history</h2><p>Follow active orders and review your recent purchases.</p></div><span>{visibleOrders.length} {visibleOrders.length === 1 ? 'order' : 'orders'}</span></div>
+              <div className="customer-history-tabs" aria-label="Filter orders">
+                <button type="button" className={historyFilter === 'active' ? 'is-selected' : ''} onClick={() => setHistoryFilter('active')}>In progress <b>{activeOrders.length}</b></button>
+                <button type="button" className={historyFilter === 'all' ? 'is-selected' : ''} onClick={() => setHistoryFilter('all')}>All orders</button>
+              </div>
+              {visibleOrders.length ? <div className="customer-history-list">{visibleOrders.map((order) => (
                 <article className="customer-history-card" key={order.id}>
                   <div className="customer-history-top"><div><Link to={`/store/${order.restaurant_slug}`}><strong>{order.restaurant_name}</strong></Link><small>{[order.branch_name, order.restaurant_address, order.district, order.division].filter(Boolean).join(' · ')}</small></div><span className={`customer-history-status ${order.status}`}>{statusLabels[order.status] || order.status}</span></div>
+                  <OrderTrackingTimeline order={order} now={now} />
                   <div className="customer-history-items">{order.items.map((item, index) => <span key={`${order.id}-${index}`}>{item.name} × {item.quantity}</span>)}</div>
                   <div className="customer-history-bottom"><time dateTime={order.created_at}>{formatOrderDate(order.created_at)}</time><span>{order.fulfillment_type === 'dine_in' ? 'Dine in' : order.fulfillment_type === 'pickup' ? 'Pickup' : 'Delivery'}</span><strong>{formatMoney(order.total)}</strong></div>
                 </article>
-              ))}</div> : <div className="customer-profile-empty"><h3>No orders in the last 30 days</h3><p>Your recent orders from restaurants will appear here.</p><Link className="primary-button" to="/">Find a restaurant</Link></div>}
+              ))}</div> : <div className="customer-profile-empty"><h3>{historyFilter === 'active' ? 'No active orders right now' : 'No orders in the last 30 days'}</h3><p>{historyFilter === 'active' ? 'When you place an order, its live progress will appear here.' : 'Your recent orders from restaurants will appear here.'}</p><Link className="primary-button" to="/">Find a restaurant</Link></div>}
             </section>
           </>
         ) : pendingProfile ? (
