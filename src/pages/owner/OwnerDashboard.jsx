@@ -11,6 +11,45 @@ export default function OwnerDashboard({ overview, orders, setSection }) {
   const [now] = useState(() => Date.now())
   const sales = orders.filter((order) => order.payment_status === 'paid' && order.status !== 'cancelled')
     .reduce((sum, order) => sum + order.total, 0)
+  const dailySales = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(now)
+    date.setHours(0, 0, 0, 0)
+    date.setDate(date.getDate() - (6 - index))
+    const nextDate = new Date(date)
+    nextDate.setDate(nextDate.getDate() + 1)
+    const dayOrders = orders.filter((order) => {
+      const createdAt = new Date(order.created_at).getTime()
+      return createdAt >= date.getTime() && createdAt < nextDate.getTime()
+    })
+    const revenue = dayOrders
+      .filter((order) => order.payment_status === 'paid' && order.status !== 'cancelled')
+      .reduce((sum, order) => sum + Number(order.total || 0), 0)
+    return {
+      label: date.toLocaleDateString(getLocale(), { weekday: 'short' }),
+      date: date.toLocaleDateString(getLocale(), { day: 'numeric', month: 'short' }),
+      revenue,
+      orderCount: dayOrders.length,
+    }
+  })
+  const maxDailySales = Math.max(1, ...dailySales.map((day) => day.revenue))
+  const statusList = [
+    ['pending', 'Pending'],
+    ['confirmed', 'Confirmed'],
+    ['preparing', 'Preparing'],
+    ['ready', 'Ready'],
+    ['completed', 'Completed'],
+    ['cancelled', 'Cancelled'],
+  ].map(([status, label]) => ({
+    status,
+    label,
+    count: orders.filter((order) => order.status === status).length,
+  })).filter((item) => item.count > 0)
+  const maxStatusCount = Math.max(1, ...statusList.map((item) => item.count))
+  const channelStats = [
+    { label: 'Online store', count: orders.filter((order) => order.source === 'store').length },
+    { label: 'POS counter', count: orders.filter((order) => order.source !== 'store').length },
+  ]
+  const maxChannelCount = Math.max(1, ...channelStats.map((item) => item.count))
   const expiry = restaurant.subscription_expires_at ? new Date(restaurant.subscription_expires_at).getTime() : 0
   const daysUntilExpiry = expiry ? Math.ceil((expiry - now) / (24 * 60 * 60 * 1000)) : null
   const expirySoon = restaurant.subscription_status === 'active' && daysUntilExpiry !== null && daysUntilExpiry >= 0 && daysUntilExpiry <= 5
@@ -28,6 +67,52 @@ export default function OwnerDashboard({ overview, orders, setSection }) {
         <TrafficStat label="Orders today" value={overview.analytics?.ordersToday || 0} note={overview.analytics?.usageDay || 'Bangladesh time'} />
         <TrafficStat label="Daily order quota" value={overview.analytics?.dailyOrderLimit ? overview.analytics.dailyOrderLimit.toLocaleString(getLocale()) : 'Unlimited'} note={overview.analytics?.orderLimitReached ? 'Daily capacity reached; online orders paused' : 'Customer visits remain unlimited'} limited={overview.analytics?.orderLimitReached} />
         <TrafficStat label="Live visitors" value={overview.analytics?.liveVisitors || 0} note="Visitors active in the last minute" />
+      </div>
+      <div className="dashboard-graphs">
+        <article className="dashboard-graph dashboard-sales-graph">
+          <div className="dashboard-graph-heading">
+            <div><span>SALES OVERVIEW</span><h2>Last 7 days</h2></div>
+            <strong>{money(dailySales.reduce((sum, day) => sum + day.revenue, 0))}</strong>
+          </div>
+          <div className="dashboard-bar-chart" role="img" aria-label="Sales collected during the last seven days">
+            {dailySales.map((day) => (
+              <div className="dashboard-bar-column" key={`${day.label}-${day.date}`} title={`${day.date}: ${money(day.revenue)} · ${day.orderCount} orders`}>
+                <div className="dashboard-bar-track">
+                  <span style={{ height: `${day.revenue ? Math.max(8, (day.revenue / maxDailySales) * 100) : 3}%` }} />
+                </div>
+                <b>{day.label}</b>
+                <small>{day.orderCount}</small>
+              </div>
+            ))}
+          </div>
+        </article>
+        <article className="dashboard-graph">
+          <div className="dashboard-graph-heading">
+            <div><span>ORDER STATUS</span><h2>Current queue</h2></div>
+            <strong>{summary.order_count}</strong>
+          </div>
+          <div className="dashboard-status-bars">
+            {statusList.length ? statusList.map((item) => (
+              <div className={`dashboard-status-row status-${item.status}`} key={item.status}>
+                <div><span>{item.label}</span><strong>{item.count}</strong></div>
+                <div className="dashboard-status-track"><span style={{ width: `${Math.max(5, (item.count / maxStatusCount) * 100)}%` }} /></div>
+              </div>
+            )) : <p className="dashboard-graph-empty">No orders yet.</p>}
+          </div>
+        </article>
+        <article className="dashboard-graph dashboard-channel-graph">
+          <div className="dashboard-graph-heading">
+            <div><span>SALES CHANNEL</span><h2>Order sources</h2></div>
+          </div>
+          <div className="dashboard-channel-bars">
+            {channelStats.map((item) => (
+              <div className="dashboard-channel-row" key={item.label}>
+                <div><span>{item.label}</span><strong>{item.count}</strong></div>
+                <div className="dashboard-channel-track"><span style={{ width: `${item.count ? Math.max(5, (item.count / maxChannelCount) * 100) : 0}%` }} /></div>
+              </div>
+            ))}
+          </div>
+        </article>
       </div>
       <div className="section-heading"><div><h2>Latest orders</h2><p>Customer requests and counter sales</p></div><button className="secondary-button" onClick={() => setSection('orders')}>Manage orders</button></div>
       <OwnerOrders orders={orders.slice(0, 5)} compact />

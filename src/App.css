@@ -596,6 +596,33 @@ a { color: inherit; }
 .traffic-stat small { color: #87958c; font-size: 9px; line-height: 1.5; }
 .traffic-grid .stat-card { margin: 0; }
 .traffic-grid .stat-card strong { color: #176844; }
+.dashboard-graphs { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(220px,.85fr) minmax(220px,.85fr); gap: 12px; margin: 0 0 26px; }
+.dashboard-graph { min-width: 0; min-height: 250px; padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.dashboard-graph-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.dashboard-graph-heading>div { display: grid; gap: 4px; }
+.dashboard-graph-heading span { color: #8b958e; font-size: 8px; font-weight: 800; letter-spacing: .8px; }
+.dashboard-graph-heading h2 { margin: 0; font-size: 13px; }
+.dashboard-graph-heading>strong { color: #176844; font-size: 16px; text-align: right; }
+.dashboard-bar-chart { height: 178px; display: flex; align-items: stretch; gap: 7px; overflow-x: auto; }
+.dashboard-bar-column { min-width: 40px; flex: 1 0 40px; display: grid; grid-template-rows: 1fr auto auto; justify-items: center; gap: 4px; }
+.dashboard-bar-track { width: 100%; height: 132px; display: flex; align-items: flex-end; overflow: hidden; border-radius: 7px 7px 3px 3px; background: #f2f5f2; }
+.dashboard-bar-track span { width: 100%; min-height: 3px; border-radius: 7px 7px 3px 3px; background: linear-gradient(180deg,#43a879,#16865b); }
+.dashboard-bar-column b { color: #657168; font-size: 9px; }
+.dashboard-bar-column small { color: #9aa39d; font-size: 8px; }
+.dashboard-status-bars,.dashboard-channel-bars { display: grid; gap: 11px; }
+.dashboard-status-row>div:first-child,.dashboard-channel-row>div:first-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; color: #657168; font-size: 9px; }
+.dashboard-status-row strong,.dashboard-channel-row strong { color: #354239; font-size: 10px; }
+.dashboard-status-track,.dashboard-channel-track { height: 7px; overflow: hidden; border-radius: 99px; background: #edf1ed; }
+.dashboard-status-track span,.dashboard-channel-track span { display: block; height: 100%; border-radius: 99px; background: #6f9f82; }
+.dashboard-status-row.status-pending .dashboard-status-track span { background: #b68a42; }
+.dashboard-status-row.status-confirmed .dashboard-status-track span { background: #6691a4; }
+.dashboard-status-row.status-preparing .dashboard-status-track span { background: #3c8e69; }
+.dashboard-status-row.status-ready .dashboard-status-track span { background: #4f7eb3; }
+.dashboard-status-row.status-completed .dashboard-status-track span { background: #17865b; }
+.dashboard-status-row.status-cancelled .dashboard-status-track span { background: #b95d55; }
+.dashboard-channel-track span { background: #17865b; }
+.dashboard-channel-row:last-child .dashboard-channel-track span { background: #d0a55c; }
+.dashboard-graph-empty { color: #89928c; font-size: 10px; }
 .pos-serial-highlight { margin-bottom: 14px; padding: 15px 18px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid #b9dfc6; border-radius: 10px; background: linear-gradient(110deg,#eaf8ef,#fff); }
 .pos-serial-highlight>div { display: flex; flex-direction: column; align-items: flex-start; }
 .pos-serial-highlight small,.serial-label { color: #648372; font-size: 9px; font-weight: 800; letter-spacing: .8px; }
@@ -715,6 +742,8 @@ a { color: inherit; }
 
 @media (max-width:1150px) {
   .owner-menu-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .dashboard-graphs { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .dashboard-sales-graph { grid-column: 1 / -1; }
   .admin-restaurant-details { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .public-menu-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -724,6 +753,8 @@ a { color: inherit; }
   .referral-commission-card input { grid-column: 1 / 3; }
 }
 @media (max-width:850px) {
+  .dashboard-graphs { grid-template-columns: minmax(0,1fr); }
+  .dashboard-sales-graph { grid-column: auto; }
   .workspace-sidebar { width: 66px; }
   .workspace-brand { padding: 0 13px; }
   .workspace-brand>span:last-child,.workspace-restaurant,.workspace-nav button span,.workspace-nav .nav-count,.workspace-logout small { display: none; }
