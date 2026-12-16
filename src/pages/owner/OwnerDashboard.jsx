@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { getLocale } from '../../i18n'
 import OwnerOrders from './OwnerOrders'
@@ -8,7 +8,11 @@ const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), 
 
 export default function OwnerDashboard({ overview, orders, setSection }) {
   const { restaurant, summary } = overview
-  const [now] = useState(() => Date.now())
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 30000)
+    return () => clearInterval(interval)
+  }, [])
   const sales = orders.filter((order) => order.payment_status === 'paid' && order.status !== 'cancelled')
     .reduce((sum, order) => sum + order.total, 0)
   const dailySales = Array.from({ length: 7 }, (_, index) => {
@@ -50,6 +54,20 @@ export default function OwnerDashboard({ overview, orders, setSection }) {
     { label: 'POS counter', count: orders.filter((order) => order.source !== 'store').length },
   ]
   const maxChannelCount = Math.max(1, ...channelStats.map((item) => item.count))
+  const currentDay = overview.analytics?.usageDay || new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(now))
+  const liveOrder = orders
+    .filter((order) => order.order_day === currentDay
+      && !['completed', 'cancelled'].includes(order.status)
+      && (!order.scheduled_at || new Date(order.scheduled_at).getTime() <= now))
+    .sort((first, second) => Number(first.daily_serial ?? first.order_number) - Number(second.daily_serial ?? second.order_number))[0]
+  const liveOrderStatus = liveOrder
+    ? ({ pending: 'Awaiting confirmation', confirmed: 'Next to prepare', preparing: 'Now preparing', ready: 'Ready for pickup or delivery' }[liveOrder.status] || liveOrder.status)
+    : ''
   const expiry = restaurant.subscription_expires_at ? new Date(restaurant.subscription_expires_at).getTime() : 0
   const daysUntilExpiry = expiry ? Math.ceil((expiry - now) / (24 * 60 * 60 * 1000)) : null
   const expirySoon = restaurant.subscription_status === 'active' && daysUntilExpiry !== null && daysUntilExpiry >= 0 && daysUntilExpiry <= 5
@@ -57,6 +75,14 @@ export default function OwnerDashboard({ overview, orders, setSection }) {
     <section className="owner-page">
       {expirySoon && <div className="notice-banner warning subscription-expiry-notice"><strong>Renew before {displayDate(restaurant.subscription_expires_at)}</strong><span>{daysUntilExpiry === 0 ? 'Your subscription expires today.' : `Your subscription expires in ${daysUntilExpiry} day${daysUntilExpiry === 1 ? '' : 's'}.`} Renew now to keep your store open and accepting orders.</span><button className="text-button" onClick={() => setSection('subscription')}>Renew subscription <ArrowUpRight size={14} /></button></div>}
       {restaurant.subscription_status !== 'active' && <div className="notice-banner warning">Your store is not public yet. Choose a monthly plan and request admin approval to start accepting customer orders.<button className="text-button" onClick={() => setSection('subscription')}>View plans <ArrowUpRight size={14} /></button></div>}
+      <section className={`dashboard-live-serial${liveOrder?.status === 'ready' ? ' is-ready' : ''}`} aria-label="Live order serial">
+        <div className="dashboard-live-serial-copy">
+          <span><i /> LIVE SERIAL · TODAY’S QUEUE</span>
+          <h2>{liveOrder?.status === 'ready' ? 'Order ready' : liveOrder?.status === 'preparing' ? 'Now preparing' : 'Next order'}</h2>
+          <p>{liveOrder ? `${liveOrderStatus}${liveOrder.customer_name ? ` · ${liveOrder.customer_name}` : ''}` : 'No active orders in today’s queue'}</p>
+        </div>
+        <strong className="dashboard-live-serial-number">{liveOrder ? `#${liveOrder.daily_serial ?? liveOrder.order_number}` : '—'}</strong>
+      </section>
       <div className="stats-grid">
         <Stat label="Recorded sales" value={money(sales)} note="Paid orders, excluding cancellations" />
         <Stat label="All orders" value={summary.order_count} note={`${summary.pending_orders} awaiting a response`} />

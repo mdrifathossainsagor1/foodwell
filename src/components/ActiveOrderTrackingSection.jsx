@@ -24,7 +24,6 @@ export default function ActiveOrderTrackingSection({ orders, now }) {
                 <Link to={`/store/${order.restaurant_slug}`}><strong>{order.restaurant_name}</strong></Link>
                 <small><MapPin size={12} />{[order.branch_name, order.restaurant_address, order.district, order.division].filter(Boolean).join(' · ') || 'Restaurant order'}</small>
               </div>
-              <b>Serial #{order.daily_serial ?? order.order_number}</b>
             </div>
             <OrderTrackingTimeline order={order} now={now} />
           </article>

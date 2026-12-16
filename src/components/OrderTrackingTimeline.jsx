@@ -20,6 +20,22 @@ const statusIndex = {
 export default function OrderTrackingTimeline({ order, now = 0, compact = false }) {
   const currentIndex = statusIndex[order.status] ?? 0
   const cancelled = order.status === 'cancelled'
+  const serial = order.daily_serial ?? order.serial ?? order.order_number ?? order.number
+  const ordersAhead = Number(order.active_orders_ahead ?? order.activeOrdersAhead)
+  const hasQueuePosition = Number.isFinite(ordersAhead)
+  const isReady = order.status === 'ready'
+  const isCurrentTurn = isReady || (hasQueuePosition && ordersAhead === 0 && ['confirmed', 'preparing'].includes(order.status))
+  const turnMessage = isReady
+    ? 'Your order is ready'
+    : order.status === 'preparing' && isCurrentTurn
+      ? 'It’s your turn · being prepared'
+      : order.status === 'confirmed' && isCurrentTurn
+        ? 'You’re next in the queue'
+        : hasQueuePosition && ordersAhead > 0
+          ? `${ordersAhead} ${ordersAhead === 1 ? 'order' : 'orders'} ahead`
+          : order.status === 'pending'
+            ? 'Waiting for restaurant confirmation'
+            : ''
   const estimatedTime = order.estimated_ready_at ? new Date(order.estimated_ready_at).getTime() : 0
   const remaining = estimatedTime && now ? Math.max(0, Math.ceil((estimatedTime - now) / 1000)) : 0
   const countdown = estimatedTime && now
@@ -37,7 +53,11 @@ export default function OrderTrackingTimeline({ order, now = 0, compact = false 
   }
 
   return (
-    <div className={`order-tracking${compact ? ' is-compact' : ''}`} aria-label={`Order status: ${stages[currentIndex]?.label || order.status}`}>
+    <div className={`order-tracking${compact ? ' is-compact' : ''}${isCurrentTurn ? ' is-current-turn' : ''}`} aria-label={`Order status: ${stages[currentIndex]?.label || order.status}`}>
+      {serial != null && <div className="order-tracking-serial">
+        <div><span>YOUR ORDER SERIAL</span><strong>#{serial}</strong></div>
+        {turnMessage && <span className={`order-tracking-turn${isCurrentTurn ? ' is-highlighted' : ''}`}>{turnMessage}</span>}
+      </div>}
       <div className="order-tracking-status">
         <div>
           <span>LIVE ORDER STATUS</span>
@@ -66,9 +86,6 @@ export default function OrderTrackingTimeline({ order, now = 0, compact = false 
         })}
       </div>
       {!compact && order.status === 'ready' && <p className="order-tracking-ready">Your order is ready. {order.fulfillment_type === 'delivery' ? 'It is now ready for delivery.' : 'Please come and collect it.'}</p>}
-      {order.active_orders_ahead != null && currentIndex < 4 && (
-        <p className="order-tracking-queue">{Number(order.active_orders_ahead) > 0 ? `${order.active_orders_ahead} active ${Number(order.active_orders_ahead) === 1 ? 'order' : 'orders'} ahead of yours` : 'You are next in the queue'}</p>
-      )}
     </div>
   )
 }
