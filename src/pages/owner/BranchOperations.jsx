@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Building2, Plus, Users, X } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
 import { getLocale } from '../../i18n'
+import TableQrCard from '../../components/TableQrCard'
 
 const money = (amount) => `৳${Number(amount || 0).toLocaleString(getLocale())}`
 const displayDate = (date) => date ? new Date(date).toLocaleString(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }) : '—'
@@ -59,21 +59,6 @@ export default function BranchOperations({ request, restaurant, isDemo = false }
   const updateStaff = (event, staff) =>
     submit(event, `/api/owner/staff/${staff.id}`, 'PATCH', `${staff.full_name}'s access updated.`)
 
-  const downloadQr = (table) => {
-    const svg = document.getElementById(`table-qr-${table.id}`)
-    if (!svg) {
-      setError('The table QR code could not be found.')
-      return
-    }
-    const file = new Blob([svg.outerHTML], { type: 'image/svg+xml;charset=utf-8' })
-    const url = URL.createObjectURL(file)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `${restaurant.slug}-table-${table.table_number}.svg`
-    anchor.click()
-    URL.revokeObjectURL(url)
-  }
-
   const tableUrl = (table) => isDemo
     ? `${window.location.origin}/demo/store?table=${encodeURIComponent(table.qr_token)}`
     : `${window.location.origin}/store/${restaurant.slug}?table=${encodeURIComponent(table.qr_token)}`
@@ -127,8 +112,8 @@ export default function BranchOperations({ request, restaurant, isDemo = false }
           <button className="primary-button" disabled={busy}><Plus size={15} /> Add table</button>
         </form>
         <div className="dining-table-grid">{data.tables.map((table) => <form className="dining-table-card" key={table.id} onSubmit={(event) => updateTable(event, table)}>
-          <div className="dining-table-qr"><QRCodeSVG id={`table-qr-${table.id}`} value={tableUrl(table)} size={112} level="H" includeMargin /></div>
-          <div className="dining-table-info"><strong>{table.name || `Table ${table.table_number}`}</strong><small>{table.branch_name} · capacity {table.capacity} · {table.active_orders} active orders</small><label>Table number<input name="tableNumber" required maxLength="20" defaultValue={table.table_number} /></label><label>Name<input name="name" maxLength="50" defaultValue={table.name} /></label><label>Capacity<input name="capacity" type="number" min="1" max="100" defaultValue={table.capacity} required /></label><label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(table.is_active)} /> Active</label><div className="dining-table-actions"><button type="button" className="secondary-button small-button" onClick={() => downloadQr(table)}>Download QR</button><button type="button" className="secondary-button small-button" onClick={() => copyTableLink(table)}>Copy link</button><button className="primary-button small-button" disabled={busy}>Save</button></div></div>
+          <div className="dining-table-qr"><TableQrCard restaurant={restaurant} table={table} url={tableUrl(table)} /></div>
+          <div className="dining-table-info"><strong>{table.name || `Table ${table.table_number}`}</strong><small>{table.branch_name} · capacity {table.capacity} · {table.active_orders} active orders</small><label>Table number<input name="tableNumber" required maxLength="20" defaultValue={table.table_number} /></label><label>Name<input name="name" maxLength="50" defaultValue={table.name} /></label><label>Capacity<input name="capacity" type="number" min="1" max="100" defaultValue={table.capacity} required /></label><label className="checkbox-label"><input name="isActive" type="checkbox" defaultChecked={Boolean(table.is_active)} /> Active</label><div className="dining-table-actions"><button type="button" className="secondary-button small-button" onClick={() => copyTableLink(table)}>Copy link</button><button className="primary-button small-button" disabled={busy}>Save</button></div></div>
         </form>)}</div>
 
         <div className="section-heading branch-section-heading"><div><h2>Staff access</h2><p>Staff sign in with the Google account matching their work email. Waiters can take dine-in orders at their tables; kitchen staff can update preparation status.</p></div></div>

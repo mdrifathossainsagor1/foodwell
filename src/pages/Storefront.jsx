@@ -205,8 +205,9 @@ const orderStatuses = {
 }
 const isCustomerSessionExpired = (error) => /\b401\b|sign in/i.test(error?.message || '')
 
-export default function Storefront({ request, language, onChangeLanguage }) {
-  const { slug } = useParams()
+export default function Storefront({ request, language, onChangeLanguage, isDemo = false, slugOverride }) {
+  const routeParams = useParams()
+  const slug = slugOverride || routeParams.slug
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const storeParams = new URLSearchParams(searchParams)
@@ -260,9 +261,9 @@ export default function Storefront({ request, language, onChangeLanguage }) {
   useEffect(() => {
     if (!record?.restaurant) {
       if (storeError) applyPageMetadata({
-        pathname: `/store/${encodeURIComponent(slug)}`,
+        pathname: isDemo ? '/demo/store' : `/store/${encodeURIComponent(slug)}`,
         language,
-        title: 'Restaurant unavailable | FoodWell',
+        title: isDemo ? 'Restaurant demo | FoodWell' : 'Restaurant unavailable | FoodWell',
         description: 'This FoodWell restaurant page is not currently available.',
         robots: 'noindex,nofollow',
         structuredData: { '@context': 'https://schema.org', '@type': 'WebSite', name: 'FoodWell', url: `${publicSiteOrigin}/` },
@@ -273,15 +274,15 @@ export default function Storefront({ request, language, onChangeLanguage }) {
     const description = (restaurant.description
       || `Browse the menu and order delivery, pickup or dine-in from ${restaurant.name} on FoodWell.`).slice(0, 300)
     applyPageMetadata({
-      pathname: `/store/${encodeURIComponent(restaurant.slug)}`,
+      pathname: isDemo ? '/demo/store' : `/store/${encodeURIComponent(restaurant.slug)}`,
       language,
-      title: `${restaurant.name} menu & online ordering | FoodWell`,
+      title: `${restaurant.name} menu & online ordering${isDemo ? ' demo' : ''} | FoodWell`,
       description,
-      robots: 'index,follow,max-image-preview:large',
+      robots: isDemo ? 'noindex,nofollow' : 'index,follow,max-image-preview:large',
       image: restaurant.logo_path ? new URL(restaurant.logo_path, publicSiteOrigin).href : undefined,
-      structuredData: createRestaurantSchema(restaurant, record.menu || [], `/store/${encodeURIComponent(restaurant.slug)}`),
+      structuredData: createRestaurantSchema(restaurant, record.menu || [], isDemo ? '/demo/store' : `/store/${encodeURIComponent(restaurant.slug)}`),
     })
-  }, [record, storeError, slug, language])
+  }, [record, storeError, slug, language, isDemo])
   useEffect(() => {
     try {
       window.sessionStorage.setItem(`foodwell:store-cart:${slug}`, JSON.stringify(cart))
@@ -550,6 +551,19 @@ export default function Storefront({ request, language, onChangeLanguage }) {
     }
   }
 
+  const signInDemoCustomer = async () => {
+    setAccountBusy(true)
+    setAccountError('')
+    try {
+      const result = await request('/api/demo/customer/login', { method: 'POST', body: {} })
+      setCustomer(result.customer)
+    } catch (error) {
+      setAccountError(error.message)
+    } finally {
+      setAccountBusy(false)
+    }
+  }
+
   const submitOrderReview = async (order, feedback) => {
     await request(`/api/store/${encodeURIComponent(slug)}/customer/orders/${order.id}/review`, {
       method: 'POST',
@@ -598,7 +612,9 @@ export default function Storefront({ request, language, onChangeLanguage }) {
         </div>
         <div className="fs-header-actions">
           {restaurant.phone && <a className="fs-phone" href={`tel:${restaurant.phone}`} aria-label={`Call ${restaurant.phone}`} title={`Call ${restaurant.phone}`}><Phone size={17} aria-hidden="true" /><span>Call {restaurant.phone}</span></a>}
-          <Link className="fs-profile-icon" to="/customer/profile" aria-label="My profile and order history" title="My profile and order history"><UserRound size={18} aria-hidden="true" /></Link>
+          {isDemo
+            ? <span className="fs-profile-icon" aria-label="Demo customer profile" title="Demo customer profile"><UserRound size={18} aria-hidden="true" /></span>
+            : <Link className="fs-profile-icon" to="/customer/profile" aria-label="My profile and order history" title="My profile and order history"><UserRound size={18} aria-hidden="true" /></Link>}
           <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
         </div>
         </div>
@@ -656,10 +672,12 @@ export default function Storefront({ request, language, onChangeLanguage }) {
             error={accountError}
             busy={accountBusy}
             returnTo={storeReturnTo}
+            isDemo={isDemo}
             onSignOut={signOutCustomer}
+            onDemoSignIn={signInDemoCustomer}
             onReview={submitOrderReview}
           />}
-          {customer && !success && <div className="fs-signed fs-checkout-signed">Signed in as <strong>{customer.name}</strong> · {customer.phone}<Link to="/customer/profile" aria-label="Open my profile">My profile</Link></div>}
+          {customer && !success && <div className="fs-signed fs-checkout-signed">Signed in as <strong>{customer.name}</strong> · {customer.phone}{!isDemo && <Link to="/customer/profile" aria-label="Open my profile">My profile</Link>}</div>}
           {success ? (
             <div className="fs-panel fs-success"><span className="fs-success-icon"><ShoppingBag size={26} /></span><h2>Order received!</h2><p>Your request is with {restaurant.name}. Call the restaurant if you need to update it.</p>{success.table_number && <b>Table {success.table_number} · Seats {success.seat_numbers.join(', ')}</b>}<b>Order #{success.number} · {money(success.total)}</b><OrderTrackingTimeline order={{ ...success, active_orders_ahead: success.activeOrdersAhead ?? success.active_orders_ahead }} compact /><div className="fs-note"><strong>Estimated preparation: about {success.preparationTimeMinutes || restaurant.preparation_time_minutes || 20} minutes</strong><span>The estimate starts when the restaurant begins preparing your order. You’ll see an expected ready time and status updates in your account.</span></div>{success.activeOrdersAhead > 0 && <span>{success.activeOrdersAhead} active orders ahead of yours.</span>}{success.paymentReceiverNumber && <div className="fs-pay"><strong>Payment details submitted for verification</strong><p>{success.paymentMethod}: {money(success.total)} · Transaction {success.paymentReference} · From {success.paymentSenderNumber} to {success.paymentReceiverNumber}</p></div>}<button className="fs-primary" onClick={() => setSuccess(null)}>Place another order</button></div>
           ) : (
@@ -744,7 +762,7 @@ const ProductCard = memo(function ProductCard({ item, cartQuantity, onAdd }) {
   )
 })
 
-function CustomerAccount({ customer, orders, error, busy, returnTo, onSignOut, onReview }) {
+function CustomerAccount({ customer, orders, error, busy, returnTo, isDemo, onSignOut, onDemoSignIn, onReview }) {
   const [now, setNow] = useState(() => Date.now())
   const trackingOrders = orders.filter((order) => !['completed', 'cancelled'].includes(order.status))
   const completedOrders = orders.filter((order) => ['completed', 'cancelled'].includes(order.status))
@@ -789,9 +807,18 @@ function CustomerAccount({ customer, orders, error, busy, returnTo, onSignOut, o
         ) : <p className="fs-copy">Your orders at this store will appear here.</p>
       ) : (
         <>
-          <p className="fs-copy">Sign in with Google once to order from any FoodWell restaurant and track your recent orders. You’ll return here to finish checkout.</p>
-          <a className="fs-google-button" href={`/api/auth/google/start?flow=customer&returnTo=${encodeURIComponent(returnTo || '')}`}><span aria-hidden="true">G</span>Continue with Google</a>
-          <Link className="fs-profile-link" to={`/customer/profile?returnTo=${encodeURIComponent(returnTo || '')}`}>My Profile and 30-day order history</Link>
+          {isDemo ? (
+            <>
+              <p className="fs-copy">Use a sample customer account to try checkout and order tracking. This demo does not contact a real restaurant or process payments.</p>
+              <button type="button" className="fs-google-button" disabled={busy} onClick={onDemoSignIn}><span aria-hidden="true"><UserRound size={17} /></span>{busy ? 'Opening demo account…' : 'Continue as demo customer'}</button>
+            </>
+          ) : (
+            <>
+              <p className="fs-copy">Sign in with Google once to order from any FoodWell restaurant and track your recent orders. You’ll return here to finish checkout.</p>
+              <a className="fs-google-button" href={`/api/auth/google/start?flow=customer&returnTo=${encodeURIComponent(returnTo || '')}`}><span aria-hidden="true">G</span>Continue with Google</a>
+              <Link className="fs-profile-link" to={`/customer/profile?returnTo=${encodeURIComponent(returnTo || '')}`}>My Profile and 30-day order history</Link>
+            </>
+          )}
         </>
       )}
       {error && <div className="fs-error" role="alert">{error}</div>}

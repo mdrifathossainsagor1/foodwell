@@ -93,6 +93,17 @@ const paymentMethods = [
 ]
 const payments = []
 let categories = ['Signature bowls', 'Rice & biryani', 'Wraps', 'Drinks', 'Desserts']
+let demoCustomer = null
+const demoStoreSlug = 'green-spoon-demo'
+const demoReviews = [{
+  id: 'review-1',
+  service_rating: 5,
+  note: 'Fresh food and quick delivery!',
+  created_at: minutesAgo(60 * 5),
+  customer_name: 'Sadia Rahman',
+  customer_phone: '01712-345678',
+  products: [{ name: 'Grilled Chicken Bowl', rating: 5 }],
+}]
 
 function getOverview() {
   const revenue = orders.filter((order) => order.payment_status === 'paid' && order.status !== 'cancelled')
@@ -210,6 +221,176 @@ export async function demoRequest(path, options = {}) {
   const route = url.pathname.replace(/\/+$/, '')
   const noContent = {}
 
+  if (route === '/api/demo/customer/login' && method === 'POST') {
+    demoCustomer = { id: 'demo-customer', name: 'Demo Customer', email: 'customer@example.test', phone: '01700-000001' }
+    return { customer: { ...demoCustomer } }
+  }
+  if (route === '/api/customer/me' && method === 'GET') return { customer: demoCustomer ? { ...demoCustomer } : null }
+  if (route === '/api/customer/logout' && method === 'POST') {
+    demoCustomer = null
+    return { ok: true }
+  }
+
+  const storeMatch = route.match(/^\/api\/store\/([^/]+)(?:\/(.*))?$/)
+  if (storeMatch && storeMatch[1] === demoStoreSlug) {
+    const subroute = storeMatch[2] || ''
+    if (!subroute && method === 'GET') {
+      const requestedTable = tables.find((table) => table.qr_token === url.searchParams.get('table'))
+      const requestedBranch = url.searchParams.get('branch')
+      const selectedBranch = branches.find((branch) => branch.id === (requestedTable?.branch_id || requestedBranch)) || branches[0]
+      if (url.searchParams.has('table') && !requestedTable) throw new Error('This demo dining table QR code is not available.')
+      if (!selectedBranch || !selectedBranch.is_active) throw new Error('Choose an active demo branch.')
+      const branchTables = tables.filter((table) => table.branch_id === selectedBranch.id && table.is_active)
+        .map((table) => ({ ...table, reserved_seats: [...(table.reserved_seats || [])] }))
+      const selectedTable = requestedTable
+        ? branchTables.find((table) => table.id === requestedTable.id) || { ...requestedTable, reserved_seats: [] }
+        : null
+      return {
+        restaurant: { ...demoRestaurant },
+        menu: demoMenu.filter((item) => item.is_available).map((item) => ({ ...item })),
+        paymentMethods: [],
+        branches: branches.filter((branch) => branch.is_active).map(({ id: branchId, name, code }) => ({ id: branchId, name, code })),
+        selectedBranch: { id: selectedBranch.id, name: selectedBranch.name, code: selectedBranch.code },
+        tables: branchTables,
+        selectedTable,
+        orderUsage: { usageDay: localDate(new Date()), ordersToday: orders.length, dailyOrderLimit: 100, orderLimitReached: false },
+      }
+    }
+    if (subroute === 'seats' && method === 'GET') {
+      const branchId = url.searchParams.get('branch')
+      return { tables: tables.filter((table) => table.branch_id === branchId && table.is_active).map((table) => ({ ...table, reserved_seats: [...(table.reserved_seats || [])] })) }
+    }
+    if (subroute === 'presence' && method === 'POST') return { ok: true }
+    if (subroute === 'customer/orders' && method === 'GET') {
+      if (!demoCustomer) throw new Error('401 Sign in with your demo customer account to view orders.')
+      const customerOrders = orders.filter((order) => order.source === 'store' && order.customer_id === demoCustomer.id)
+      return {
+        orders: customerOrders.map((order) => ({
+          id: order.id,
+          order_number: order.order_number,
+          daily_serial: order.daily_serial,
+          status: order.status,
+          payment_status: order.payment_status,
+          payment_method: order.payment_method,
+          fulfillment_type: order.fulfillment_type,
+          preparation_time_minutes: order.preparation_time_minutes,
+          estimated_ready_at: order.estimated_ready_at,
+          total: order.total,
+          created_at: order.created_at,
+          table_number: order.table_number,
+          seat_numbers: [...(order.seat_numbers || [])],
+          active_orders_ahead: orders.filter((candidate) => candidate.order_day === order.order_day
+            && candidate.daily_serial < order.daily_serial
+            && !['completed', 'cancelled'].includes(candidate.status)).length,
+          has_review: Boolean(order.has_review),
+          items: order.items.map((item) => ({ id: item.menu_item_id, name: item.item_name, quantity: item.quantity })),
+        })),
+      }
+    }
+    const reviewMatch = subroute.match(/^customer\/orders\/([^/]+)\/review$/)
+    if (reviewMatch && method === 'POST') {
+      const order = orders.find((item) => item.id === reviewMatch[1] && item.customer_id === demoCustomer?.id)
+      if (!order || order.status !== 'completed') throw new Error('Complete the demo order before leaving feedback.')
+      if (order.has_review) throw new Error('Feedback has already been submitted for this demo order.')
+      order.has_review = 1
+      demoReviews.unshift({
+        id: id(),
+        service_rating: Number(body.serviceRating) || 5,
+        note: body.note || '',
+        created_at: now(),
+        customer_name: order.customer_name,
+        customer_phone: order.customer_phone,
+        products: (body.productRatings || []).map((rating) => ({
+          name: demoMenu.find((item) => item.id === rating.productId)?.name || 'Menu item',
+          rating: Number(rating.rating) || 5,
+        })),
+      })
+      return { ok: true }
+    }
+    if (subroute === 'orders' && method === 'POST') {
+      if (!demoCustomer) throw new Error('Sign in with the demo customer account before placing an order.')
+      const items = makeOrderItems(body.items, true)
+      if (!items.length) throw new Error('Add at least one menu item before placing a demo order.')
+      const subtotal = items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0)
+      const tax = Math.round(subtotal * demoRestaurant.tax_rate / 100)
+      const fulfillmentType = body.fulfillmentType || 'pickup'
+      const table = fulfillmentType === 'dine_in' ? tables.find((item) => item.id === body.tableId && item.is_active) : null
+      if (fulfillmentType === 'dine_in' && !table) throw new Error('Choose an available demo dining table.')
+      const seatNumbers = fulfillmentType === 'dine_in' && Array.isArray(body.seatNumbers) ? body.seatNumbers.map(Number) : []
+      if (table) {
+        const reserved = new Set(table.reserved_seats || [])
+        if (!seatNumbers.length || seatNumbers.some((seat) => !Number.isInteger(seat) || seat < 1 || seat > table.capacity || reserved.has(seat))) {
+          throw new Error('Choose available seats for your demo table.')
+        }
+        table.reserved_seats = [...reserved, ...seatNumbers]
+      }
+      const orderNumber = Math.max(...orders.map((item) => item.order_number), 100) + 1
+      const dailySerial = Math.max(...orders.map((item) => item.daily_serial), 18) + 1
+      const createdAt = now()
+      const order = {
+        id: id(),
+        order_number: orderNumber,
+        daily_serial: dailySerial,
+        order_day: localDate(new Date()),
+        customer_id: demoCustomer.id,
+        customer_name: demoCustomer.name,
+        customer_phone: demoCustomer.phone,
+        fulfillment_type: fulfillmentType,
+        delivery_address: body.deliveryAddress || '',
+        status: 'pending',
+        payment_status: 'unpaid',
+        payment_method: null,
+        source: 'store',
+        subtotal,
+        tax,
+        total: subtotal + tax,
+        created_at: createdAt,
+        branch_id: table?.branch_id || body.branchId || 'branch-main',
+        branch_name: branches.find((branch) => branch.id === (table?.branch_id || body.branchId))?.name || 'Dhanmondi',
+        table_id: table?.id,
+        table_number: table?.table_number,
+        seat_numbers: seatNumbers,
+        items,
+        preparation_time_minutes: demoRestaurant.preparation_time_minutes,
+      }
+      orders.unshift(order)
+      reduceMenuStock(items)
+      const existingCustomer = customers.find((customer) => customer.id === demoCustomer.id)
+      if (existingCustomer) {
+        existingCustomer.order_count += 1
+        existingCustomer.latest_order_at = createdAt
+      } else {
+        customers.unshift({
+          id: demoCustomer.id,
+          full_name: demoCustomer.name,
+          phone: demoCustomer.phone,
+          created_at: createdAt,
+          order_count: 1,
+          latest_order_at: createdAt,
+          blocked_reason: null,
+        })
+      }
+      return {
+        customer: { ...demoCustomer },
+        order: {
+          number: order.order_number,
+          serial: order.daily_serial,
+          orderDay: order.order_day,
+          status: order.status,
+          paymentStatus: order.payment_status,
+          activeOrdersAhead: 0,
+          paymentMethod: null,
+          preparationTimeMinutes: order.preparation_time_minutes,
+          subtotal: order.subtotal,
+          tax: order.tax,
+          total: order.total,
+          seat_numbers: [...seatNumbers],
+          table_number: order.table_number,
+        },
+      }
+    }
+  }
+
   if (route === '/api/owner/overview' && method === 'GET') return getOverview()
   if (route === '/api/owner/analytics' && method === 'GET') return { analytics: getAnalytics() }
   if (route === '/api/owner/menu' && method === 'GET') return { menu: demoMenu.map((item) => ({ ...item })), categories: [...categories] }
@@ -217,7 +398,7 @@ export async function demoRequest(path, options = {}) {
   if (route === '/api/owner/plans' && method === 'GET') return { plans: demoPlans.map((plan) => ({ ...plan })), paymentMethods: paymentMethods.map(({ id: methodId, name, platform_receive_number }) => ({ id: methodId, name, platform_receive_number })), storePaymentMethods: paymentMethods.map((item) => ({ ...item })), subscriptionPayments: payments.map((payment) => ({ ...payment })) }
   if (route === '/api/owner/branches' && method === 'GET') return { branches: branches.map((branch) => ({ ...branch })), tables: tables.map((table) => ({ ...table })), staff: staff.map((member) => ({ ...member })), quotas: { activeBranches: branches.filter((branch) => branch.is_active).length, maxBranches: 3, activeStaff: staff.filter((member) => member.is_active).length, maxStaff: 10 } }
   if (route === '/api/owner/customers' && method === 'GET') return { customers: customers.map((customer) => ({ ...customer })) }
-  if (route === '/api/owner/reviews' && method === 'GET') return { report: { summary: { average_rating: 4.7, rating_count: 23, service_average: 4.8, review_count: 8 }, products: [{ product_id: 'item-bowl', product_name: 'Grilled Chicken Bowl', average_rating: 4.9, rating_count: 12 }, { product_id: 'item-kacchi', product_name: 'Beef Kacchi Biryani', average_rating: 4.6, rating_count: 8 }], reviews: [{ id: 'review-1', service_rating: 5, note: 'Fresh food and quick delivery!', created_at: minutesAgo(60 * 5), customer_name: 'Sadia Rahman', customer_phone: '01712-345678', products: [{ name: 'Grilled Chicken Bowl', rating: 5 }] }] } }
+  if (route === '/api/owner/reviews' && method === 'GET') return { report: { summary: { average_rating: 4.7, rating_count: 23 + demoReviews.length - 1, service_average: 4.8, review_count: demoReviews.length }, products: [{ product_id: 'item-bowl', product_name: 'Grilled Chicken Bowl', average_rating: 4.9, rating_count: 12 }, { product_id: 'item-kacchi', product_name: 'Beef Kacchi Biryani', average_rating: 4.6, rating_count: 8 }], reviews: demoReviews.map((review) => ({ ...review, products: review.products.map((product) => ({ ...product })) })) } }
   if (route === '/api/owner/reports' && method === 'GET') return getReport(url)
   if (route === '/api/owner/restaurant' && method === 'GET') return { restaurant: { ...demoRestaurant } }
 

@@ -67,6 +67,37 @@ const css = `
 .fw-proof svg { color: var(--gold); }
 .fw-proof i { width: 4px; height: 4px; border-radius: 50%; background: var(--gold); }
 .fw .fw-hero-foot { margin: 76px auto 0; padding-top: 24px; border-top: 1px solid rgba(255, 255, 255, .09); text-align: center; font-family: var(--serif); font-style: italic; color: rgba(255, 255, 255, .6); }
+/* Dedicated live-demo invitation */
+.fw-demo-section { padding: 34px 0 78px; background: var(--cream); }
+.fw-demo-card { position: relative; overflow: hidden; display: grid; grid-template-columns: 1.1fr .9fr; align-items: center; gap: 42px; padding: clamp(28px,5vw,58px); border: 1px solid rgba(228,189,117,.34); border-radius: 30px; background: radial-gradient(ellipse at 86% 12%,rgba(228,189,117,.22),transparent 44%),linear-gradient(135deg,#0b2118,#12392b 68%,#174b35); color: #fff; box-shadow: 0 28px 70px rgba(18,57,43,.18); }
+.fw-demo-copy { position: relative; z-index: 1; }
+.fw-demo-copy .fw-kicker { color: var(--gold); }
+.fw-demo-copy h2 { max-width: 620px; margin: 13px 0; color: #fff; }
+.fw-demo-copy p { max-width: 570px; color: rgba(255,255,255,.72); }
+.fw-demo-points { display: flex; flex-wrap: wrap; gap: 9px 18px; margin-top: 22px; color: rgba(255,255,255,.8); font-size: .82rem; }
+.fw-demo-points span { display: inline-flex; align-items: center; gap: 7px; }
+.fw-demo-points svg { color: var(--gold); }
+.fw-demo-action { margin-top: 28px; }
+.fw .fw-demo-button { position: relative; min-height: 60px; padding: 0 27px; border: 1px solid rgba(255,255,255,.62); background: linear-gradient(135deg,#ffe6af,#d9a64e); color: #15291d; font-size: 1rem; font-weight: 800; box-shadow: 0 12px 32px rgba(4,14,9,.35), inset 0 1px rgba(255,255,255,.8); }
+.fw .fw-demo-button:hover { transform: translateY(-3px); box-shadow: 0 18px 38px rgba(4,14,9,.42), inset 0 1px rgba(255,255,255,.8); }
+.fw-demo-hint { display: block; margin-top: 10px; color: rgba(255,255,255,.54); font-size: .72rem; }
+.fw-demo-preview { position: relative; min-height: 250px; display: grid; place-items: center; }
+.fw-demo-window { width: min(100%,390px); padding: 20px; border: 1px solid rgba(255,255,255,.22); border-radius: 20px; background: rgba(255,255,255,.96); color: var(--ink); box-shadow: 0 24px 60px rgba(0,0,0,.3); transform: rotate(1.5deg); }
+.fw-demo-window-top { display: flex; align-items: center; gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.fw-demo-window-top img { width: 35px; height: 35px; border-radius: 10px; }
+.fw-demo-window-top strong,.fw-demo-window-top small { display: block; }
+.fw-demo-window-top strong { font-size: .9rem; }
+.fw-demo-window-top small { color: var(--muted); font-size: .65rem; }
+.fw-demo-window-top>span:last-child { margin-left: auto; padding: 4px 9px; border-radius: 99px; background: #e7f5eb; color: #19714a; font-size: .65rem; font-weight: 750; }
+.fw-demo-window-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 15px; }
+.fw-demo-window-grid article { min-height: 72px; padding: 12px; border-radius: 12px; background: #f3f5f2; }
+.fw-demo-window-grid article:first-child { background: #eaf3ec; }
+.fw-demo-window-grid small,.fw-demo-window-grid strong { display: block; }
+.fw-demo-window-grid small { color: var(--muted); font-size: .64rem; }
+.fw-demo-window-grid strong { margin-top: 8px; color: #174b35; font-family: var(--serif); font-size: 1.2rem; }
+.fw-demo-window-order { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; padding: 12px; border-radius: 12px; background: #fbf3e3; font-size: .69rem; }
+.fw-demo-window-order b { color: #85601f; }
+.fw-demo-float { position: absolute; right: 0; bottom: 1px; padding: 11px 15px; border: 1px solid rgba(228,189,117,.5); border-radius: 13px; background: #fff; color: #183728; box-shadow: 0 12px 30px rgba(0,0,0,.25); font-size: .72rem; font-weight: 750; transform: rotate(-3deg); }
 /* Dashboard art */
 .fw-art { position: relative; padding: 24px 0; min-width: 0; }
 .fw-art b, .fw-art small { display: block; }
@@ -186,6 +217,8 @@ const css = `
 @media (max-width: 960px) {
   .fw-nav-links { display: none; }
   .fw-hero-grid, .fw-calc { grid-template-columns: minmax(0, 1fr); gap: 52px; }
+  .fw-demo-card { grid-template-columns: minmax(0,1fr); gap: 25px; }
+  .fw-demo-preview { min-height: 220px; }
   .fw-grid-3 { grid-template-columns: 1fr; }
   .fw-grid-4 { grid-template-columns: 1fr 1fr; }
   .fw-cta { flex-direction: column; align-items: flex-start; }
@@ -209,6 +242,12 @@ const css = `
   .fw .fw-btn-sm { padding: 0 13px; font-size: .78rem; }
   .fw-hero { padding-top: 68px; }
   .fw-hero-actions .fw-btn { width: 100%; }
+  .fw-demo-section { padding: 12px 0 58px; }
+  .fw-demo-card { gap: 10px; padding: 25px 20px; border-radius: 22px; }
+  .fw .fw-demo-button { width: 100%; min-height: 56px; padding-inline: 16px; }
+  .fw-demo-preview { min-height: 205px; }
+  .fw-demo-window { padding: 15px; }
+  .fw-demo-float { right: 3px; bottom: -3px; }
   .fw-section { padding: 82px 0; }
   .fw-grid-4, .fw-results { grid-template-columns: 1fr; }
   .fw-calc-card { gap: 17px; padding: 20px; border-radius: 20px; }
@@ -295,7 +334,6 @@ const Hero = memo(function Hero({ language }) {
           <p className="fw-lead">FoodWell brings your counter, online store, branches, tables, staff and sales reports into one dependable workspace.</p>
           <div className="fw-hero-actions">
             <Link className="fw-btn fw-btn-gold" to="/signup">Start with the Free plan <ArrowRight size={17} /></Link>
-            <Link className="fw-btn fw-btn-ghost" to="/demo"><Play size={16} /> {language === 'bn' ? 'লাইভ ডেমো দেখুন' : 'Explore live demo'}</Link>
             <a className="fw-btn fw-btn-ghost" href="#solutions">See what FoodWell does <ArrowDown size={16} /></a>
           </div>
           <div className="fw-proof"><ShieldCheck size={17} /><span>No trial countdown</span><i /><span>Start free, upgrade when you grow</span></div>
@@ -327,6 +365,37 @@ const Hero = memo(function Hero({ language }) {
         </div>
       </div>
       <p className="fw-wrap fw-hero-foot">A clear view of your restaurant — from first order to daily close.</p>
+    </section>
+  )
+})
+
+const DemoInvitation = memo(function DemoInvitation({ language }) {
+  const isBangla = language === 'bn'
+  return (
+    <section className="fw-demo-section" aria-labelledby="fw-demo-title">
+      <div className="fw-wrap fw-demo-card">
+        <div className="fw-demo-copy">
+          <span className="fw-kicker">{isBangla ? 'সিদ্ধান্তের আগে নিজেই ব্যবহার করে দেখুন' : 'TRY IT BEFORE YOU DECIDE'}</span>
+          <h2 id="fw-demo-title">{isBangla ? 'আপনার রেস্টুরেন্টে FoodWell কেমন চলবে, দেখে নিন।' : 'See how FoodWell fits your restaurant.'}</h2>
+          <p>{isBangla ? 'একটি sample restaurant-এ owner dashboard থেকে customer ordering পর্যন্ত আসল workflow ঘুরে দেখুন। কোনো account বা real payment লাগবে না।' : 'Explore the real owner dashboard and customer ordering flow using a sample restaurant. No account or real payment needed.'}</p>
+          <div className="fw-demo-points">
+            <span><Check size={15} />{isBangla ? 'নিজে click করে সব feature দেখুন' : 'Click through the real features'}</span>
+            <span><ShieldCheck size={15} />{isBangla ? 'সব পরিবর্তন শুধু demo-তে' : 'Changes stay in the demo'}</span>
+          </div>
+          <div className="fw-demo-action">
+            <Link className="fw-btn fw-demo-button" to="/demo"><Play size={18} fill="currentColor" />{isBangla ? 'লাইভ ডেমো চালু করুন' : 'Launch the live demo'}<ArrowRight size={18} /></Link>
+            <small className="fw-demo-hint">{isBangla ? 'বাস্তব store, order বা payment-এ কোনো পরিবর্তন হবে না।' : 'Your real store, orders and payments stay untouched.'}</small>
+          </div>
+        </div>
+        <div className="fw-demo-preview" aria-hidden="true">
+          <div className="fw-demo-window">
+            <div className="fw-demo-window-top"><BrandLogo /><span><strong>The Green Spoon</strong><small>Restaurant workspace</small></span><span>DEMO</span></div>
+            <div className="fw-demo-window-grid"><article><small>Recorded sales</small><strong>৳ 24,860</strong></article><article><small>Orders today</small><strong>32</strong></article></div>
+            <div className="fw-demo-window-order"><span>Order #108 · Chicken bowl</span><b>Preparing</b></div>
+          </div>
+          <span className="fw-demo-float"><QrCode size={15} /> Owner tools + customer store</span>
+        </div>
+      </div>
     </section>
   )
 })
@@ -528,6 +597,7 @@ export default function LandingPage({ request, language, onChangeLanguage }) {
       <style>{css}</style>
       <Nav language={language} onChangeLanguage={onChangeLanguage} />
       <Hero language={language} />
+      <DemoInvitation language={language} />
       <Story />
       <Calculator plans={plans} loading={loading} selectedPlanId={selectedPlanId} onSelect={setSelectedPlanId} />
       <Plans plans={plans} loading={loading} error={planError} selectedPlanId={selectedPlanId} />
