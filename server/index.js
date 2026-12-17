@@ -11,6 +11,7 @@ import helmet from 'helmet'
 import multer from 'multer'
 import { fileTypeFromBuffer } from 'file-type'
 import { db } from './db.js'
+import { sendWebPush } from '../shared/webPush.js'
 
 const app = express()
 const port = Number(process.env.PORT) || 3001
@@ -273,6 +274,95 @@ function authenticateStaff(req, res, next) {
   }
   req.staff = staff
   return next()
+}
+
+function notificationIdentity(req) {
+  if (req.session.staffId) {
+    const staff = db.prepare(`SELECT id,restaurant_id,email FROM restaurant_staff
+      WHERE id=? AND is_active=1`).get(req.session.staffId)
+    if (staff && req.session.staffGoogleEmail
+      && staff.email.toLowerCase() === req.session.staffGoogleEmail.toLowerCase()) {
+      return { type: 'staff', id: staff.id, restaurantId: staff.restaurant_id }
+    }
+  }
+  if (req.session.userId) {
+    const user = db.prepare('SELECT id,role,restaurant_id FROM users WHERE id=?').get(req.session.userId)
+    if (user) return { type: 'user', id: user.id, restaurantId: user.restaurant_id }
+  }
+  if (req.session.globalCustomerId) {
+    const customer = db.prepare('SELECT id FROM global_customers WHERE id=?').get(req.session.globalCustomerId)
+    if (customer) return { type: 'customer', id: customer.id, restaurantId: null }
+  }
+  return null
+}
+
+function pushConfig() {
+  return {
+    publicKey: process.env.VAPID_PUBLIC_KEY || '',
+    privateKey: process.env.VAPID_PRIVATE_KEY || '',
+    subject: process.env.VAPID_SUBJECT || 'mailto:notifications@foodwell.website',
+  }
+}
+
+async function dispatchPushNotification(recipient, notification) {
+  const config = pushConfig()
+  if (!config.publicKey || !config.privateKey) return
+  const subscriptions = db.prepare(`SELECT endpoint,subscription_json FROM push_subscriptions
+    WHERE recipient_type=? AND recipient_id=?`).all(recipient.type, recipient.id)
+  await Promise.all(subscriptions.map(async (row) => {
+    try {
+      const response = await sendWebPush(JSON.parse(row.subscription_json), {
+        title: notification.title,
+        body: notification.body,
+        data: { url: notification.href, notificationId: notification.id },
+        tag: notification.id,
+      }, config)
+      if (response.status === 404 || response.status === 410) {
+        db.prepare('DELETE FROM push_subscriptions WHERE endpoint=?').run(row.endpoint)
+      } else if (!response.ok) {
+        console.error(`Web push delivery failed (${response.status}) for notification ${notification.id}.`)
+      }
+    } catch (error) {
+      console.error(`Web push delivery failed for notification ${notification.id}:`, error)
+    }
+  }))
+}
+
+function createNotification(recipient, notification) {
+  if (!recipient?.id) return
+  const entry = {
+    id: crypto.randomUUID(),
+    recipient_type: recipient.type,
+    recipient_id: recipient.id,
+    restaurant_id: notification.restaurantId || recipient.restaurantId || null,
+    type: notification.type,
+    title: notification.title,
+    body: notification.body || '',
+    href: notification.href || '/',
+    created_at: new Date().toISOString(),
+    read_at: null,
+  }
+  db.prepare(`INSERT INTO app_notifications
+    (id,recipient_type,recipient_id,restaurant_id,type,title,body,href,created_at)
+    VALUES (@id,@recipient_type,@recipient_id,@restaurant_id,@type,@title,@body,@href,@created_at)`).run(entry)
+  dispatchPushNotification(recipient, entry)
+    .catch((error) => console.error(`Unable to dispatch notification ${entry.id}:`, error))
+}
+
+function notifyRestaurant(restaurantId, branchId, notification, excludedRecipient = null) {
+  const owner = db.prepare('SELECT owner_user_id FROM restaurants WHERE id=?').get(restaurantId)
+  if (owner && !(excludedRecipient?.type === 'user' && excludedRecipient.id === owner.owner_user_id)) {
+    createNotification({ type: 'user', id: owner.owner_user_id, restaurantId }, notification)
+  }
+  const staff = db.prepare(`SELECT id FROM restaurant_staff
+    WHERE restaurant_id=? AND is_active=1 AND (? IS NULL OR branch_id=?)`).all(restaurantId, branchId || null, branchId || null)
+  staff.filter((member) => !(excludedRecipient?.type === 'staff' && excludedRecipient.id === member.id))
+    .forEach((member) => createNotification({ type: 'staff', id: member.id, restaurantId }, notification))
+}
+
+function notifyPlatformAdmins(notification) {
+  db.prepare("SELECT id FROM users WHERE role='platform_admin'")
+    .all().forEach((admin) => createNotification({ type: 'user', id: admin.id }, notification))
 }
 
 async function establishSession(req, user) {
@@ -1401,6 +1491,75 @@ app.get('/api/auth/csrf', (req, res) => {
   res.json({ csrfToken: req.session.csrfToken })
 })
 
+app.get('/api/notifications/config', (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ publicKey: process.env.VAPID_PUBLIC_KEY || '' })
+})
+
+app.get('/api/notifications', (req, res) => {
+  const recipient = notificationIdentity(req)
+  if (!recipient) return res.json({ notifications: [], unreadCount: 0, available: false })
+  const notifications = db.prepare(`SELECT id,type,title,body,href,created_at,read_at
+    FROM app_notifications WHERE recipient_type=? AND recipient_id=?
+    ORDER BY created_at DESC LIMIT 50`).all(recipient.type, recipient.id)
+  const unreadCount = db.prepare(`SELECT COUNT(*) AS count FROM app_notifications
+    WHERE recipient_type=? AND recipient_id=? AND read_at IS NULL`).get(recipient.type, recipient.id).count
+  res.set('Cache-Control', 'no-store').json({ notifications, unreadCount, available: true })
+})
+
+app.post('/api/notifications/subscribe', (req, res) => {
+  const recipient = notificationIdentity(req)
+  if (!recipient) throw httpError(401, 'Sign in before enabling notifications.')
+  const subscription = req.body.subscription
+  if (!subscription || typeof subscription.endpoint !== 'string'
+    || subscription.endpoint.length > 2048 || !subscription.keys
+    || typeof subscription.keys.p256dh !== 'string' || typeof subscription.keys.auth !== 'string') {
+    throw httpError(400, 'The browser notification subscription is invalid.')
+  }
+  let endpoint
+  try { endpoint = new URL(subscription.endpoint) } catch { throw httpError(400, 'The browser notification endpoint is invalid.') }
+  if (endpoint.protocol !== 'https:' || subscription.keys.p256dh.length > 256 || subscription.keys.auth.length > 128) {
+    throw httpError(400, 'The browser notification subscription is invalid.')
+  }
+  const timestamp = new Date().toISOString()
+  db.prepare(`INSERT INTO push_subscriptions
+    (endpoint,recipient_type,recipient_id,subscription_json,created_at,updated_at)
+    VALUES (?,?,?,?,?,?)
+    ON CONFLICT(endpoint) DO UPDATE SET recipient_type=excluded.recipient_type,
+      recipient_id=excluded.recipient_id,subscription_json=excluded.subscription_json,
+      updated_at=excluded.updated_at`).run(
+    endpoint.href, recipient.type, recipient.id, JSON.stringify(subscription), timestamp, timestamp,
+  )
+  res.status(201).json({ ok: true })
+})
+
+app.delete('/api/notifications/subscribe', (req, res) => {
+  const recipient = notificationIdentity(req)
+  if (!recipient) throw httpError(401, 'Sign in before managing notifications.')
+  const endpoint = req.body.endpoint
+  if (typeof endpoint !== 'string' || endpoint.length > 2048) throw httpError(400, 'The browser notification endpoint is invalid.')
+  db.prepare(`DELETE FROM push_subscriptions
+    WHERE endpoint=? AND recipient_type=? AND recipient_id=?`).run(endpoint, recipient.type, recipient.id)
+  res.status(204).end()
+})
+
+app.post('/api/notifications/read-all', (req, res) => {
+  const recipient = notificationIdentity(req)
+  if (!recipient) throw httpError(401, 'Sign in to update notifications.')
+  db.prepare(`UPDATE app_notifications SET read_at=?
+    WHERE recipient_type=? AND recipient_id=? AND read_at IS NULL`)
+    .run(new Date().toISOString(), recipient.type, recipient.id)
+  res.json({ ok: true })
+})
+
+app.post('/api/notifications/:id/read', (req, res) => {
+  const recipient = notificationIdentity(req)
+  if (!recipient) throw httpError(401, 'Sign in to update notifications.')
+  db.prepare(`UPDATE app_notifications SET read_at=?
+    WHERE id=? AND recipient_type=? AND recipient_id=? AND read_at IS NULL`)
+    .run(new Date().toISOString(), req.params.id, recipient.type, recipient.id)
+  res.json({ ok: true })
+})
+
 app.get('/api/auth/admin-status', (_req, res) => {
   const adminExists = Boolean(db.prepare("SELECT id FROM users WHERE role = 'platform_admin' LIMIT 1").get())
   res.json({ adminExists })
@@ -1602,6 +1761,12 @@ app.post('/api/staff/orders', authenticateStaff, (req, res) => {
   const restaurant = getRestaurant(req.staff.restaurant_id)
   if (!isSubscriptionActive(restaurant)) throw httpError(403, 'An active subscription is required to create orders.')
   const order = createOrder(restaurant, { ...req.body, branchId: req.staff.branch_id }, 'pos', null, orderOptions)
+  notifyRestaurant(req.staff.restaurant_id, req.staff.branch_id, {
+    type: 'new_order',
+    title: `New table order #${order.order_number}`,
+    body: `${order.customer_name || 'A customer'} placed a dine-in order for ৳${order.total}.`,
+    href: '/staff',
+  }, { type: 'staff', id: req.staff.id })
   res.status(201).json({ order })
 })
 
@@ -1647,6 +1812,19 @@ app.patch('/api/staff/orders/:id', authenticateStaff, (req, res) => {
       throw httpError(409, 'One or more seats have been booked by another order. The order status was not changed.')
     }
     throw error
+  }
+  if (nextStatus !== order.status || paymentStatus !== order.payment_status) {
+    const customer = order.customer_id
+      ? db.prepare('SELECT global_customer_id FROM customers WHERE id=? AND restaurant_id=?').get(order.customer_id, req.staff.restaurant_id)
+      : null
+    if (customer?.global_customer_id) {
+      createNotification({ type: 'customer', id: customer.global_customer_id, restaurantId: req.staff.restaurant_id }, {
+        type: 'order_status',
+        title: `Order #${order.order_number} updated`,
+        body: `Your order status is now ${nextStatus.replaceAll('_', ' ')}${paymentStatus !== order.payment_status ? ` · Payment ${paymentStatus}` : ''}.`,
+        href: '/customer/profile',
+      })
+    }
   }
   res.json({ order: db.prepare('SELECT * FROM orders WHERE id=?').get(order.id) })
 })
@@ -2036,6 +2214,12 @@ app.post('/api/owner/subscription/request', authenticate, requireOwner, (req, re
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') throw httpError(409, 'This transaction ID has already been submitted for this payment method.')
     throw error
   }
+  notifyPlatformAdmins({
+    type: 'subscription_payment',
+    title: 'Subscription payment needs review',
+    body: `${restaurant.name} submitted a ${provider.name} payment for ৳${amount}.`,
+    href: '/admin?section=payments',
+  })
   res.status(201).json({
     restaurant: getRestaurant(req.restaurantId),
     payment: db.prepare('SELECT * FROM subscription_payments WHERE id=?').get(id),
@@ -2205,6 +2389,12 @@ app.post('/api/owner/orders', authenticate, requireOwner, (req, res) => {
     throw httpError(403, 'An active subscription is required to create POS orders.')
   }
   const order = createOrder(restaurant, req.body, 'pos')
+  notifyRestaurant(req.restaurantId, order.branch_id, {
+    type: 'new_order',
+    title: `POS order #${order.order_number} recorded`,
+    body: `A new ${order.fulfillment_type.replaceAll('_', ' ')} order was recorded for ৳${order.total}.`,
+    href: '/owner?section=orders',
+  }, { type: 'user', id: req.user.id })
   res.status(201).json({ order })
 })
 
@@ -2262,6 +2452,19 @@ app.patch('/api/owner/orders/:id', authenticate, requireOwner, (req, res) => {
       throw httpError(409, 'One or more seats have been booked by another order. The order status was not changed.')
     }
     throw error
+  }
+  if (status !== order.status || paymentStatus !== order.payment_status) {
+    const customer = order.customer_id
+      ? db.prepare('SELECT global_customer_id FROM customers WHERE id=? AND restaurant_id=?').get(order.customer_id, req.restaurantId)
+      : null
+    if (customer?.global_customer_id) {
+      createNotification({ type: 'customer', id: customer.global_customer_id, restaurantId: req.restaurantId }, {
+        type: 'order_status',
+        title: `Order #${order.order_number} updated`,
+        body: `Your order status is now ${status.replaceAll('_', ' ')}${paymentStatus !== order.payment_status ? ` · Payment ${paymentStatus}` : ''}.`,
+        href: '/customer/profile',
+      })
+    }
   }
   res.json({ order: db.prepare('SELECT * FROM orders WHERE id = ? AND restaurant_id = ?').get(req.params.id, req.restaurantId) })
 })
@@ -2576,6 +2779,12 @@ app.post('/api/store/:slug/customer/orders/:orderId/review', (req, res) => {
     }
   })
   saveReview()
+  notifyRestaurant(restaurant.id, null, {
+    type: 'customer_review',
+    title: 'New customer review',
+    body: `${globalCustomer.full_name} left feedback for a recent order.`,
+    href: '/owner?section=reviews',
+  })
   res.status(201).json({ ok: true })
 })
 
@@ -2617,6 +2826,18 @@ app.post('/api/store/:slug/orders', async (req, res) => {
     WHERE restaurant_id = ? AND order_day = ? AND daily_serial < ?
       AND status NOT IN ('completed', 'cancelled')
   `).get(restaurant.id, order.order_day, order.daily_serial).count
+  notifyRestaurant(restaurant.id, order.branch_id, {
+    type: 'new_order',
+    title: `New online order #${order.order_number}`,
+    body: `${customer.full_name} placed a ${order.fulfillment_type.replaceAll('_', ' ')} order for ৳${order.total}.`,
+    href: '/owner?section=orders',
+  })
+  createNotification({ type: 'customer', id: globalCustomer.id, restaurantId: restaurant.id }, {
+    type: 'order_received',
+    title: `Order #${order.order_number} received`,
+    body: `${restaurant.name} received your order for ৳${order.total}.`,
+    href: '/customer/profile',
+  })
   res.status(201).json({
     customer: { id: customer.id, name: customer.full_name, phone: customer.phone },
     order: {
@@ -2973,6 +3194,17 @@ app.patch('/api/admin/subscription-payments/:id', authenticate, requirePlatformA
     }
   })
   review.immediate()
+  const owner = db.prepare(`SELECT owner_user_id FROM restaurants WHERE id=?`).get(payment.restaurant_id)
+  if (owner) {
+    createNotification({ type: 'user', id: owner.owner_user_id, restaurantId: payment.restaurant_id }, {
+      type: 'subscription_payment',
+      title: action === 'accept' ? 'Subscription payment approved' : 'Subscription payment cancelled',
+      body: action === 'accept'
+        ? 'Your subscription payment was verified. Your store plan is active.'
+        : reviewNote || 'Your subscription payment was cancelled. Contact support if you need help.',
+      href: '/owner?section=subscription',
+    })
+  }
   res.json({ payment: db.prepare('SELECT * FROM subscription_payments WHERE id=?').get(payment.id) })
 })
 
@@ -3158,6 +3390,13 @@ app.patch('/api/admin/restaurants/:id/subscription', authenticate, requirePlatfo
     `).run(eventId, restaurant.id, req.user.id, action, restaurant.plan_id, note, createdAt)
   })
   transaction()
+  const owner = db.prepare('SELECT owner_user_id FROM restaurants WHERE id=?').get(restaurant.id)
+  if (owner) createNotification({ type: 'user', id: owner.owner_user_id, restaurantId: restaurant.id }, {
+    type: 'subscription_update',
+    title: `Subscription ${nextStatus}`,
+    body: note || `The platform administrator updated your subscription to ${nextStatus}.`,
+    href: '/owner?section=subscription',
+  })
   res.json({ restaurant: getRestaurant(restaurant.id) })
 })
 

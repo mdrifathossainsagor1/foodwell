@@ -3,6 +3,7 @@ import { BrowserRouter, HashRouter, Navigate, Route, Routes, useLocation, useNav
 import { apiRequest } from './api'
 import LanguageControl from './components/LanguageControl'
 import BrandLogo from './components/BrandLogo'
+import NotificationCenter from './components/NotificationCenter'
 import { getSavedLanguage, observeDocumentTranslations, saveLanguage, translateDocument } from './i18n'
 import { applyPageMetadata, getPageMetadata } from './seo'
 import './App.css'
@@ -103,6 +104,7 @@ function App() {
       <HashRouter>
         <RouteMetadata language={language} />
         <RouteScrollRestoration />
+        <NotificationCenter request={request} identity={user?.id} />
         <Suspense fallback={<LoadingSplash />}>
           <Routes>
             <Route path="/admin" element={<AdminEntry user={user} adminExists={adminExists} setAdminExists={setAdminExists} request={request} setUser={setUser} setCsrfToken={setCsrfToken} logout={logout} cloudflareRuntime={cloudflareRuntime} language={language} onChangeLanguage={changeLanguage} />} />
@@ -119,6 +121,7 @@ function App() {
     <BrowserRouter>
       <RouteMetadata language={language} />
       <RouteScrollRestoration />
+    <NotificationCenter request={request} identity={user?.id} />
       <Suspense fallback={<LoadingSplash />}>
         <Routes>
           <Route path="/store/:slug" element={<Storefront request={request} language={language} onChangeLanguage={changeLanguage} />} />

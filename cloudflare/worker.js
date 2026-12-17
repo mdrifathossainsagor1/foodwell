@@ -1,3 +1,5 @@
+import { sendWebPush } from '../shared/webPush.js'
+
 const COOKIE_NAME = 'restaurant.sid'
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 const CUSTOMER_SESSION_TTL_SECONDS = 365 * 24 * 60 * 60
@@ -612,6 +614,98 @@ async function authorize(request, env, session, role) {
   if (role === 'owner' && (user.role !== 'owner' || !user.restaurant_id)) fail(403, 'Restaurant owner access is required.')
   if (role === 'platform_admin' && user.role !== 'platform_admin') fail(403, 'Platform administrator access is required.')
   return user
+}
+
+async function notificationIdentity(env, session) {
+  if (session.staffId) {
+    try {
+      const staff = await authorizeStaff(env, session)
+      return { type: 'staff', id: staff.id, restaurantId: staff.restaurant_id }
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 401) return null
+      throw error
+    }
+  }
+  if (session.userId) {
+    const user = await dbFirst(env, 'SELECT id,role,restaurant_id,session_version FROM users WHERE id=?', session.userId)
+    if (user && session.sessionVersion === user.session_version) {
+      return { type: 'user', id: user.id, restaurantId: user.restaurant_id }
+    }
+  }
+  if (session.globalCustomerId) {
+    const customer = await findGlobalCustomer(env, session)
+    if (customer) return { type: 'customer', id: customer.id, restaurantId: null }
+  }
+  return null
+}
+
+function workerPushConfig(env) {
+  return {
+    publicKey: env.VAPID_PUBLIC_KEY || '',
+    privateKey: env.VAPID_PRIVATE_KEY || '',
+    subject: env.VAPID_SUBJECT || 'mailto:notifications@foodwell.website',
+  }
+}
+
+async function dispatchWorkerPush(env, recipient, notification) {
+  const config = workerPushConfig(env)
+  if (!config.publicKey || !config.privateKey) return
+  const subscriptions = await dbAll(env, `SELECT endpoint,subscription_json FROM push_subscriptions
+    WHERE recipient_type=? AND recipient_id=?`, recipient.type, recipient.id)
+  await Promise.all(subscriptions.map(async (row) => {
+    try {
+      const response = await sendWebPush(JSON.parse(row.subscription_json), {
+        title: notification.title,
+        body: notification.body,
+        data: { url: notification.href, notificationId: notification.id },
+        tag: notification.id,
+      }, config)
+      if (response.status === 404 || response.status === 410) {
+        await dbRun(env, 'DELETE FROM push_subscriptions WHERE endpoint=?', row.endpoint)
+      } else if (!response.ok) {
+        console.error(`Web push delivery failed (${response.status}) for notification ${notification.id}.`)
+      }
+    } catch (error) {
+      console.error(`Web push delivery failed for notification ${notification.id}:`, error)
+    }
+  }))
+}
+
+async function createWorkerNotification(env, recipient, notification, ctx) {
+  if (!recipient?.id) return
+  const entry = {
+    id: crypto.randomUUID(),
+    type: notification.type,
+    title: notification.title,
+    body: notification.body || '',
+    href: notification.href || '/',
+    restaurantId: notification.restaurantId || recipient.restaurantId || null,
+    createdAt: new Date().toISOString(),
+  }
+  await dbRun(env, `INSERT INTO app_notifications
+    (id,recipient_type,recipient_id,restaurant_id,type,title,body,href,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`,
+  entry.id, recipient.type, recipient.id, entry.restaurantId, entry.type,
+  entry.title, entry.body, entry.href, entry.createdAt)
+  const delivery = dispatchWorkerPush(env, recipient, entry)
+  if (ctx.executionCtx?.waitUntil) ctx.executionCtx.waitUntil(delivery)
+  else delivery.catch((error) => console.error(`Unable to dispatch notification ${entry.id}:`, error))
+}
+
+async function notifyWorkerRestaurant(env, restaurantId, branchId, notification, ctx, excludedRecipient = null) {
+  const owner = await dbFirst(env, 'SELECT owner_user_id FROM restaurants WHERE id=?', restaurantId)
+  if (owner && !(excludedRecipient?.type === 'user' && excludedRecipient.id === owner.owner_user_id)) {
+    await createWorkerNotification(env, { type: 'user', id: owner.owner_user_id, restaurantId }, notification, ctx)
+  }
+  const staff = await dbAll(env, `SELECT id FROM restaurant_staff
+    WHERE restaurant_id=? AND is_active=1 AND (? IS NULL OR branch_id=?)`, restaurantId, branchId || null, branchId || null)
+  await Promise.all(staff.filter((member) => !(excludedRecipient?.type === 'staff' && excludedRecipient.id === member.id)).map((member) =>
+    createWorkerNotification(env, { type: 'staff', id: member.id, restaurantId }, notification, ctx)))
+}
+
+async function notifyWorkerAdmins(env, notification, ctx) {
+  const admins = await dbAll(env, "SELECT id FROM users WHERE role='platform_admin'")
+  await Promise.all(admins.map((admin) => createWorkerNotification(env, { type: 'user', id: admin.id }, notification, ctx)))
 }
 
 function assertCsrf(request, session) {
@@ -1349,6 +1443,69 @@ async function handleApi(request, env, ctx) {
     assertCsrf(request, ctx.session)
   }
 
+  if (path === '/api/notifications/config' && method === 'GET') {
+    return json({ publicKey: env.VAPID_PUBLIC_KEY || '' }, 200, { 'cache-control': 'no-store' })
+  }
+  if (path === '/api/notifications' && method === 'GET') {
+    const recipient = await notificationIdentity(env, ctx.session)
+    if (!recipient) return json({ notifications: [], unreadCount: 0, available: false })
+    const [notifications, unread] = await Promise.all([
+      dbAll(env, `SELECT id,type,title,body,href,created_at,read_at FROM app_notifications
+        WHERE recipient_type=? AND recipient_id=? ORDER BY created_at DESC LIMIT 50`, recipient.type, recipient.id),
+      dbFirst(env, `SELECT COUNT(*) AS count FROM app_notifications
+        WHERE recipient_type=? AND recipient_id=? AND read_at IS NULL`, recipient.type, recipient.id),
+    ])
+    return json({ notifications, unreadCount: unread.count, available: true }, 200, { 'cache-control': 'no-store' })
+  }
+  if (path === '/api/notifications/subscribe' && method === 'POST') {
+    const recipient = await notificationIdentity(env, ctx.session)
+    if (!recipient) fail(401, 'Sign in before enabling notifications.')
+    const subscription = input.subscription
+    if (!subscription || typeof subscription.endpoint !== 'string' || subscription.endpoint.length > 2048
+      || !subscription.keys || typeof subscription.keys.p256dh !== 'string'
+      || typeof subscription.keys.auth !== 'string') {
+      fail(400, 'The browser notification subscription is invalid.')
+    }
+    let endpoint
+    try { endpoint = new URL(subscription.endpoint) } catch { fail(400, 'The browser notification endpoint is invalid.') }
+    if (endpoint.protocol !== 'https:' || subscription.keys.p256dh.length > 256 || subscription.keys.auth.length > 128) {
+      fail(400, 'The browser notification subscription is invalid.')
+    }
+    const timestamp = new Date().toISOString()
+    await dbRun(env, `INSERT INTO push_subscriptions
+      (endpoint,recipient_type,recipient_id,subscription_json,created_at,updated_at)
+      VALUES (?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET
+      recipient_type=excluded.recipient_type,recipient_id=excluded.recipient_id,
+      subscription_json=excluded.subscription_json,updated_at=excluded.updated_at`,
+    endpoint.href, recipient.type, recipient.id, JSON.stringify(subscription), timestamp, timestamp)
+    return json({ ok: true }, 201)
+  }
+  if (path === '/api/notifications/subscribe' && method === 'DELETE') {
+    const recipient = await notificationIdentity(env, ctx.session)
+    if (!recipient) fail(401, 'Sign in before managing notifications.')
+    if (typeof input.endpoint !== 'string' || input.endpoint.length > 2048) fail(400, 'The browser notification endpoint is invalid.')
+    await dbRun(env, `DELETE FROM push_subscriptions
+      WHERE endpoint=? AND recipient_type=? AND recipient_id=?`, input.endpoint, recipient.type, recipient.id)
+    return new Response(null, { status: 204 })
+  }
+  if (path === '/api/notifications/read-all' && method === 'POST') {
+    const recipient = await notificationIdentity(env, ctx.session)
+    if (!recipient) fail(401, 'Sign in to update notifications.')
+    await dbRun(env, `UPDATE app_notifications SET read_at=?
+      WHERE recipient_type=? AND recipient_id=? AND read_at IS NULL`,
+    new Date().toISOString(), recipient.type, recipient.id)
+    return json({ ok: true })
+  }
+  const notificationReadRoute = route('/api/notifications/:id/read')
+  if (notificationReadRoute && method === 'POST') {
+    const recipient = await notificationIdentity(env, ctx.session)
+    if (!recipient) fail(401, 'Sign in to update notifications.')
+    await dbRun(env, `UPDATE app_notifications SET read_at=?
+      WHERE id=? AND recipient_type=? AND recipient_id=? AND read_at IS NULL`,
+    new Date().toISOString(), notificationReadRoute.id, recipient.type, recipient.id)
+    return json({ ok: true })
+  }
+
   if (path === '/api/customer/me' && method === 'GET') {
     const customer = await findGlobalCustomer(env, ctx.session)
     return json({ customer: customer ? { id: customer.id, name: customer.full_name, email: customer.email, phone: customer.phone } : null })
@@ -1666,6 +1823,12 @@ async function handleApi(request, env, ctx) {
     const restaurant = await getRestaurant(env, staff.restaurant_id)
     if (!restaurant.is_active || restaurant.subscription_status !== 'active') fail(403, 'An active subscription is required to create orders.')
     const order = await createOrder(env, restaurant, { ...input, branchId: staff.branch_id }, 'pos', null, orderOptions)
+    await notifyWorkerRestaurant(env, staff.restaurant_id, staff.branch_id, {
+      type: 'new_order',
+      title: `New table order #${order.order_number}`,
+      body: `${order.customer_name || 'A customer'} placed a dine-in order for ৳${order.total}.`,
+      href: '/staff',
+    }, ctx, { type: 'staff', id: staff.id })
     return json({ order }, 201)
   }
   const staffOrderRoute = route('/api/staff/orders/:id')
@@ -1712,6 +1875,19 @@ async function handleApi(request, env, ctx) {
         fail(409, 'One or more seats have been booked by another order. The order status was not changed.')
       }
       throw error
+    }
+    if (nextStatus !== order.status || paymentStatus !== order.payment_status) {
+      const customer = order.customer_id
+        ? await dbFirst(env, 'SELECT global_customer_id FROM customers WHERE id=? AND restaurant_id=?', order.customer_id, staff.restaurant_id)
+        : null
+      if (customer?.global_customer_id) {
+        await createWorkerNotification(env, { type: 'customer', id: customer.global_customer_id, restaurantId: staff.restaurant_id }, {
+          type: 'order_status',
+          title: `Order #${order.order_number} updated`,
+          body: `Your order status is now ${nextStatus.replaceAll('_', ' ')}${paymentStatus !== order.payment_status ? ` · Payment ${paymentStatus}` : ''}.`,
+          href: '/customer/profile',
+        }, ctx)
+      }
     }
     return json({ order: await dbFirst(env, 'SELECT * FROM orders WHERE id=?', order.id) })
   }
@@ -2061,6 +2237,12 @@ async function handleApi(request, env, ctx) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'This transaction ID has already been submitted for this payment method.')
       throw error
     }
+    await notifyWorkerAdmins(env, {
+      type: 'subscription_payment',
+      title: 'Subscription payment needs review',
+      body: `${restaurant.name} submitted a ${provider.name} payment for ৳${amount}.`,
+      href: '/admin?section=payments',
+    }, ctx)
     return json({ restaurant: await getRestaurant(env, user.restaurant_id), payment: await dbFirst(env, 'SELECT * FROM subscription_payments WHERE id=?', id) }, 201)
   }
   const ownerPaymentMethodRoute = route('/api/owner/payment-methods/:providerId')
@@ -2280,7 +2462,14 @@ async function handleApi(request, env, ctx) {
     const user = await ensureOwner()
     const restaurant = await getRestaurant(env, user.restaurant_id)
     if (!isSubscriptionActive(restaurant)) fail(403, 'An active subscription is required to create POS orders.')
-    return json({ order: await createOrder(env, restaurant, input, 'pos') }, 201)
+    const order = await createOrder(env, restaurant, input, 'pos')
+    await notifyWorkerRestaurant(env, user.restaurant_id, order.branch_id, {
+      type: 'new_order',
+      title: `POS order #${order.order_number} recorded`,
+      body: `A new ${order.fulfillment_type.replaceAll('_', ' ')} order was recorded for ৳${order.total}.`,
+      href: '/owner?section=orders',
+    }, ctx, { type: 'user', id: user.id })
+    return json({ order }, 201)
   }
   const ownerOrderRoute = route('/api/owner/orders/:id')
   if (ownerOrderRoute && method === 'PATCH') {
@@ -2329,6 +2518,19 @@ async function handleApi(request, env, ctx) {
         fail(409, 'One or more seats have been booked by another order. The order status was not changed.')
       }
       throw error
+    }
+    if (status !== order.status || paymentStatus !== order.payment_status) {
+      const customer = order.customer_id
+        ? await dbFirst(env, 'SELECT global_customer_id FROM customers WHERE id=? AND restaurant_id=?', order.customer_id, user.restaurant_id)
+        : null
+      if (customer?.global_customer_id) {
+        await createWorkerNotification(env, { type: 'customer', id: customer.global_customer_id, restaurantId: user.restaurant_id }, {
+          type: 'order_status',
+          title: `Order #${order.order_number} updated`,
+          body: `Your order status is now ${status.replaceAll('_', ' ')}${paymentStatus !== order.payment_status ? ` · Payment ${paymentStatus}` : ''}.`,
+          href: '/customer/profile',
+        }, ctx)
+      }
     }
     return json({ order: await dbFirst(env, 'SELECT * FROM orders WHERE id=? AND restaurant_id=?', ownerOrderRoute.id, user.restaurant_id) })
   }
@@ -2468,6 +2670,12 @@ async function handleApi(request, env, ctx) {
           ratingsByProduct.get(product.menu_item_id), createdAt)),
     ]
     await env.DB.batch(statements)
+    await notifyWorkerRestaurant(env, restaurant.id, null, {
+      type: 'customer_review',
+      title: 'New customer review',
+      body: `${customer.full_name} left feedback for a recent order.`,
+      href: '/owner?section=reviews',
+    }, ctx)
     return json({ ok: true }, 201)
   }
   const storeOrderRoute = route('/api/store/:slug/orders')
@@ -2495,6 +2703,18 @@ async function handleApi(request, env, ctx) {
     const order = await createOrder(env, restaurant, { ...input, customerName: customer.full_name, customerPhone: customer.phone }, 'store', customer.id)
     const ahead = await dbFirst(env, `SELECT COUNT(*) AS count FROM orders WHERE restaurant_id=? AND order_day=?
       AND daily_serial<? AND status NOT IN ('completed','cancelled')`, restaurant.id, order.order_day, order.daily_serial)
+    await notifyWorkerRestaurant(env, restaurant.id, order.branch_id, {
+      type: 'new_order',
+      title: `New online order #${order.order_number}`,
+      body: `${customer.full_name} placed a ${order.fulfillment_type.replaceAll('_', ' ')} order for ৳${order.total}.`,
+      href: '/owner?section=orders',
+    }, ctx)
+    await createWorkerNotification(env, { type: 'customer', id: globalCustomer.id, restaurantId: restaurant.id }, {
+      type: 'order_received',
+      title: `Order #${order.order_number} received`,
+      body: `${restaurant.name} received your order for ৳${order.total}.`,
+      href: '/customer/profile',
+    }, ctx)
     return json({
       customer: { id: customer.id, name: customer.full_name, phone: customer.phone },
       order: {
@@ -2588,6 +2808,13 @@ async function handleApi(request, env, ctx) {
           .bind(reviewedAt, reviewNote || 'Subscription payment cancelled', payment.restaurant_id, payment.id, reviewedAt),
       ])
       if (!results[0].meta.changes) fail(409, 'This subscription payment has already been reviewed.')
+      const owner = await dbFirst(env, 'SELECT owner_user_id FROM restaurants WHERE id=?', payment.restaurant_id)
+      if (owner) await createWorkerNotification(env, { type: 'user', id: owner.owner_user_id, restaurantId: payment.restaurant_id }, {
+        type: 'subscription_payment',
+        title: 'Subscription payment cancelled',
+        body: reviewNote || 'Your subscription payment was cancelled. Contact support if you need help.',
+        href: '/owner?section=subscription',
+      }, ctx)
       return json({ payment: await dbFirst(env, 'SELECT * FROM subscription_payments WHERE id=?', payment.id) })
     }
     if (action !== 'accept') fail(400, 'Choose accept or cancel.')
@@ -2628,6 +2855,13 @@ async function handleApi(request, env, ctx) {
     }
     const results = await env.DB.batch(statements)
     if (!results[0].meta.changes) fail(409, 'This subscription payment has already been reviewed.')
+    const owner = await dbFirst(env, 'SELECT owner_user_id FROM restaurants WHERE id=?', payment.restaurant_id)
+    if (owner) await createWorkerNotification(env, { type: 'user', id: owner.owner_user_id, restaurantId: payment.restaurant_id }, {
+      type: 'subscription_payment',
+      title: 'Subscription payment approved',
+      body: 'Your subscription payment was verified. Your store plan is active.',
+      href: '/owner?section=subscription',
+    }, ctx)
     return json({ payment: await dbFirst(env, 'SELECT * FROM subscription_payments WHERE id=?', payment.id) })
   }
 
@@ -2968,6 +3202,13 @@ async function handleApi(request, env, ctx) {
         .bind(note || `Cancelled after subscription ${action}`, createdAt, admin.id, restaurant.id))
     }
     await env.DB.batch(statements)
+    const owner = await dbFirst(env, 'SELECT owner_user_id FROM restaurants WHERE id=?', restaurant.id)
+    if (owner) await createWorkerNotification(env, { type: 'user', id: owner.owner_user_id, restaurantId: restaurant.id }, {
+      type: 'subscription_update',
+      title: `Subscription ${nextStatus}`,
+      body: note || `The platform administrator updated your subscription to ${nextStatus}.`,
+      href: '/owner?section=subscription',
+    }, ctx)
     return json({ restaurant: await getRestaurant(env, restaurant.id) })
   }
   const adminOrdersRoute = route('/api/admin/restaurants/:id/orders')
@@ -3002,7 +3243,7 @@ async function serveUpload(path, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, executionCtx) {
     if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 32) {
       return json({ error: 'The Worker SESSION_SECRET must be configured with at least 32 characters.' }, 500)
     }
@@ -3028,7 +3269,7 @@ export default {
       }
     }
     if (url.pathname.startsWith('/api/')) {
-      const ctx = { session: await readSession(request, env.SESSION_SECRET), sessionChanged: false }
+      const ctx = { session: await readSession(request, env.SESSION_SECRET), sessionChanged: false, executionCtx }
       let response
       try {
         response = await handleApi(request, env, ctx)

@@ -388,6 +388,28 @@ db.exec(`
     data TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS app_notifications (
+    id TEXT PRIMARY KEY,
+    recipient_type TEXT NOT NULL CHECK (recipient_type IN ('user', 'staff', 'customer')),
+    recipient_id TEXT NOT NULL,
+    restaurant_id TEXT,
+    type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    href TEXT NOT NULL DEFAULT '/',
+    created_at TEXT NOT NULL,
+    read_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    recipient_type TEXT NOT NULL CHECK (recipient_type IN ('user', 'staff', 'customer')),
+    recipient_id TEXT NOT NULL,
+    subscription_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_restaurants_owner ON restaurants(owner_user_id);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_single_platform_admin ON users(role)
     WHERE role = 'platform_admin';
@@ -397,6 +419,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_customers_restaurant_phone ON customers(restaurant_id, phone);
   CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
   CREATE INDEX IF NOT EXISTS idx_store_live_visitors_seen ON store_live_visitors(last_seen_at);
+  CREATE INDEX IF NOT EXISTS idx_app_notifications_recipient ON app_notifications(recipient_type, recipient_id, created_at);
+  CREATE INDEX IF NOT EXISTS idx_push_subscriptions_recipient ON push_subscriptions(recipient_type, recipient_id);
 `)
 
 db.prepare(`UPDATE subscription_payments
