@@ -2,7 +2,7 @@ import { memo, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowDown, ArrowRight, BarChart3, Building2, Check, ChevronRight,
-  ClipboardList, LogIn, Play, QrCode, ShieldCheck, ShoppingBag, UserPlus, Users,
+  ClipboardList, LogIn, Play, QrCode, ShieldCheck, ShoppingBag, UserRoundPlus, Users,
 } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import LanguageControl from '../components/LanguageControl'
@@ -54,8 +54,8 @@ const css = `
 .fw-nav-links { display: flex; gap: 32px; font-size: .9rem; }
 .fw .fw-nav-links a, .fw .fw-login { color: rgba(255, 255, 255, .72); }
 .fw .fw-nav-links a:hover, .fw .fw-login:hover { color: #fff; }
-.fw .fw-login svg { display: none; }
-.fw-nav-action-icon { display: none; }
+.fw .fw-login { display: inline-flex; align-items: center; gap: 7px; }
+.fw-nav-action-icon { display: block; flex: none; }
 .fw-nav-actions { display: flex; align-items: center; gap: 20px; font-size: .9rem; }
 /* Hero */
 .fw-hero { background: radial-gradient(ellipse at 82% 25%, rgba(54, 128, 94, .38), transparent 52%), radial-gradient(ellipse at 5% 100%, rgba(228, 189, 117, .13), transparent 45%), var(--deep); color: #fff; padding: 88px 0 28px; }
@@ -317,7 +317,7 @@ const Nav = memo(function Nav({ language, onChangeLanguage }) {
         <div className="fw-nav-actions">
           <LanguageControl language={language} onChange={onChangeLanguage} compact dark />
           <Link className="fw-login" to="/login" aria-label="Sign in" title="Sign in"><LogIn size={17} aria-hidden="true" /><span className="fw-nav-action-label">Sign in</span></Link>
-          <Link className="fw-btn fw-btn-gold fw-btn-sm" to="/signup" aria-label="Create your store" title="Create your store"><UserPlus className="fw-nav-action-icon" size={17} aria-hidden="true" /><span className="fw-nav-action-label">Create your store</span><ArrowRight size={15} /></Link>
+          <Link className="fw-btn fw-btn-gold fw-btn-sm" to="/signup" aria-label="Create your store" title="Create your store"><UserRoundPlus className="fw-nav-action-icon" size={17} aria-hidden="true" /><span className="fw-nav-action-label">Create your store</span><ArrowRight size={15} /></Link>
         </div>
       </div>
     </header>

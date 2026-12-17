@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from 'react'
 import { Link, useLocation as useRouterLocation } from 'react-router-dom'
-import { ArrowRight, LogIn, LogOut, MapPin, Navigation, Search, Star, Store, UserPlus, UserRound } from 'lucide-react'
+import { ArrowRight, LogIn, LogOut, MapPin, Navigation, Search, Star, Store, UserRoundPlus, UserRound } from 'lucide-react'
 import BrandLogo from '../components/BrandLogo'
 import ActiveOrderTrackingSection from '../components/ActiveOrderTrackingSection'
 import { districtsByDivision, divisions, reverseGeocodeBangladesh } from '../locationData'
@@ -454,7 +454,7 @@ export default function DiscoveryLanding({ request, language }) {
               ) : (
                 <>
                   <button className="dp-icon-btn" type="button" aria-label={bn ? 'লগইন' : 'Sign in'} title={bn ? 'লগইন' : 'Sign in'} onClick={() => openAccess('login')}><LogIn size={17} /></button>
-                  <button className="dp-icon-btn gold" type="button" aria-label={bn ? 'সাইন আপ' : 'Sign up'} title={bn ? 'সাইন আপ' : 'Sign up'} onClick={() => openAccess('signup')}><UserPlus size={17} /></button>
+                  <button className="dp-icon-btn gold" type="button" aria-label={bn ? 'সাইন আপ' : 'Sign up'} title={bn ? 'সাইন আপ' : 'Sign up'} onClick={() => openAccess('signup')}><UserRoundPlus size={17} /></button>
                 </>
               )}
             </div>

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bell, BellOff, CheckCheck, LoaderCircle, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Bell, BellOff, CheckCheck, EllipsisVertical, LoaderCircle, X } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import BrandLogo from './BrandLogo'
 
 function decodeApplicationKey(value) {
   const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4)
@@ -17,6 +19,8 @@ function safeHref(value) {
 export default function NotificationCenter({ request, identity }) {
   const navigate = useNavigate()
   const location = useLocation()
+  const centerRef = useRef(null)
+  const [headerHost, setHeaderHost] = useState(null)
   const [available, setAvailable] = useState(false)
   const [notifications, setNotifications] = useState([])
   const [unreadCount, setUnreadCount] = useState(0)
@@ -28,11 +32,55 @@ export default function NotificationCenter({ request, identity }) {
   const [pushEnabled, setPushEnabled] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [panelPosition, setPanelPosition] = useState(null)
   const seenIds = useRef(null)
   const routePath = window.location.hash.startsWith('#/')
     ? window.location.hash.slice(1).split('?')[0]
     : location.pathname
-  const shouldCheck = /^\/(?:owner|staff|admin|store\/|customer\/profile)/.test(routePath)
+  const headerSelector = routePath === '/'
+    ? '.dp-actions'
+    : ['/for-store-owners', '/plans'].includes(routePath)
+      ? '.fw-nav-actions'
+      : /^\/(?:owner|admin)(?:\/|$)/.test(routePath)
+        ? '.workspace-header'
+        : /^\/staff(?:\/|$)/.test(routePath)
+          ? '.staff-header'
+          : routePath.startsWith('/store/')
+            ? '.fs-header-actions'
+            : routePath.startsWith('/customer/profile')
+              ? '.customer-profile-header'
+              : null
+  const shouldCheck = Boolean(headerSelector)
+
+  useEffect(() => {
+    if (!headerSelector) return undefined
+    const updateHeaderHost = () => {
+      const nextHost = document.querySelector(headerSelector)
+      setHeaderHost((current) => current === nextHost ? current : nextHost)
+    }
+    const observer = new MutationObserver(updateHeaderHost)
+    observer.observe(document.body, { childList: true, subtree: true })
+    const lookupTimer = window.setTimeout(updateHeaderHost, 0)
+    return () => {
+      observer.disconnect()
+      window.clearTimeout(lookupTimer)
+    }
+  }, [headerSelector])
+
+  useEffect(() => {
+    const closeOnOutsideClick = (event) => {
+      if (!centerRef.current?.contains(event.target)) setOpen(false)
+    }
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOnOutsideClick)
+    document.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick)
+      document.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [])
 
   const refresh = useCallback(async () => {
     const result = await request('/api/notifications')
@@ -179,20 +227,42 @@ export default function NotificationCenter({ request, identity }) {
     }
   }
 
-  if (!available || !shouldCheck) return null
+  const togglePanel = () => {
+    if (!open) {
+      const trigger = centerRef.current?.querySelector('.notification-menu-button')
+      if (trigger) {
+        const bounds = trigger.getBoundingClientRect()
+        const panelHeight = Math.min(690, window.innerHeight * 0.78)
+        setPanelPosition({
+          top: Math.max(12, Math.min(bounds.bottom + 12, window.innerHeight - panelHeight - 12)),
+          right: Math.max(12, window.innerWidth - bounds.right),
+        })
+      }
+    }
+    setOpen((current) => !current)
+  }
 
-  return (
-    <aside className="notification-center">
+  if (!available || !shouldCheck || !headerHost) return null
+
+  return createPortal(
+    <aside className="notification-center" ref={centerRef}>
       {toast && <button className="notification-toast" type="button" onClick={() => openNotification(toast)}>
-        <span className="notification-toast-icon"><Bell size={17} /></span>
+        <span className="notification-toast-icon"><BrandLogo className="notification-logo" /></span>
         <span><strong>{toast.title}</strong><small>{toast.body}</small></span>
         <span className="notification-toast-close" onClick={(event) => { event.stopPropagation(); setToast(null) }} aria-label="Dismiss notification"><X size={15} /></span>
       </button>}
-      {open && <section className="notification-panel" aria-label="Notifications">
+      {open && <section className="notification-panel" role="dialog" aria-label="Notifications" aria-modal="false" style={panelPosition ? { top: `${panelPosition.top}px`, right: `${panelPosition.right}px` } : undefined}>
         <header className="notification-panel-head">
-          <div><strong>Notifications</strong><small>{unreadCount ? `${unreadCount} unread` : 'You’re all caught up'}</small></div>
+          <div className="notification-panel-brand">
+            <span className="notification-brand-mark"><BrandLogo className="notification-logo" /></span>
+            <span><strong>FoodWell</strong><small>{unreadCount ? `${unreadCount} new updates` : 'You’re all caught up'}</small></span>
+          </div>
           <button type="button" onClick={() => setOpen(false)} aria-label="Close notifications"><X size={18} /></button>
         </header>
+        <div className="notification-panel-title">
+          <div><span>YOUR ACTIVITY</span><strong>Notifications</strong></div>
+          {unreadCount > 0 && <span className="notification-unread-count">{unreadCount > 99 ? '99+' : unreadCount} unread</span>}
+        </div>
         <div className="notification-push-setting">
           <span className="notification-push-icon">{pushEnabled ? <Bell size={17} /> : <BellOff size={17} />}</span>
           <span><strong>{pushEnabled ? 'Browser alerts enabled' : 'Get alerts when away'}</strong><small>{pushEnabled ? 'Order and account updates can reach this device.' : 'Allow browser notifications for order and account updates.'}</small></span>
@@ -207,17 +277,19 @@ export default function NotificationCenter({ request, identity }) {
         <div className="notification-list">
           {notifications.length ? notifications.map((item) => (
             <button type="button" className={`notification-item${item.read_at ? '' : ' is-unread'}`} key={item.id} onClick={() => openNotification(item)}>
-              <span className="notification-item-dot" />
+              <span className="notification-item-icon"><BrandLogo className="notification-logo" /></span>
               <span className="notification-item-copy"><strong>{item.title}</strong><small>{item.body}</small><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time></span>
+              {!item.read_at && <span className="notification-item-dot" />}
             </button>
-          )) : <p className="notification-empty">New order, review and account updates will appear here.</p>}
+          )) : <div className="notification-empty"><span className="notification-empty-mark"><BrandLogo className="notification-logo" /></span><strong>All caught up</strong><span>New order, review and account updates will appear here.</span></div>}
         </div>
       </section>}
-      <button className="notification-bell" type="button" aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`} aria-expanded={open} onClick={() => setOpen((current) => !current)}>
-        <Bell size={21} />
+      <button className="notification-menu-button" type="button" aria-label={`Open notifications${unreadCount ? `, ${unreadCount} unread` : ''}`} aria-expanded={open} aria-haspopup="dialog" onClick={togglePanel}>
+        <EllipsisVertical size={21} />
         {unreadCount > 0 && <span className="notification-badge">{unreadCount > 99 ? '99+' : unreadCount}</span>}
       </button>
       <div className="notification-live-region" aria-live="polite" aria-atomic="true">{toast ? `${toast.title}. ${toast.body}` : ''}</div>
-    </aside>
+    </aside>,
+    headerHost,
   )
 }
