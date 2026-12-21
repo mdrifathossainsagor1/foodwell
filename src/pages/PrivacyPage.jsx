@@ -6,6 +6,7 @@ const privacy = {
     'A store address, division and district are used to help customers discover stores.',
     'If you grant browser location permission and choose automatic address lookup, your coordinates are sent to OpenStreetMap Nominatim to identify the address. You may instead enter the location manually.',
     'Customer names, phone numbers and delivery addresses are shared with the store only to process an order.',
+    'If configured, FoodWell uses Meta Pixel for page-view measurement. Meta may receive page and browser information; FoodWell does not send order or account details through this pixel.',
     'Restaurant owner, customer and staff accounts sign in with Google. Keep your Google account credentials and payment details private. Platform administrators use a separate password.',
   ],
   bn: [
@@ -13,6 +14,7 @@ const privacy = {
     'গ্রাহককে স্টোর খুঁজে পেতে সাহায্য করতে স্টোরের ঠিকানা, বিভাগ ও জেলা ব্যবহার করা হয়।',
     'ব্রাউজারের লোকেশন পারমিশন দিয়ে স্বয়ংক্রিয় ঠিকানা খুঁজলে আপনার কোঅর্ডিনেট ঠিকানা শনাক্ত করার জন্য OpenStreetMap Nominatim-এ পাঠানো হয়। চাইলে নিজে লোকেশন লিখতে পারবেন।',
     'অর্ডার পূরণ করতে গ্রাহকের নাম, ফোন ও ডেলিভারি ঠিকানা শুধু সংশ্লিষ্ট স্টোরের সঙ্গে শেয়ার করা হয়।',
+    'কনফিগার করা থাকলে, পেজ ভিজিট পরিমাপ করতে FoodWell Meta Pixel ব্যবহার করে। Meta পেজ ও ব্রাউজার-সংক্রান্ত তথ্য পেতে পারে; এই Pixel-এর মাধ্যমে FoodWell অর্ডার বা অ্যাকাউন্টের তথ্য পাঠায় না।',
     'রেস্টুরেন্ট মালিক, গ্রাহক ও কর্মীরা Google দিয়ে সাইন ইন করেন। Google অ্যাকাউন্টের তথ্য ও পেমেন্টের গোপন তথ্য ব্যক্তিগত রাখুন। প্ল্যাটফর্ম অ্যাডমিনের জন্য আলাদা পাসওয়ার্ড ব্যবহৃত হয়।',
   ],
 }

@@ -6,6 +6,7 @@ import BrandLogo from './components/BrandLogo'
 import NotificationCenter from './components/NotificationCenter'
 import { getSavedLanguage, observeDocumentTranslations, saveLanguage, translateDocument } from './i18n'
 import { applyPageMetadata, getPageMetadata } from './seo'
+import { trackMetaPageView } from './metaPixel'
 import './App.css'
 
 const AuthPage = lazy(() => import('./pages/AuthPage'))
@@ -151,6 +152,10 @@ function App() {
 
 function RouteMetadata({ language }) {
   const location = useLocation()
+
+  useEffect(() => {
+    trackMetaPageView(location.pathname)
+  }, [location.pathname])
 
   useEffect(() => {
     if (/^\/store\/[^/]+/.test(location.pathname)) return
