@@ -1,4 +1,4 @@
-const pixelId = import.meta.env.VITE_META_PIXEL_ID?.trim() || ''
+const pixelId = import.meta.env.VITE_META_PIXEL_ID?.trim() || '4685940798311535'
 let initializedPixelId = ''
 let lastTrackedPath = ''
 
