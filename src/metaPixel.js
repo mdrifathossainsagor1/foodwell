@@ -1,4 +1,4 @@
-const pixelId = import.meta.env.VITE_META_PIXEL_ID?.trim() || ''
+const pixelId = import.meta.env.VITE_META_PIXEL_ID?.trim() || '4685940798311535'
 let initializedPixelId = ''
 let lastTrackedPath = ''
 
@@ -6,8 +6,40 @@ if (pixelId && !/^\d+$/.test(pixelId)) {
   console.error('VITE_META_PIXEL_ID must contain only the numeric Facebook Pixel ID.')
 }
 
+function readCookie(name) {
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`))
+  return match ? decodeURIComponent(match[1]) : ''
+}
+
+function sendServerEvent(eventName, eventId) {
+  const payload = JSON.stringify({
+    eventName,
+    eventId,
+    eventSourceUrl: window.location.href,
+    fbp: readCookie('_fbp'),
+    fbc: readCookie('_fbc'),
+  })
+  try {
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon('/api/meta-event', new Blob([payload], { type: 'application/json' }))
+      return
+    }
+  } catch {
+    // Fall through to fetch below.
+  }
+  fetch('/api/meta-event', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: payload,
+    keepalive: true,
+  }).catch(() => {})
+}
+
 export function trackMetaPageView(pathname) {
   if (!pixelId || !/^\d+$/.test(pixelId) || lastTrackedPath === pathname) return
+  lastTrackedPath = pathname
+
+  const eventId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`
 
   if (typeof window.fbq !== 'function') {
     const fbq = (...args) => {
@@ -19,6 +51,7 @@ export function trackMetaPageView(pathname) {
     fbq.version = '2.0'
     fbq.queue = []
     window.fbq = fbq
+    if (!window._fbq) window._fbq = fbq
 
     const script = document.createElement('script')
     script.async = true
@@ -31,6 +64,6 @@ export function trackMetaPageView(pathname) {
     initializedPixelId = pixelId
   }
 
-  window.fbq('track', 'PageView')
-  lastTrackedPath = pathname
+  window.fbq('track', 'PageView', {}, { eventID: eventId })
+  sendServerEvent('PageView', eventId)
 }

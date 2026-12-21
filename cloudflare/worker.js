@@ -1169,6 +1169,47 @@ async function sendPrivateProof(env, proofPath) {
   return new Response(object.body, { headers })
 }
 
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+async function sendMetaEvent(env, request, { eventName, eventId, eventSourceUrl, fbp, fbc, email, phone, externalId }) {
+  const token = env.META_CAPI_TOKEN
+  if (!token) return
+  const userData = {
+    client_ip_address: request.headers.get('cf-connecting-ip') || undefined,
+    client_user_agent: request.headers.get('user-agent') || undefined,
+  }
+  if (fbp) userData.fbp = fbp
+  if (fbc) userData.fbc = fbc
+  if (email) userData.em = [await sha256Hex(email.trim().toLowerCase())]
+  if (phone) {
+    const digits = phone.replace(/\D/g, '')
+    if (digits) userData.ph = [await sha256Hex(digits.startsWith('0') ? `880${digits.slice(1)}` : digits)]
+  }
+  if (externalId) userData.external_id = [await sha256Hex(externalId)]
+  try {
+    const response = await fetch(`https://graph.facebook.com/v21.0/4685940798311535/events?access_token=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        data: [{
+          event_name: eventName,
+          event_time: Math.floor(Date.now() / 1000),
+          event_id: eventId || crypto.randomUUID(),
+          event_source_url: eventSourceUrl || 'https://foodwell.website/',
+          action_source: 'website',
+          user_data: userData,
+        }],
+      }),
+    })
+    if (!response.ok) console.error('Meta Conversions API event failed:', response.status, await response.text())
+  } catch (error) {
+    console.error('Meta Conversions API event error:', error)
+  }
+}
+
 async function handleApi(request, env, ctx) {
   const url = new URL(request.url)
   const method = request.method.toUpperCase()
@@ -1201,6 +1242,25 @@ async function handleApi(request, env, ctx) {
   const ensureAdmin = () => authorize(request, env, ctx.session, 'platform_admin')
 
   if (path === '/api/health' && method === 'GET') return json({ ok: true, runtime: 'cloudflare-workers' })
+  if (path === '/api/meta-event' && method === 'POST') {
+    await enforceRateLimit(request, env, 'metaEvent', 120, 60 * 1000, 'Too many tracking events.')
+    const eventName = cleanText(input.eventName || '', 'Event name', 60)
+    if (!['PageView', 'ViewContent', 'Lead'].includes(eventName)) fail(400, 'Unsupported event.')
+    const eventId = cleanText(input.eventId || '', 'Event ID', 100)
+    let eventSourceUrl = 'https://foodwell.website/'
+    try {
+      const parsed = new URL(String(input.eventSourceUrl || ''))
+      if (['foodwell.website', 'www.foodwell.website'].includes(parsed.hostname)) eventSourceUrl = parsed.href
+    } catch {}
+    ctx.executionCtx.waitUntil(sendMetaEvent(env, request, {
+      eventName,
+      eventId,
+      eventSourceUrl,
+      fbp: cleanText(input.fbp || '', 'fbp', 200),
+      fbc: cleanText(input.fbc || '', 'fbc', 300),
+    }))
+    return json({ ok: true })
+  }
   if (path === '/api/auth/google/status' && method === 'GET') {
     return json({ enabled: googleOAuthConfig(request, env).enabled })
   }
@@ -1731,6 +1791,13 @@ async function handleApi(request, env, ctx) {
       if (String(error.message).includes('UNIQUE')) fail(409, 'An account with that email or store address already exists.')
       throw error
     }
+    ctx.executionCtx.waitUntil(sendMetaEvent(env, request, {
+      eventName: 'CompleteRegistration',
+      eventSourceUrl: 'https://foodwell.website/signup',
+      email,
+      phone,
+      externalId: userId,
+    }))
     const user = { id: userId, email, full_name: fullName, role: 'owner', restaurant_id: restaurantId }
     const csrfToken = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
     await setSession({ userId, sessionVersion: 0, googleSignupProfile: null, googleOAuth: null, csrfToken })
