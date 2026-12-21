@@ -11,6 +11,16 @@ function readCookie(name) {
   return match ? decodeURIComponent(match[1]) : ''
 }
 
+function ensureFbCookies() {
+  if (!readCookie('_fbp')) {
+    document.cookie = `_fbp=fb.1.${Date.now()}.${Math.floor(Math.random() * 1e16)}; max-age=7776000; path=/; SameSite=Lax`
+  }
+  const fbclid = new URLSearchParams(window.location.search).get('fbclid')
+  if (fbclid && !readCookie('_fbc')) {
+    document.cookie = `_fbc=fb.1.${Date.now()}.${fbclid}; max-age=7776000; path=/; SameSite=Lax`
+  }
+}
+
 function sendServerEvent(eventName, eventId) {
   const payload = JSON.stringify({
     eventName,
@@ -38,6 +48,7 @@ function sendServerEvent(eventName, eventId) {
 export function trackMetaPageView(pathname) {
   if (!pixelId || !/^\d+$/.test(pixelId) || lastTrackedPath === pathname) return
   lastTrackedPath = pathname
+  ensureFbCookies()
 
   const eventId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`
 
