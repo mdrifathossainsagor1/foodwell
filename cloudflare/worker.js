@@ -1176,7 +1176,10 @@ async function sha256Hex(value) {
 
 async function sendMetaEvent(env, request, { eventName, eventId, eventSourceUrl, fbp, fbc, email, phone, externalId }) {
   const token = env.META_CAPI_TOKEN
-  if (!token) return
+  if (!token) {
+    console.error('Meta Conversions API skipped: META_CAPI_TOKEN missing')
+    return
+  }
   const userData = {
     client_ip_address: request.headers.get('cf-connecting-ip') || undefined,
     client_user_agent: request.headers.get('user-agent') || undefined,
@@ -1204,7 +1207,9 @@ async function sendMetaEvent(env, request, { eventName, eventId, eventSourceUrl,
         }],
       }),
     })
-    if (!response.ok) console.error('Meta Conversions API event failed:', response.status, await response.text())
+    const responseText = await response.text()
+    if (!response.ok) console.error('Meta Conversions API event failed:', response.status, responseText)
+    else console.log('Meta Conversions API event sent:', eventName, response.status, responseText.slice(0, 300))
   } catch (error) {
     console.error('Meta Conversions API event error:', error)
   }
